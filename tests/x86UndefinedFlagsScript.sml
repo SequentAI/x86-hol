@@ -287,6 +287,27 @@ Proof
   gvs[AllCaseEqs()] >> imp_res_tac write_operand_flags >> gvs[]
 QED
 
+(* A count of 0x31 reaches the CPU function as 17. The callback accepts
+   only the low words and the requested direction. *)
+Theorem shld16_oversize_register_result:
+  cpu = default_cpu with shld16_over :=
+    (λleft dst src count.
+       if left ∧ dst = 0x1234w ∧ src = 0x5678w ∧ count = 17w
+       then SOME 0xABCDw else NONE) ∧
+  read_reg ops s 0w = 0x123456789ABC1234w ∧
+  read_reg ops s 3w = 0xFEDCBA9876545678w ⇒
+  execute_with ops cpu u (ShiftDouble T S16 (RmReg 0w) 3w (SOME 0x31w)) len s =
+    Next (write_reg ops 0w 0x123456789ABCABCDw (s with flags := u)
+          with rip := s.rip + n2w len)
+Proof
+  strip_tac >>
+  `read_reg ops (s with flags := u) 0w = 0x123456789ABC1234w`
+    by gvs[read_reg_def] >>
+  gvs[execute_with_def, read_operand_def, write_operand_def, write_sized_def,
+      next_rip_def, write_reg_def, size_mask_def, merge_reg_def] >>
+  EVAL_TAC
+QED
+
 Theorem adx_flag_writes:
   execute_with ops cpu u (Adx overflow sz d src) len s = Next t ⇒
   t.flags = if overflow then s.flags with OF := t.flags.OF

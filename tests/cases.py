@@ -2983,8 +2983,8 @@ class CaseBuilder:
         regs[RSP] = STACK_TOP
         regs[RAX] = 0x123456789ABCDEF0
         for opcode, mnemonic in [(b"\x0f\xbc", "bsf"), (b"\x0f\xbd", "bsr")]:
-            for width, suffix in [(0, "l"), (1, "q")]:
-                self.add(f"{mnemonic}{suffix} with zero source", reg_op(opcode, width, RAX, RBX),
+            for prefix, width, suffix in [(b"\x66", 0, "w"), (b"", 0, "l"), (b"", 1, "q")]:
+                self.add(f"{mnemonic}{suffix} with zero source", prefix + reg_op(opcode, width, RAX, RBX),
                          regs, flags=0, undefined=CF | PF | AF | SF | OF)
         self.add("bswapw with nonzero low word", b"\x66\x0f\xc8", regs, flags=FLAG_MASK)
 
