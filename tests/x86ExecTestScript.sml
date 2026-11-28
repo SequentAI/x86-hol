@@ -1,9 +1,9 @@
 (* Checks the model against the execution cases observed on x86-64 hardware
-   (x86ExecCases): for each case, cv_eval runs step_cv from the case's state
-   to the int3 the hardware stopped at, and compares registers, XMM registers
-   and flags, or
-   the fault raised, and the data window and watched stack bytes where it
-   stopped (before the faulting step on a fault). The undefined-flag argument
+   (x86ExecCases): for each case, cv_eval runs step_cv with CpuDeFacto from
+   the case's state to the int3 or fault where the hardware stopped. It
+   compares registers, XMM registers and flags or the fault raised, along
+   with the data window and watched stack bytes at the last state reached.
+   The undefined-flag argument
    is set to the observed flags, so each check shows the observation is an
    outcome the model allows. *)
 Theory x86ExecTest
@@ -74,7 +74,7 @@ Definition run_to_def:
     if s.rip = stop then (NONE, s)
     else case fuel of
            0 => (SOME Unsupported, s)
-         | SUC n => case step_cv u s of
+         | SUC n => case step_cv CpuDeFacto u s of
                       Next t => run_to stop n u t
                     | Fault k => (SOME k, s)
 End
@@ -151,7 +151,7 @@ val start = ``test_state [] (0x100100w, REPLICATE 16 0w, REPLICATE 16 0w, 0w, []
 
 fun check_fault name state reason =
   let
-    val result = cv_eval ``step_cv (flags_of_word 0w) ^state``
+    val result = cv_eval ``step_cv CpuFault (flags_of_word 0w) ^state``
     val expected = ``Fault ^reason : finite_state x86_result``
   in
     if aconv (rhs (concl result)) expected then ignore (save_thm (name, result))

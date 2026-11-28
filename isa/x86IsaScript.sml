@@ -61,6 +61,24 @@ Datatype:
   size = S8 | S16 | S32 | S64
 End
 
+(* CPU-defined choices for results that the architecture leaves undefined.
+   NONE keeps the model fail-closed with Fault Unsupported. *)
+Datatype:
+  x86_cpu = <|
+    bit_scan_zero : bool -> size -> word64 -> word64 option;
+    shld16_over : bool -> word16 -> word16 -> word8 -> word16 option;
+    bswap16 : word16 -> word16 option
+  |>
+End
+
+Definition default_cpu_def:
+  default_cpu = <|
+    bit_scan_zero := K (K (K (NONE : word64 option)));
+    shld16_over := K (K (K (K (NONE : word16 option))));
+    bswap16 := K (NONE : word16 option)
+  |>
+End
+
 (* CMP and TEST compute SUB and AND for their flags only. *)
 Datatype:
   binop = ADD | OR | ADC | SBB | AND | SUB | XOR | CMP | TEST
@@ -1997,7 +2015,7 @@ End
    masked to 5 bits (6 at 64 bits), shifting in bits of src. A masked count
    of 0 leaves d and the flags f; otherwise AF, and OF after counts above 1,
    come from u. At 16 bits a count above 16 leaves the result undefined;
-   execute_with does not take it here. *)
+   execute_with delegates that case to cpu.shld16_over. *)
 Definition shift_double_result_def:
   shift_double_result (u:eflags) (f:eflags) left sz (d:word64) (src:word64) (count:word8) =
     let c = w2n (count && (if sz = S64 then 63w else 31w));
@@ -2397,16 +2415,15 @@ End
 
 (* One instruction of len bytes at s.rip. Operand addresses are computed in
    s, before RIP moves past the instruction. Results the SDM leaves
-   undefined (BSF and BSR of 0, 16-bit SHLD and SHRD by more than 16, a
-   16-bit BSWAP) fault Unsupported. *)
+   undefined are selected by the run's x86_cpu parameter. *)
 Definition execute_with_def:
-  execute_with ops u (MovImm sz d imm) len s =
+  execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
-  execute_with ops u (Mov sz d src) len s =
+  execute_with ops cpu u (Mov sz d src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME v => next_rip len (write_operand ops sz s len d v)) ∧
-  execute_with ops u (Binop op sz d src) len s =
+  execute_with ops cpu u (Binop op sz d src) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
@@ -2416,52 +2433,52 @@ Definition execute_with_def:
              let (v, f) = binop_result u s.flags.CF sz op a b in
                next_rip len (if writes_result op then write_operand ops sz (s with flags := f) len d v
                              else Next (s with flags := f))) ∧
-  execute_with ops u (BinopImm op sz d imm) len s =
+  execute_with ops cpu u (BinopImm op sz d imm) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
          let (v, f) = binop_result u s.flags.CF sz op a (imm && size_mask sz) in
            next_rip len (if writes_result op then write_operand ops sz (s with flags := f) len d v
                          else Next (s with flags := f))) ∧
-  execute_with ops u (Movx signed dsz ssz r src) len s =
+  execute_with ops cpu u (Movx signed dsz ssz r src) len s =
     (case read_operand ops ssz s len src of
        NONE => Fault Load
      | SOME v =>
          Next (write_sized ops dsz r ((if signed then sign_extend ssz v else v) && size_mask dsz) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Cbw sz) len s =
+  execute_with ops cpu u (Cbw sz) len s =
     (let h = (case sz of S16 => S8 | S32 => S16 | _ => S32) in
        Next (write_sized ops sz 0w (sign_extend h (read_reg ops s 0w) && size_mask sz) s
              with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Cwd sz) len s =
+  execute_with ops cpu u (Cwd sz) len s =
     Next (write_sized ops sz 2w (if sign_bit sz (read_reg ops s 0w) then size_mask sz else 0w) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (Lea sz r a) len s =
+  execute_with ops cpu u (Lea sz r a) len s =
     Next (write_sized ops sz r (address_of ops s len a && size_mask sz) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (Not sz d) len s =
+  execute_with ops cpu u (Not sz d) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a => next_rip len (write_operand ops sz s len d (¬a && size_mask sz))) ∧
-  execute_with ops u (Neg sz d) len s =
+  execute_with ops cpu u (Neg sz d) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
          let (v, f) = binop_result u F sz SUB 0w a in
            next_rip len (write_operand ops sz (s with flags := f) len d v)) ∧
-  execute_with ops u (Inc sz d) len s =
+  execute_with ops cpu u (Inc sz d) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
          let (v, f) = binop_result u F sz ADD a 1w in
            next_rip len (write_operand ops sz (s with flags := (f with CF := s.flags.CF)) len d v)) ∧
-  execute_with ops u (Dec sz d) len s =
+  execute_with ops cpu u (Dec sz d) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
          let (v, f) = binop_result u F sz SUB a 1w in
            next_rip len (write_operand ops sz (s with flags := (f with CF := s.flags.CF)) len d v)) ∧
-  execute_with ops u (Shift op sz d count) len s =
+  execute_with ops cpu u (Shift op sz d count) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
@@ -2469,7 +2486,7 @@ Definition execute_with_def:
              (v, f) = shift_result u s.flags sz op a c
          in
            next_rip len (write_operand ops sz (s with flags := f) len d v)) ∧
-  execute_with ops u (Rotate op sz d count) len s =
+  execute_with ops cpu u (Rotate op sz d count) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
@@ -2477,7 +2494,7 @@ Definition execute_with_def:
              (v, f) = rotate_result u s.flags op sz a c
          in
            next_rip len (write_operand ops sz (s with flags := f) len d v)) ∧
-  execute_with ops u (Imul sz r src imm) len s =
+  execute_with ops cpu u (Imul sz r src imm) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME b =>
@@ -2485,7 +2502,7 @@ Definition execute_with_def:
              (v, f) = imul_result u sz a b
          in
            Next (write_sized ops sz r v s with <| flags := f; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (MulWide signed sz src) len s =
+  execute_with ops cpu u (MulWide signed sz src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME b =>
@@ -2494,7 +2511,7 @@ Definition execute_with_def:
                   else write_sized ops sz 2w hi (write_sized ops sz 0w lo s))
          in
            Next (t with <| flags := f; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Div signed sz src) len s =
+  execute_with ops cpu u (Div signed sz src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME d =>
@@ -2508,22 +2525,29 @@ Definition execute_with_def:
                         else write_sized ops sz 2w r (write_sized ops sz 0w q s))
                in
                  Next (t with <| flags := u; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (ShiftDouble left sz d src count) len s =
+  execute_with ops cpu u (ShiftDouble left sz d src count) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
          let c = (case count of SOME c => c | NONE => w2w (read_reg ops s 1w)) in
-           if sz = S16 ∧ 16 < w2n (c && 31w) then Fault Unsupported
+           if sz = S16 ∧ 16 < w2n (c && 31w) then
+             (case cpu.shld16_over left (w2w a) (w2w (read_reg ops s src)) (c && 31w) of
+                NONE => Fault Unsupported
+              | SOME v => next_rip len
+                  (write_operand ops S16 (s with flags := u) len d (w2w v)))
            else
              let (v, f) = shift_double_result u s.flags left sz a
                             (read_reg ops s src && size_mask sz) c
              in
                next_rip len (write_operand ops sz (s with flags := f) len d v)) ∧
-  execute_with ops u (Bswap sz r) len s =
-    (if sz = S16 then Fault Unsupported
+  execute_with ops cpu u (Bswap sz r) len s =
+    (if sz = S16 then
+       case cpu.bswap16 (w2w (read_reg ops s r)) of
+         NONE => Fault Unsupported
+       | SOME v => Next (write_sized ops S16 r (w2w v) s with rip := s.rip + n2w len)
      else Next (write_sized ops sz r (byte_swap (size_bytes sz) (read_reg ops s r)) s
                 with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Xchg sz a b) len s =
+  execute_with ops cpu u (Xchg sz a b) len s =
     (case read_operand ops sz s len a of
        NONE => Fault Load
      | SOME va =>
@@ -2533,7 +2557,7 @@ Definition execute_with_def:
              case write_operand ops sz s len a vb of
                Next t => next_rip len (write_operand ops sz t len b va)
              | Fault f => Fault f) ∧
-  execute_with ops u (Xadd sz d src) len s =
+  execute_with ops cpu u (Xadd sz d src) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
@@ -2554,7 +2578,7 @@ Definition execute_with_def:
                    (case write_operand ops sz s' len src a of
                       Next t => next_rip len (write_operand ops sz t len d v)
                     | Fault e => Fault e)) ∧
-  execute_with ops u (Cmpxchg sz d src) len s =
+  execute_with ops cpu u (Cmpxchg sz d src) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
@@ -2573,7 +2597,7 @@ Definition execute_with_def:
                        | _ => Next (s with flags := f)) of
                    Next t => Next (write_sized ops sz 0w a t with rip := s.rip + n2w len)
                  | Fault e => Fault e) ∧
-  execute_with ops u (Cmpxchg2 wide m) len s =
+  execute_with ops cpu u (Cmpxchg2 wide m) len s =
     (let addr = address_of ops s len m;
          lo = read_reg ops s 0w; hi = read_reg ops s 2w
      in
@@ -2601,7 +2625,7 @@ Definition execute_with_def:
                | Next t =>
                    let t = (if same then t else write_reg ops 2w (v >>> 32) (write_reg ops 0w (v && 0xFFFFFFFFw) t)) in
                      Next (t with <| flags := t.flags with ZF := same; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Bt op sz d r) len s =
+  execute_with ops cpu u (Bt op sz d r) len s =
     (let off = read_reg ops s r && size_mask sz;
          i = w2n off MOD (8 * size_bytes sz);
          m = (case d of RmMem a => RmMem (Mem NONE NONE 0w (address_of ops s len a + bit_base sz off))
@@ -2613,7 +2637,7 @@ Definition execute_with_def:
            let f = u with <| CF := word_bit i a; ZF := s.flags.ZF |> in
              if op = BT then Next (s with <| flags := f; rip := s.rip + n2w len |>)
              else next_rip len (write_operand ops sz (s with flags := f) len m (bt_result op a i))) ∧
-  execute_with ops u (BtImm op sz d imm) len s =
+  execute_with ops cpu u (BtImm op sz d imm) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
      | SOME a =>
@@ -2622,23 +2646,28 @@ Definition execute_with_def:
          in
            if op = BT then Next (s with <| flags := f; rip := s.rip + n2w len |>)
            else next_rip len (write_operand ops sz (s with flags := f) len d (bt_result op a i))) ∧
-  execute_with ops u (BitScan rev sz r src) len s =
+  execute_with ops cpu u (BitScan rev sz r src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME a =>
          let n = 8 * size_bytes sz in
-           if a = 0w then Fault Unsupported
+           if a = 0w then
+             (case cpu.bit_scan_zero rev sz (read_reg ops s r) of
+                NONE => Fault Unsupported
+              | SOME v =>
+                  Next (write_reg ops r v s with
+                        <| flags := u with ZF := T; rip := s.rip + n2w len |>))
            else
              Next (write_sized ops sz r
                      (n2w (if rev then n - 1 - leading_zeros n a else trailing_zeros n a)) s
                    with <| flags := u with ZF := F; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (BitCount op sz r src) len s =
+  execute_with ops cpu u (BitCount op sz r src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME a =>
          let (v, f) = bit_count_result u op (8 * size_bytes sz) a in
            Next (write_sized ops sz r v s with <| flags := f; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Adx overflow sz r src) len s =
+  execute_with ops cpu u (Adx overflow sz r src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME b =>
@@ -2647,85 +2676,85 @@ Definition execute_with_def:
              f = (if overflow then s.flags with OF := carry else s.flags with CF := carry)
          in
            Next (write_sized ops sz r v s with <| flags := f; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Movbe sz d src) len s =
+  execute_with ops cpu u (Movbe sz d src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME v => next_rip len (write_operand ops sz s len d (byte_swap (size_bytes sz) v))) ∧
-  execute_with ops u (Crc32 sz r src) len s =
+  execute_with ops cpu u (Crc32 sz r src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME v =>
          Next (write_reg ops r (w2w (crc32c_bits (8 * size_bytes sz) (w2w (read_reg ops s r)) v)) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Cmov cc sz r src) len s =
+  execute_with ops cpu u (Cmov cc sz r src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME v =>
          Next (write_sized ops sz r (if condition cc s.flags then v else read_reg ops s r) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Setcc cc d) len s =
+  execute_with ops cpu u (Setcc cc d) len s =
     next_rip len (write_operand ops S8 s len d (if condition cc s.flags then 1w else 0w)) ∧
-  execute_with ops u (Mulx sz hi lo src) len s =
+  execute_with ops cpu u (Mulx sz hi lo src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME b =>
          let (h, l, f) = mul_wide u F sz (read_reg ops s 2w && size_mask sz) b in
            Next (write_sized ops sz hi h (write_sized ops sz lo l s) with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Rorx sz d src imm) len s =
+  execute_with ops cpu u (Rorx sz d src imm) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME a =>
          Next (write_sized ops sz d (FST (rotate_result u s.flags ROR sz a imm)) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops u (ShiftX op sz d src cnt) len s =
+  execute_with ops cpu u (ShiftX op sz d src cnt) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME a =>
          Next (write_sized ops sz d (FST (shift_result u s.flags sz op a (w2w (read_reg ops s cnt)))) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Andn sz d a src) len s =
+  execute_with ops cpu u (Andn sz d a src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME b =>
          let r = ¬read_reg ops s a && b in
            Next (write_sized ops sz d r s with <| flags := bmi_flags u sz F r; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Bzhi sz d src n) len s =
+  execute_with ops cpu u (Bzhi sz d src n) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME a =>
          let (r, cf) = bzhi_result sz a (w2w (read_reg ops s n)) in
            Next (write_sized ops sz d r s with <| flags := bmi_flags u sz cf r; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Bls op sz d src) len s =
+  execute_with ops cpu u (Bls op sz d src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME a =>
          let (r, cf) = bls_result op sz a in
            Next (write_sized ops sz d r s with <| flags := bmi_flags u sz cf r; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Pdep op sz d a src) len s =
+  execute_with ops cpu u (Pdep op sz d a src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME mask =>
          Next (write_sized ops sz d (pdep_result op sz (read_reg ops s a && size_mask sz) mask) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Bextr sz d src c) len s =
+  execute_with ops cpu u (Bextr sz d src c) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME a =>
          let r = bextr_result a (read_reg ops s c && size_mask sz) in
            Next (write_sized ops sz d r s with <| flags := bextr_flags u r; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (Push sz src) len s =
+  execute_with ops cpu u (Push sz src) len s =
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME v => next_rip len (push ops sz v s)) ∧
-  execute_with ops u (PushImm sz v) len s = next_rip len (push ops sz v s) ∧
-  execute_with ops u (Pop sz d) len s =
+  execute_with ops cpu u (PushImm sz v) len s = next_rip len (push ops sz v s) ∧
+  execute_with ops cpu u (Pop sz d) len s =
     (let sp = read_reg ops s 4w in
        case load ops (size_bytes sz) sp s of
          NONE => Fault Load
        | SOME v =>
            next_rip len (write_operand ops sz (write_reg ops 4w (sp + n2w (size_bytes sz)) s) len d v)) ∧
-  execute_with ops u (Pushf sz) len s = next_rip len (push ops sz (flags_word s.flags s.df) s) ∧
-  execute_with ops u (Popf sz) len s =
+  execute_with ops cpu u (Pushf sz) len s = next_rip len (push ops sz (flags_word s.flags s.df) s) ∧
+  execute_with ops cpu u (Popf sz) len s =
     (let sp = read_reg ops s 4w in
        case load ops (size_bytes sz) sp s of
          NONE => Fault Load
@@ -2734,26 +2763,26 @@ Definition execute_with_def:
            else
              Next (write_reg ops 4w (sp + n2w (size_bytes sz)) s
                    with <| flags := word_flags v; df := word_bit 10 v; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u Lahf len s =
+  execute_with ops cpu u Lahf len s =
     next_rip len (write_operand ops S8 s len (RmHigh 0w) (flags_word s.flags s.df && 0xFFw)) ∧
-  execute_with ops u Sahf len s =
+  execute_with ops cpu u Sahf len s =
     (let v = (read_reg ops s 0w >>> 8) && 0xFFw ‖ (if s.flags.OF then 0x800w else 0w) in
        Next (s with <| flags := word_flags v; rip := s.rip + n2w len |>)) ∧
-  execute_with ops u (FlagOp op) len s =
+  execute_with ops cpu u (FlagOp op) len s =
     Next ((case op of
              CLC => s with flags := s.flags with CF := F
            | STC => s with flags := s.flags with CF := T
            | CMC => s with flags := s.flags with CF := ¬s.flags.CF
            | CLD => s with df := F
            | STD => s with df := T) with rip := s.rip + n2w len) ∧
-  execute_with ops u (Leave sz) len s =
+  execute_with ops cpu u (Leave sz) len s =
     (let sp = read_reg ops s 5w in
        case load ops (size_bytes sz) sp s of
          NONE => Fault Load
        | SOME v =>
            Next (write_sized ops sz 5w v (write_reg ops 4w (sp + n2w (size_bytes sz)) s)
                  with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Enter sz alloc level) len s =
+  execute_with ops cpu u (Enter sz alloc level) len s =
     (let fp = read_reg ops s 5w; l = w2n level MOD 32 in
        case push ops sz fp s of
          Fault f => Fault f
@@ -2771,26 +2800,26 @@ Definition execute_with_def:
                      Next (write_reg ops 4w sp (write_sized ops sz 5w frame t')
                            with rip := s.rip + n2w len)
                    else Fault Store) ∧
-  execute_with ops u (Call d) len s =
+  execute_with ops cpu u (Call d) len s =
     (let ret = s.rip + n2w len in
        case push ops S64 ret s of
          Next t => Next (t with rip := ret + d)
        | Fault f => Fault f) ∧
-  execute_with ops u (CallInd src) len s =
+  execute_with ops cpu u (CallInd src) len s =
     (case read_operand ops S64 s len src of
        NONE => Fault Load
      | SOME target =>
          case push ops S64 (s.rip + n2w len) s of
            Next t => Next (t with rip := target)
          | Fault f => Fault f) ∧
-  execute_with ops u (Jcc cc d) len s =
+  execute_with ops cpu u (Jcc cc d) len s =
     Next (s with rip := s.rip + n2w len + (if condition cc s.flags then d else 0w)) ∧
-  execute_with ops u (Jmp d) len s = Next (s with rip := s.rip + n2w len + d) ∧
-  execute_with ops u (JmpInd src) len s =
+  execute_with ops cpu u (Jmp d) len s = Next (s with rip := s.rip + n2w len + d) ∧
+  execute_with ops cpu u (JmpInd src) len s =
     (case read_operand ops S64 s len src of
        NONE => Fault Load
      | SOME target => Next (s with rip := target)) ∧
-  execute_with ops u (Loop op d) len s =
+  execute_with ops cpu u (Loop op d) len s =
     (let c = read_reg ops s 1w in
        if op = JRCXZ then
          Next (s with rip := s.rip + n2w len + (if c = 0w then d else 0w))
@@ -2799,16 +2828,16 @@ Definition execute_with_def:
              taken = (c ≠ 0w ∧ (op = LOOP ∨ (op = LOOPE ⇔ s.flags.ZF)))
          in
            Next (write_reg ops 1w c s with rip := s.rip + n2w len + (if taken then d else 0w))) ∧
-  execute_with ops u (Ret n) len s =
+  execute_with ops cpu u (Ret n) len s =
     (let sp = read_reg ops s 4w in
        case load ops 8 sp s of
          NONE => Fault Load
        | SOME v => Next (write_reg ops 4w (sp + 8w + w2w n) s with rip := v)) ∧
-  execute_with ops u Xlat len s =
+  execute_with ops cpu u Xlat len s =
     (case load ops 1 (read_reg ops s 3w + (read_reg ops s 0w && 0xFFw)) s of
        NONE => Fault Load
      | SOME v => Next (write_sized ops S8 0w v s with rip := s.rip + n2w len)) ∧
-  execute_with ops u (StringOp op sz rep) len s =
+  execute_with ops cpu u (StringOp op sz rep) len s =
     (let c = read_reg ops s 1w in
        if rep ≠ NoRep ∧ c = 0w then Next (s with rip := s.rip + n2w len)
        else
@@ -2822,77 +2851,77 @@ Definition execute_with_def:
                    stop = (c = 0w ∨ (op = CMPS ∨ op = SCAS) ∧ (rep = RepE ⇔ ¬t.flags.ZF))
                in
                  Next (if stop then t with rip := s.rip + n2w len else t)) ∧
-  execute_with ops u Nop len s = Next (s with rip := s.rip + n2w len) ∧
-  execute_with ops u (VecLoad aligned x a) len s =
+  execute_with ops cpu u Nop len s = Next (s with rip := s.rip + n2w len) ∧
+  execute_with ops cpu u (VecLoad aligned x a) len s =
     (let addr = address_of ops s len a in
        if aligned ∧ addr && 15w ≠ 0w then Fault Alignment
        else case load128 ops addr s of
               NONE => Fault Load
             | SOME v => Next (write_xmm ops x v s with rip := s.rip + n2w len)) ∧
-  execute_with ops u (VecStore a x) len s =
+  execute_with ops cpu u (VecStore a x) len s =
     next_rip len (store128 ops (address_of ops s len a) (read_xmm ops s x) s) ∧
-  execute_with ops u (VecMov d x) len s =
+  execute_with ops cpu u (VecMov d x) len s =
     Next (write_xmm ops d (read_xmm ops s x) s with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pbinop op d x) len s =
+  execute_with ops cpu u (Pbinop op d x) len s =
     Next (write_xmm ops d (pbinop_result op (read_xmm ops s d) (read_xmm ops s x)) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pblendvb d src) len s =
+  execute_with ops cpu u (Pblendvb d src) len s =
     (case read_aligned_xmm ops s len src of
        Next v => Next (write_xmm ops d (pblendvb 16 (read_xmm ops s d) v (read_xmm ops s 0w)) s
                       with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
-  execute_with ops u (Pcmpd gt d src) len s =
+  execute_with ops cpu u (Pcmpd gt d src) len s =
     (case read_aligned_xmm ops s len src of
        Next v => Next (write_xmm ops d (pcmpd gt (read_xmm ops s d) v) s
                       with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
-  execute_with ops u (Pwiden signed sz d a) len s =
+  execute_with ops cpu u (Pwiden signed sz d a) len s =
     (case load ops (if sz = S32 then 4 else 8) (address_of ops s len a) s of
        SOME v => Next (write_xmm ops d (pwiden signed sz v) s with rip := s.rip + n2w len)
      | NONE => Fault Load) ∧
-  execute_with ops u (Ptest d x) len s =
+  execute_with ops cpu u (Ptest d x) len s =
     Next (s with <| flags := ptest_flags (read_xmm ops s d) (read_xmm ops s x);
                    rip := s.rip + n2w len |>) ∧
-  execute_with ops u (Pshufd d x imm) len s =
+  execute_with ops cpu u (Pshufd d x imm) len s =
     Next (write_xmm ops d (pshufd (read_xmm ops s x) imm) s with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pshufw high d x imm) len s =
+  execute_with ops cpu u (Pshufw high d x imm) len s =
     Next (write_xmm ops d (pshufw high (read_xmm ops s x) imm) s with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pshufb d src) len s =
+  execute_with ops cpu u (Pshufb d src) len s =
     (case read_aligned_xmm ops s len src of
        Next c => Next (write_xmm ops d (pshufb 16 (read_xmm ops s d) c) s
                       with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
-  execute_with ops u (Pshift left sz x imm) len s =
+  execute_with ops cpu u (Pshift left sz x imm) len s =
     Next (write_xmm ops x (pshift left sz (read_xmm ops s x) (w2n imm)) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (Psrad x imm) len s =
+  execute_with ops cpu u (Psrad x imm) len s =
     Next (write_xmm ops x (psrad (read_xmm ops s x) (w2n imm)) s with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pshiftdq left x imm) len s =
+  execute_with ops cpu u (Pshiftdq left x imm) len s =
     Next (write_xmm ops x (pshiftdq left (read_xmm ops s x) (w2n imm)) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (PxorMem d a) len s =
+  execute_with ops cpu u (PxorMem d a) len s =
     (case read_aligned_xmm ops s len (RmMem a) of
        Next v => Next (write_xmm ops d (read_xmm ops s d ?? v) s
                       with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
-  execute_with ops u (AesRound op d src) len s =
+  execute_with ops cpu u (AesRound op d src) len s =
     (case read_aligned_xmm ops s len src of
        Next k => Next (write_xmm ops d (aes_round_result op (read_xmm ops s d) k) s
                       with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
-  execute_with ops u (AesImc d src) len s =
+  execute_with ops cpu u (AesImc d src) len s =
     Next (write_xmm ops d (aes_imc_result (read_xmm ops s src)) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pclmul d x imm) len s =
+  execute_with ops cpu u (Pclmul d x imm) len s =
     Next (write_xmm ops d (pclmul (read_xmm ops s d) (read_xmm ops s x) imm) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (AesKeygen d x imm) len s =
+  execute_with ops cpu u (AesKeygen d x imm) len s =
     Next (write_xmm ops d (aes_keygen_assist (read_xmm ops s x) imm) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (Palignr d x imm) len s =
+  execute_with ops cpu u (Palignr d x imm) len s =
     Next (write_xmm ops d (palignr (read_xmm ops s d) (read_xmm ops s x) (w2n imm)) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pinsrq x src imm) len s =
+  execute_with ops cpu u (Pinsrq x src imm) len s =
     (case read_operand ops S64 s len src of
        NONE => Fault Load
      | SOME v =>
@@ -2900,33 +2929,47 @@ Definition execute_with_def:
              result = if word_bit 0 imm then lanes64 (lane64 0 old) v
                       else lanes64 v (lane64 1 old) in
            Next (write_xmm ops x result s with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Pextrq dst x imm) len s =
+  execute_with ops cpu u (Pextrq dst x imm) len s =
     next_rip len (write_operand ops S64 s len dst
       (lane64 (if word_bit 0 imm then 1 else 0) (read_xmm ops s x))) ∧
-  execute_with ops u (Punpcklqdq d src) len s =
+  execute_with ops cpu u (Punpcklqdq d src) len s =
     Next (write_xmm ops d (lanes64 (lane64 0 (read_xmm ops s d))
       (lane64 0 (read_xmm ops s src))) s with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pmovmskb r x) len s =
+  execute_with ops cpu u (Pmovmskb r x) len s =
     Next (write_reg ops r (byte_signs 16 (read_xmm ops s x)) s with rip := s.rip + n2w len) ∧
-  execute_with ops u (Movd sz r x) len s =
+  execute_with ops cpu u (Movd sz r x) len s =
     Next (write_reg ops r (if sz = S64 then w2w (read_xmm ops s x) else w2w (lane32 0 (read_xmm ops s x))) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops u (MovqXmm x r) len s =
+  execute_with ops cpu u (MovqXmm x r) len s =
     Next (write_xmm ops x (w2w (read_reg ops s r)) s with rip := s.rip + n2w len) ∧
-  execute_with ops u (Pinsrd x src imm) len s =
+  execute_with ops cpu u (Pinsrd x src imm) len s =
     (case read_operand ops S32 s len src of
        NONE => Fault Load
      | SOME v =>
          Next (write_xmm ops x (insert_lane32 (w2n imm MOD 4) (read_xmm ops s x) (w2w v)) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops u (Pextrd dst x imm) len s =
+  execute_with ops cpu u (Pextrd dst x imm) len s =
     next_rip len (write_operand ops S32 s len dst
       (w2w (lane32 (w2n imm MOD 4) (read_xmm ops s x)))) ∧
-  execute_with ops u (MovdXmm x src) len s =
+  execute_with ops cpu u (MovdXmm x src) len s =
     (case read_operand ops S32 s len src of
        NONE => Fault Load
      | SOME v => Next (write_xmm ops x (w2w v) s with rip := s.rip + n2w len))
 End
+
+Theorem execute_default_cpu:
+  execute_with ops default_cpu u i len s = Next t ⇒
+  ∀cpu. execute_with ops cpu u i len s = Next t
+Proof
+  Cases_on `i` >> REWRITE_TAC[execute_with_def]
+  >~ [`default_cpu.shld16_over`]
+  >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[])
+  >~ [`default_cpu.bswap16`]
+  >- simp[default_cpu_def, AllCaseEqs()]
+  >~ [`default_cpu.bit_scan_zero`]
+  >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[]) >>
+  simp[]
+QED
 
 (* The number of consecutive executable bytes from a, at most n. *)
 Definition fetchable_def:
@@ -2941,30 +2984,54 @@ End
    outcome: an instruction whose decoding needs a byte past a
    non-executable one is a fetch fault. *)
 Definition step_with_def:
-  step_with ops u s =
+  step_with ops cpu u s =
     let n = fetchable ops 15 s s.rip in
       if n = 0 then Fault Fetch
       else case decode (read_bytes ops n s s.rip) of
-        Decoded i len => execute_with ops u i len s
+        Decoded i len => execute_with ops cpu u i len s
       | Truncated => if n < 15 then Fault Fetch else Fault Unsupported
       | Rejected => Fault Unsupported
 End
 
 Definition step_def:
-  step u (s:x86_state) : x86_state x86_result = step_with functional_storage u s
+  step cpu u (s:x86_state) : x86_state x86_result =
+    step_with functional_storage cpu u s
 End
 
-(* Runs under an undefined-flag stream: step k takes its undefined flags
-   from u k, so a property over all u covers every value a CPU may choose. *)
+Theorem step_default_cpu:
+  step default_cpu u s = Next t ⇒ ∀cpu. step cpu u s = Next t
+Proof
+  strip_tac >> gen_tac >>
+  qpat_assum `step default_cpu u s = Next t`
+    (assume_tac o SIMP_RULE (srw_ss()) [step_def, step_with_def]) >>
+  rw[step_def, step_with_def] >>
+  BasicProvers.EVERY_CASE_TAC >> gvs[] >> irule execute_default_cpu >>
+  first_assum ACCEPT_TAC
+QED
+
+Theorem bit_scan_zero_keep_s32:
+  (∀d. cpu.bit_scan_zero F S32 d = SOME d) ∧
+  read_operand functional_storage S32 s len src = SOME 0w ∧
+  execute_with functional_storage cpu u (BitScan F S32 r src) len s = Next t ⇒
+  read_reg functional_storage t r = read_reg functional_storage s r
+Proof
+  rw[execute_with_def] >> gvs[] >>
+  first_x_assum (qspec_then `read_reg functional_storage s r` mp_tac) >>
+  simp[read_reg_def, write_reg_def, functional_storage_def]
+QED
+
+(* The CPU is fixed across the run. Step k takes its undefined flags from
+   u k, so a property over all u covers every choice of flags. *)
 Definition x86_next_def:
-  x86_next (u:num -> eflags) (k, s) (k', s') ⇔ k' = k + 1 ∧ step (u k) s = Next s'
+  x86_next cpu (u:num -> eflags) (k, s) (k', s') ⇔
+    k' = k + 1 ∧ step cpu (u k) s = Next s'
 End
 
 Definition run_def:
-  run (u:num -> eflags) k 0 s = Next s ∧
-  run u k (SUC n) s =
-    case step (u k) s of
-      Next t => run u (k + 1) n t
+  run cpu (u:num -> eflags) k 0 s = Next s ∧
+  run cpu u k (SUC n) s =
+    case step cpu (u k) s of
+      Next t => run cpu u (k + 1) n t
     | Fault f => Fault f
 End
 

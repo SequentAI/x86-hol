@@ -11,9 +11,20 @@ instruction pointer, six boolean status flags, the direction flag, and byte-addr
 with read, write and execute permissions. Each step takes its undefined
 flag values from an indexed stream. A REP string instruction does one
 iteration per step, decrementing RCX and leaving the instruction pointer
-on itself until it finishes. `x86IsaCv` instantiates the model
-with sparse trees, translates it with `cv_trans` for `cv_eval`, and
-proves that the executable step refines the functional model.
+on itself until it finishes.
+
+A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
+16-bit SHLD/SHRD with a masked count above 16, and 16-bit BSWAP. A proof
+can assume the CPU's result as a function of the instruction's operands.
+`default_cpu` returns `NONE` for each of these operations, which produces
+`Fault Unsupported`. Any successful step under `default_cpu` has the same
+result for every `x86_cpu`.
+
+`x86IsaCv` instantiates storage with sparse trees and translates `step_cv`
+for `cv_eval`. The executable step takes a `finite_cpu` profile and refines
+the functional step under `abstract_cpu` for that profile. `CpuFault`
+corresponds to `default_cpu`. `CpuDeFacto` preserves the destination of
+zero-source BSF/BSR and clears the low word on 16-bit BSWAP.
 
 The conformance theories check decoded instructions and their lengths
 against `llvm-objdump`, and check execution and fault outcomes against
