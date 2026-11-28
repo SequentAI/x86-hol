@@ -6,6 +6,38 @@ Libs cv_transLib wordsLib
 
 Type finite_state = ``:(word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
 
+Datatype:
+  finite_cpu = CpuFault | CpuDeFacto
+End
+
+Definition abstract_cpu_def:
+  abstract_cpu CpuFault = default_cpu ∧
+  abstract_cpu CpuDeFacto =
+    <| bit_scan_zero := (λrev sz d. SOME d);
+       shld16_over := K (K (K (K NONE)));
+       bswap16 := (λv. SOME 0w) |>
+End
+
+Triviality abstract_cpu_bit_scan_zero:
+  (abstract_cpu c).bit_scan_zero rev sz d =
+    case c of CpuFault => NONE | CpuDeFacto => SOME d
+Proof
+  Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
+QED
+
+Triviality abstract_cpu_shld16_over:
+  (abstract_cpu c).shld16_over left (d:word16) (src:word16) (k:word8) = NONE
+Proof
+  Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
+QED
+
+Triviality abstract_cpu_bswap16:
+  (abstract_cpu c).bswap16 v =
+    case c of CpuFault => NONE | CpuDeFacto => SOME 0w
+Proof
+  Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
+QED
+
 Definition no_access_def:
   no_access = <| read := F; write := F; execute := F |>
 End
@@ -218,8 +250,8 @@ Proof
 QED
 
 Triviality abstract_execute:
-  execute_with functional_storage u i len (abstract_state s) =
-    abstract_result (execute_with finite_storage u i len s)
+  execute_with functional_storage cpu u i len (abstract_state s) =
+    abstract_result (execute_with finite_storage cpu u i len s)
 Proof
   Cases_on `i` >>
   simp[execute_with_def, abstract_reads, abstract_access_ok, abstract_read_bytes,
@@ -238,11 +270,11 @@ Proof
 QED
 
 Definition step_cv_def:
-  step_cv u s = step_with finite_storage u s
+  step_cv c u s = step_with finite_storage (abstract_cpu c) u s
 End
 
 Theorem step_cv_refines:
-  step u (abstract_state s) = abstract_result (step_cv u s)
+  step (abstract_cpu c) u (abstract_state s) = abstract_result (step_cv c u s)
 Proof
   simp[step_def, step_cv_def, step_with_def, abstract_reads, abstract_fetchable,
        abstract_read_bytes] >>
@@ -251,8 +283,8 @@ Proof
   rw[abstract_result_def, abstract_execute]
 QED
 
-(* Specialise the shared definitions to finite_storage before translation,
-   removing the higher-order storage argument. *)
+(* Specialise to finite_storage and an abstracted finite_cpu before
+   translation, eliminating the function-valued fields. *)
 Definition cv_read_reg_def:
   cv_read_reg s r = read_reg finite_storage s r
 End
@@ -379,7 +411,7 @@ Definition cv_string_step_def:
 End
 
 Definition cv_execute_def:
-  cv_execute u i len s = execute_with finite_storage u i len s
+  cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
 
 val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_def,
@@ -404,13 +436,21 @@ QED
 fun specialise_clause th =
   let
     val eq = SPEC_ALL th
-    val arg = hd (snd (strip_comb (lhs (concl eq))))
+    val args = snd (strip_comb (lhs (concl eq)))
+    val arg = hd args
     val storage = ``finite_storage``
     val theta = match_type (type_of arg) (type_of storage)
+    val cpu = mk_var ("c", ``:finite_cpu``)
+    val cpu_term = mk_comb (``abstract_cpu``, cpu)
+    val cpu_inst = case List.find (fn a => type_of a = ``:x86_cpu``) args of
+                     NONE => []
+                   | SOME a => [a |-> cpu_term]
   in
-    INST [inst theta arg |-> storage] (INST_TYPE theta eq)
+    INST (cpu_inst @ [inst theta arg |-> storage]) (INST_TYPE theta eq)
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
-    |> SIMP_RULE (srw_ss()) [finite_storage_apply]
+    |> SIMP_RULE (srw_ss()) [finite_storage_apply, abstract_cpu_def,
+                              abstract_cpu_bit_scan_zero, abstract_cpu_shld16_over,
+                              abstract_cpu_bswap16]
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
   end;
 

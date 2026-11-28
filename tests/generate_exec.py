@@ -198,6 +198,8 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
         # When a 32-bit CMPXCHG with a register destination fails, it writes
         # the destination back, clearing its upper half, where hardware leaves
         # the register alone; the backend restores it.
+        # It likewise zero-extends the destination of a zero-source 32-bit
+        # BSF/BSR, while the de-facto profile keeps the full old destination.
         fix_reg: list[tuple[int, int]] = []
 
         def on_instruction(uc, address, size, _) -> None:
@@ -227,6 +229,13 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
                 value = uc.reg_read(order[dest])
                 if uc.reg_read(order[0]) & M32 != value & M32:
                     fix_reg.append((dest, value))
+            if op[:2] in (b"\x0f\xbc", b"\x0f\xbd") and len(op) == 3 \
+                    and op[2] >> 6 == 3 and not rex & 8:
+                dest = (op[2] >> 3 & 7) | (rex & 4) << 1
+                source = (op[2] & 7) | (rex & 1) << 3
+                value = uc.reg_read(order[source])
+                if value & M32 == 0:
+                    fix_reg.append((dest, uc.reg_read(order[dest])))
             rest = b[2:] if len(b) > 1 and 0x40 <= b[1] <= 0x4F else b[1:]
             if b[:1] == b"\x66" and rest[:3] == b"\x0f\x38\x02" and len(rest) == 4 \
                     and rest[3] >> 6 == 3:

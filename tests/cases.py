@@ -706,6 +706,7 @@ class CaseBuilder:
         self.madd_cases()
         self.sad_cases()
         self.tier1_cases()
+        self.undefined_result_cases()
         return self.cases
 
     def data(self) -> bytes:
@@ -2975,6 +2976,17 @@ class CaseBuilder:
         # runs it as ADCX, so it has no case here.)
         self.add("blsr with VEX.R set", bytes.fromhex("c462f0f3c8"), undefined=AF | PF)
         self.add("setb with ModRM.reg 3", bytes.fromhex("0f92d8"))
+
+    def undefined_result_cases(self) -> None:
+        """Zero-source BSF/BSR and 16-bit BSWAP with nonzero upper bits."""
+        regs = [0] * 16
+        regs[RSP] = STACK_TOP
+        regs[RAX] = 0x123456789ABCDEF0
+        for opcode, mnemonic in [(b"\x0f\xbc", "bsf"), (b"\x0f\xbd", "bsr")]:
+            for prefix, width, suffix in [(b"\x66", 0, "w"), (b"", 0, "l"), (b"", 1, "q")]:
+                self.add(f"{mnemonic}{suffix} with zero source", prefix + reg_op(opcode, width, RAX, RBX),
+                         regs, flags=0, undefined=CF | PF | AF | SF | OF)
+        self.add("bswapw with nonzero low word", b"\x66\x0f\xc8", regs, flags=FLAG_MASK)
 
 
 def exec_cases() -> list[ExecCase]:

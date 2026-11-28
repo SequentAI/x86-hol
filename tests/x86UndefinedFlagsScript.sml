@@ -102,7 +102,7 @@ QED
 Theorem flags_unchanged:
   (i = Not sz d ∨ i = Movx sg dsz sz r src ∨ i = MovImm sz d v ∨ i = Setcc cc d ∨
    i = Cmov cc sz r src) ∧
-  execute_with ops u i len s = Next t ⇒ t.flags = s.flags
+  execute_with ops cpu u i len s = Next t ⇒ t.flags = s.flags
 Proof
   rw[] >> gvs[execute_with_def, AllCaseEqs()] >>
   imp_res_tac write_operand_flags >> gvs[write_sized_def, write_reg_def, x86_machine_accfupds]
@@ -124,7 +124,7 @@ QED
 
 (* DIV and IDIV take every flag from u. *)
 Theorem div_undefined_flags:
-  execute_with ops u (Div sg sz src) len s = Next t ⇒ t.flags = u
+  execute_with ops cpu u (Div sg sz src) len s = Next t ⇒ t.flags = u
 Proof
   rw[execute_with_def, AllCaseEqs()] >> gvs[AllCaseEqs()] >>
   pairarg_tac >> gvs[] >> rw[] >> simp[write_sized_def, write_reg_def]
@@ -278,8 +278,38 @@ Definition shift_count_def:
          (if sz = S64 then 63w else 31w))
 End
 
+Theorem shift_double_oversize_flags:
+  16 < shift_count ops s S16 cnt ∧
+  execute_with ops cpu u (ShiftDouble left S16 d src cnt) len s = Next t ⇒
+  t.flags = u
+Proof
+  rw[shift_count_def, execute_with_def] >>
+  gvs[AllCaseEqs()] >> imp_res_tac write_operand_flags >> gvs[]
+QED
+
+(* A count of 0x31 reaches the CPU function as 17. The callback accepts
+   only the low words and the requested direction. *)
+Theorem shld16_oversize_register_result:
+  cpu = default_cpu with shld16_over :=
+    (λleft dst src count.
+       if left ∧ dst = 0x1234w ∧ src = 0x5678w ∧ count = 17w
+       then SOME 0xABCDw else NONE) ∧
+  read_reg ops s 0w = 0x123456789ABC1234w ∧
+  read_reg ops s 3w = 0xFEDCBA9876545678w ⇒
+  execute_with ops cpu u (ShiftDouble T S16 (RmReg 0w) 3w (SOME 0x31w)) len s =
+    Next (write_reg ops 0w 0x123456789ABCABCDw (s with flags := u)
+          with rip := s.rip + n2w len)
+Proof
+  strip_tac >>
+  `read_reg ops (s with flags := u) 0w = 0x123456789ABC1234w`
+    by gvs[read_reg_def] >>
+  gvs[execute_with_def, read_operand_def, write_operand_def, write_sized_def,
+      next_rip_def, write_reg_def, size_mask_def, merge_reg_def] >>
+  EVAL_TAC
+QED
+
 Theorem adx_flag_writes:
-  execute_with ops u (Adx overflow sz d src) len s = Next t ⇒
+  execute_with ops cpu u (Adx overflow sz d src) len s = Next t ⇒
   t.flags = if overflow then s.flags with OF := t.flags.OF
             else s.flags with CF := t.flags.CF
 Proof
@@ -288,45 +318,45 @@ Proof
 QED
 
 Theorem movbe_flags_unchanged:
-  execute_with ops u (Movbe sz d src) len s = Next t ⇒ t.flags = s.flags
+  execute_with ops cpu u (Movbe sz d src) len s = Next t ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, AllCaseEqs()] >> imp_res_tac write_operand_flags
 QED
 
 Theorem shuffle_shift_flags_unchanged:
-  (execute_with ops u (VecMov d x) len s = Next t ∨
-   execute_with ops u (Pshufw high d x imm) len s = Next t ∨
-   execute_with ops u (Pshufb d src) len s = Next t ∨
-   execute_with ops u (Pshift left sz x imm) len s = Next t ∨
-   execute_with ops u (Psrad x imm) len s = Next t) ⇒ t.flags = s.flags
+  (execute_with ops cpu u (VecMov d x) len s = Next t ∨
+   execute_with ops cpu u (Pshufw high d x imm) len s = Next t ∨
+   execute_with ops cpu u (Pshufb d src) len s = Next t ∨
+   execute_with ops cpu u (Pshift left sz x imm) len s = Next t ∨
+   execute_with ops cpu u (Psrad x imm) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, write_xmm_def] >>
   gvs[AllCaseEqs(), write_xmm_def]
 QED
 
 Theorem aes_flags_unchanged:
-  (execute_with ops u (AesRound op d src) len s = Next t ∨
-   execute_with ops u (AesImc d x) len s = Next t ∨
-   execute_with ops u (PxorMem d a) len s = Next t) ⇒ t.flags = s.flags
+  (execute_with ops cpu u (AesRound op d src) len s = Next t ∨
+   execute_with ops cpu u (AesImc d x) len s = Next t ∨
+   execute_with ops cpu u (PxorMem d a) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, write_xmm_def] >>
   gvs[AllCaseEqs(), write_xmm_def]
 QED
 
 Theorem clmul_flags_unchanged:
-  (execute_with ops u (Pclmul d x imm) len s = Next t ∨
-   execute_with ops u (Pshiftdq left x imm) len s = Next t ∨
-   execute_with ops u (MovqXmm x r) len s = Next t ∨
-   execute_with ops u (AesKeygen d x imm) len s = Next t ∨
-   execute_with ops u (Palignr d x imm) len s = Next t) ⇒ t.flags = s.flags
+  (execute_with ops cpu u (Pclmul d x imm) len s = Next t ∨
+   execute_with ops cpu u (Pshiftdq left x imm) len s = Next t ∨
+   execute_with ops cpu u (MovqXmm x r) len s = Next t ∨
+   execute_with ops cpu u (AesKeygen d x imm) len s = Next t ∨
+   execute_with ops cpu u (Palignr d x imm) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, write_xmm_def] >> simp[]
 QED
 
 Theorem qword_lane_flags_unchanged:
-  (execute_with ops u (Pinsrq x src imm) len s = Next t ∨
-   execute_with ops u (Pextrq dst x imm) len s = Next t ∨
-   execute_with ops u (Punpcklqdq x y) len s = Next t) ⇒ t.flags = s.flags
+  (execute_with ops cpu u (Pinsrq x src imm) len s = Next t ∨
+   execute_with ops cpu u (Pextrq dst x imm) len s = Next t ∨
+   execute_with ops cpu u (Punpcklqdq x y) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, LET_THM] >>
   gvs[AllCaseEqs(), write_xmm_def, next_rip_def] >>
@@ -337,9 +367,9 @@ Proof
 QED
 
 Theorem dword_lane_flags_unchanged:
-  (execute_with ops u (Pinsrd x src imm) len s = Next t ∨
-   execute_with ops u (Pextrd dst x imm) len s = Next t ∨
-   execute_with ops u (MovdXmm x src) len s = Next t) ⇒ t.flags = s.flags
+  (execute_with ops cpu u (Pinsrd x src imm) len s = Next t ∨
+   execute_with ops cpu u (Pextrd dst x imm) len s = Next t ∨
+   execute_with ops cpu u (MovdXmm x src) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, LET_THM] >>
   gvs[AllCaseEqs(), write_xmm_def, next_rip_def] >>
@@ -350,9 +380,9 @@ Proof
 QED
 
 Theorem blend_compare_widen_flags_unchanged:
-  (execute_with ops u (Pblendvb d src) len s = Next t ∨
-   execute_with ops u (Pcmpd gt d src) len s = Next t ∨
-   execute_with ops u (Pwiden signed sz d a) len s = Next t) ⇒ t.flags = s.flags
+  (execute_with ops cpu u (Pblendvb d src) len s = Next t ∨
+   execute_with ops cpu u (Pcmpd gt d src) len s = Next t ∨
+   execute_with ops cpu u (Pwiden signed sz d a) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def] >>
   gvs[AllCaseEqs(), write_xmm_def]
@@ -361,7 +391,8 @@ QED
 (* Each instruction depends on u through the flags it leaves undefined
    only: AF after OR, AND, XOR and TEST; AF after a shift or double shift
    by a nonzero masked count, OF after one by more than 1, and CF after an
-   8- or 16-bit SHL or SHR by the operand width or more; OF after a
+   8- or 16-bit SHL or SHR by the operand width or more; all flags after
+   a 16-bit SHLD or SHRD by a masked count above 16; OF after a
    rotate by more than 1; SF, ZF, AF
    and PF after IMUL and one-operand MUL and IMUL; every flag after DIV and
    IDIV; OF, SF, PF and AF after TZCNT, LZCNT and the bit tests; CF, OF,
@@ -388,6 +419,7 @@ Theorem execute_undefined_flags:
    | MulWide sg sz src => u.SF = u'.SF ∧ u.ZF = u'.ZF ∧ u.AF = u'.AF ∧ u.PF = u'.PF
    | Div sg sz src => u = u'
    | ShiftDouble left sz d src cnt =>
+       (sz = S16 ∧ 16 < shift_count ops s sz cnt ⇒ u = u') ∧
        (shift_count ops s sz cnt ≠ 0 ⇒ u.AF = u'.AF) ∧
        (1 < shift_count ops s sz cnt ⇒ u.OF = u'.OF)
    | Rotate op sz d cnt => (1 < shift_count ops s sz cnt ⇒ u.OF = u'.OF)
@@ -401,7 +433,7 @@ Theorem execute_undefined_flags:
    | Bls op sz d a => u.AF = u'.AF ∧ u.PF = u'.PF
    | Bextr sz d a c => u.AF = u'.AF ∧ u.SF = u'.SF ∧ u.PF = u'.PF
    | _ => T) ⇒
-  execute_with ops u i len s = execute_with ops u' i len s
+  execute_with ops cpu u i len s = execute_with ops cpu u' i len s
 Proof
   Cases_on `i` >> simp[]
   >~ [`Binop`] >- (disch_then (assume_tac o MATCH_MP binop_agrees) >> simp[execute_with_def])
@@ -429,6 +461,7 @@ Proof
   >- (qspecl_then [`u`, `u'`] assume_tac shift_result_fst >> asm_simp_tac (srw_ss()) [execute_with_def])
   >~ [`ShiftDouble`]
   >- (rw[execute_with_def] >> rpt CASE_TAC >>
+      gvs[shift_count_def] >>
       qmatch_goalsub_abbrev_tac `shift_double_result u fl lft sz' xa xb xk` >>
       `shift_double_result u fl lft sz' xa xb xk = shift_double_result u' fl lft sz' xa xb xk`
         by (irule shift_double_agrees >> gvs[shift_count_def, Abbr `xk`]) >>
@@ -448,8 +481,8 @@ Proof
   simp[execute_with_def]
 QED
 
-(* No instruction but DIV, IDIV, BSF, BSR and 8- and 16-bit SHL and SHR
-   takes CF from u. *)
+(* DIV, IDIV, BSF, BSR, narrow SHL and SHR, and 16-bit SHLD and SHRD
+   with a masked count above 16 can take CF from u. *)
 Theorem binop_ignores_undefined_cf:
   binop_result (u with CF := x) = binop_result u
 Proof
@@ -481,19 +514,19 @@ Proof
 QED
 
 Theorem crc32_flags_unchanged:
-  execute_with ops u (Crc32 sz d src) len s = Next t ⇒ t.flags = s.flags
+  execute_with ops cpu u (Crc32 sz d src) len s = Next t ⇒ t.flags = s.flags
 Proof
   simp[execute_with_def] >> CASE_TAC >> strip_tac >> gvs[write_reg_def]
 QED
 
 Theorem pbinop_flags_unchanged:
-  execute_with ops u (Pbinop op d x) len s = Next t ⇒ t.flags = s.flags
+  execute_with ops cpu u (Pbinop op d x) len s = Next t ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def] >> simp[write_xmm_def]
 QED
 
 Theorem ptest_flags_defined:
-  execute_with ops u (Ptest d x) len s = Next t ⇒
+  execute_with ops cpu u (Ptest d x) len s = Next t ⇒
   t.flags = <| CF := (¬read_xmm ops s d && read_xmm ops s x = 0w);
                PF := F; AF := F; ZF := (read_xmm ops s d && read_xmm ops s x = 0w);
                SF := F; OF := F |>
@@ -528,18 +561,24 @@ QED
 
 Theorem execute_ignores_undefined_cf:
   (∀sg sz r. i ≠ Div sg sz r) ∧ (∀rv sz r src. i ≠ BitScan rv sz r src) ∧
-  (∀op sz d cnt. i = Shift op sz d cnt ⇒ sz = S32 ∨ sz = S64) ⇒
-  execute_with ops (u with CF := x) i len s = execute_with ops u i len s
+  (∀op sz d cnt. i = Shift op sz d cnt ⇒ sz = S32 ∨ sz = S64) ∧
+  (∀left d src cnt. i = ShiftDouble left S16 d src cnt ⇒
+                    shift_count ops s S16 cnt ≤ 16) ⇒
+  execute_with ops cpu (u with CF := x) i len s = execute_with ops cpu u i len s
 Proof
   Cases_on `i` >> simp[]
   >~ [`Shift`]
   >- (rw[] >> simp[execute_with_def, shift_ignores_undefined_cf])
+  >~ [`ShiftDouble`]
+  >- (strip_tac >> Cases_on `s' = S16` >>
+      gvs[execute_with_def, shift_double_ignores_undefined_cf,
+          shift_count_def, GSYM arithmeticTheory.NOT_LESS])
   >~ [`ShiftX`]
   >- (qspecl_then [`u with CF := x`, `u`] assume_tac shift_result_fst >>
       asm_simp_tac (srw_ss()) [execute_with_def]) >>
   REWRITE_TAC[execute_with_def, string_step_def, binop_ignores_undefined_cf,
               imul_ignores_undefined_cf,
-              mul_wide_ignores_undefined_cf, shift_double_ignores_undefined_cf,
+              mul_wide_ignores_undefined_cf,
               rotate_ignores_undefined_cf, bit_count_ignores_undefined_cf,
               bmi_flags_ignores_undefined_cf, bextr_flags_ignores_undefined_cf] >>
   simp[]
@@ -551,8 +590,11 @@ Theorem step_ignores_undefined_cf:
   (∀rv sz r src n. decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
                              s s.rip) ≠ Decoded (BitScan rv sz r src) n) ∧
   (∀op sz d cnt n. decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
-                             s s.rip) = Decoded (Shift op sz d cnt) n ⇒ sz = S32 ∨ sz = S64) ⇒
-  step (u with CF := x) s = step u s
+                             s s.rip) = Decoded (Shift op sz d cnt) n ⇒ sz = S32 ∨ sz = S64) ∧
+  (∀left d src cnt n. decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
+                              s s.rip) = Decoded (ShiftDouble left S16 d src cnt) n ⇒
+                              shift_count functional_storage s S16 cnt ≤ 16) ⇒
+  step cpu (u with CF := x) s = step cpu u s
 Proof
   rw[step_def, step_with_def] >> CASE_TAC >> simp[] >>
   irule execute_ignores_undefined_cf >> metis_tac[]

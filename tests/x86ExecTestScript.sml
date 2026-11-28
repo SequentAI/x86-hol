@@ -1,9 +1,9 @@
 (* Checks the model against the execution cases observed on x86-64 hardware
-   (x86ExecCases): for each case, cv_eval runs step_cv from the case's state
-   to the int3 the hardware stopped at, and compares registers, XMM registers
-   and flags, or
-   the fault raised, and the data window and watched stack bytes where it
-   stopped (before the faulting step on a fault). The undefined-flag argument
+   (x86ExecCases): for each case, cv_eval runs step_cv with CpuDeFacto from
+   the case's state to the int3 or fault where the hardware stopped. It
+   compares registers, XMM registers and flags or the fault raised, along
+   with the data window and watched stack bytes at the last state reached.
+   The undefined-flag argument
    is set to the observed flags, so each check shows the observation is an
    outcome the model allows. *)
 Theory x86ExecTest
@@ -70,12 +70,12 @@ End
 (* The fault that stopped the run, if any, and the last state reached:
    at stop, or before the faulting step. *)
 Definition run_to_def:
-  run_to stop fuel u (s:finite_state) =
+  run_to cpu stop fuel u (s:finite_state) =
     if s.rip = stop then (NONE, s)
     else case fuel of
            0 => (SOME Unsupported, s)
-         | SUC n => case step_cv u s of
-                      Next t => run_to stop n u t
+         | SUC n => case step_cv cpu u s of
+                      Next t => run_to cpu stop n u t
                     | Fault k => (SOME k, s)
 End
 
@@ -94,16 +94,16 @@ Definition windows_agree_def:
 End
 
 Definition agrees_def:
-  agrees ((code, input, outcome, data, stack) : exec_case) ⇔
+  agrees cpu ((code, input, outcome, data, stack) : exec_case) ⇔
     case outcome of
       Reached rip regs xmm flags mask =>
-        (case run_to rip fuel (flags_of_word flags) (test_state code input) of
+        (case run_to cpu rip fuel (flags_of_word flags) (test_state code input) of
            (NONE, t) => read_regs 16 0 t.regs = regs ∧ read_xmms 16 0 t.xmm = xmm ∧
                         flags_word t.flags t.df && mask = flags ∧
                         windows_agree data stack t
          | (SOME _, _) => F)
     | Faulted k =>
-        (case run_to 0w fuel (flags_of_word 0w) (test_state code input) of
+        (case run_to cpu 0w fuel (flags_of_word 0w) (test_state code input) of
            (SOME k', t) => k' = k ∧ windows_agree data stack t
          | (NONE, _) => F)
 End
@@ -115,7 +115,7 @@ fun check i =
   let
     val name = "exec_case_" ^ Int.toString i
     val def = DB.fetch "x86ExecCases" (name ^ "_def")
-    val result = cv_eval (mk_comb (``agrees``, rhs (concl def)))
+    val result = cv_eval (mk_comb (``agrees CpuDeFacto``, rhs (concl def)))
   in
     if aconv (rhs (concl result)) T then
       (save_thm (name ^ "_agrees", EQT_ELIM (PURE_REWRITE_RULE [GSYM def] result)); NONE)
@@ -151,7 +151,7 @@ val start = ``test_state [] (0x100100w, REPLICATE 16 0w, REPLICATE 16 0w, 0w, []
 
 fun check_fault name state reason =
   let
-    val result = cv_eval ``step_cv (flags_of_word 0w) ^state``
+    val result = cv_eval ``step_cv CpuFault (flags_of_word 0w) ^state``
     val expected = ``Fault ^reason : finite_state x86_result``
   in
     if aconv (rhs (concl result)) expected then ignore (save_thm (name, result))
