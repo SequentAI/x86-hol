@@ -98,8 +98,9 @@ Datatype:
   bt = BT | BTS | BTR | BTC
 End
 
-(* LOOP, LOOPE and LOOPNE decrement RCX and branch while it is not 0 (and ZF
-   is set, or clear); JRCXZ branches when RCX is 0. *)
+(* LOOP, LOOPE and LOOPNE decrement RCX (ECX under a 32-bit address size)
+   and branch while it is not 0 (and ZF is set, or clear); JRCXZ (JECXZ)
+   branches when it is 0. *)
 Datatype:
   loop = LOOP | LOOPE | LOOPNE | JRCXZ
 End
@@ -140,9 +141,10 @@ Datatype:
 End
 
 (* Mem: base (if any) + index << scale (if any) + displacement. RipRel: the
-   displacement from the end of the instruction. *)
+   displacement from the end of the instruction. Addr32: the address,
+   truncated to 32 bits and zero-extended (a 67 address-size prefix). *)
 Datatype:
-  address = Mem (word4 option) (word4 option) word2 word64 | RipRel word64
+  address = Mem (word4 option) (word4 option) word2 word64 | RipRel word64 | Addr32 address
 End
 
 (* RmHigh r: AH, CH, DH or BH, bits 15:8 of register r (0..3), named by
@@ -154,7 +156,9 @@ End
 (* Instructions take the destination first. A size is the operand size:
    S8 for byte forms, S16 with a 66 prefix, S64 with REX.W, S32 otherwise
    (S64 by default for stack and branch operands). Immediates are held
-   sign-extended to 64 bits. *)
+   sign-extended to 64 bits. The bool of Loop, Xlat and StringOp is a 32-bit
+   address size (a 67 prefix): ECX, EBX, ESI and EDI in place of RCX, RBX,
+   RSI and RDI. *)
 Datatype:
   x86_instr =
     MovImm size rm word64               (* B0+r ib, B8+r iw/id/io, C6 /0 ib, C7 /0 iz *)
@@ -217,10 +221,10 @@ Datatype:
   | Jcc word4 word64                    (* 70..7F cb; 0F 80..8F cd *)
   | Jmp word64                          (* EB cb; E9 cd *)
   | JmpInd rm                           (* FF /4 *)
-  | Loop loop word64                    (* E0..E3 cb *)
+  | Loop bool loop word64               (* E0..E3 cb; 67 E3: JECXZ *)
   | Ret word16                          (* C3; C2 iw *)
-  | Xlat                                (* D7 *)
-  | StringOp strop size rep             (* A4..A7, AA..AF *)
+  | Xlat bool                           (* D7 *)
+  | StringOp strop size rep bool        (* A4..A7, AA..AF *)
   | Nop                                 (* 90, F3 90, and the hint NOPs 0F 0D, 0F 18..1F /r *)
   | VecLoad bool word4 address          (* 0F 10, F3 0F 6F /r: MOVUPS, MOVDQU xmm, m128;
                                            66 0F 6F /r: MOVDQA xmm, m128 (aligned, T) *)
@@ -311,11 +315,16 @@ Definition displacement_def:
     else Decoded (sw2sw (w2w (le_word (TAKE 4 bytes)) : word32)) 4
 End
 
-(* ModRM (and SIB) bytes under the REX bits r, x, b: the reg field and the
-   r/m operand. *)
+(* A memory operand's address, under a 32-bit address size or not. *)
+Definition sized_address_def:
+  sized_address a32 a = if a32 then Addr32 a else a
+End
+
+(* ModRM (and SIB) bytes under the REX bits r, x, b and the address size
+   (a32 for 32 bits): the reg field and the r/m operand. *)
 Definition decode_modrm_def:
-  decode_modrm (r,x,b) [] = Truncated ∧
-  decode_modrm (r,x,b) (modrm::rest) =
+  decode_modrm (r,x,b,a32) [] = Truncated ∧
+  decode_modrm (r,x,b,a32) (modrm::rest) =
     let md = (7 >< 6) modrm : word2;
         reg = reg_num r ((5 >< 3) modrm);
         field = (2 >< 0) modrm : word3
@@ -332,33 +341,35 @@ Definition decode_modrm_def:
              in
                if base = 5w ∧ md = 0w then
                  (case displacement 2w rest' of
-                    Decoded d n => Decoded (reg, RmMem (Mem NONE idx scale d)) (2 + n)
+                    Decoded d n => Decoded (reg, RmMem (sized_address a32 (Mem NONE idx scale d))) (2 + n)
                   | other => unmatched other)
                else
                  case displacement md rest' of
                    Decoded d n =>
-                     Decoded (reg, RmMem (Mem (SOME (reg_num b base)) idx scale d)) (2 + n)
+                     Decoded (reg, RmMem (sized_address a32 (Mem (SOME (reg_num b base)) idx scale d)))
+                             (2 + n)
                  | other => unmatched other)
       else if field = 5w ∧ md = 0w then
         (case displacement 2w rest of
-           Decoded d n => Decoded (reg, RmMem (RipRel d)) (1 + n)
+           Decoded d n => Decoded (reg, RmMem (sized_address a32 (RipRel d))) (1 + n)
          | other => unmatched other)
       else
         case displacement md rest of
-          Decoded d n => Decoded (reg, RmMem (Mem (SOME (reg_num b field)) NONE 0w d)) (1 + n)
+          Decoded d n =>
+            Decoded (reg, RmMem (sized_address a32 (Mem (SOME (reg_num b field)) NONE 0w d))) (1 + n)
         | other => unmatched other
 End
 
 (* Prefixes in 64-bit mode: 66 (operand size, or a vector form's mandatory
-   prefix), F2 and F3 (repeat, or mandatory prefixes), the null segment
-   overrides 2E, 3E, 26 and 36, which are ignored, and REX bytes (40-4F),
-   which count only right before the opcode. LOCK, the FS and GS overrides
-   and the 67 address-size prefix are not modelled. *)
+   prefix), 67 (32-bit address size), F2 and F3 (repeat, or mandatory
+   prefixes), the null segment overrides 2E, 3E, 26 and 36, which are
+   ignored, and REX bytes (40-4F), which count only right before the opcode.
+   LOCK and the FS and GS overrides are not modelled. *)
 Definition split_prefixes_def:
   split_prefixes [] = ([], []) ∧
   split_prefixes (b::bs) =
-    if b = 0x66w ∨ b = 0xF2w ∨ b = 0xF3w ∨ b = 0x2Ew ∨ b = 0x3Ew ∨ b = 0x26w ∨ b = 0x36w ∨
-       b && 0xF0w = 0x40w then
+    if b = 0x66w ∨ b = 0x67w ∨ b = 0xF2w ∨ b = 0xF3w ∨ b = 0x2Ew ∨ b = 0x3Ew ∨ b = 0x26w ∨
+       b = 0x36w ∨ b && 0xF0w = 0x40w then
       (let (ps, rest) = split_prefixes bs in (b::ps, rest))
     else ([], b::bs)
 End
@@ -373,10 +384,11 @@ Definition has_rex_def:
   has_rex (b::bs) = (b && 0xF0w = 0x40w ∨ has_rex bs)
 End
 
-(* What the prefixes say: an operand-size (66) prefix, the repeat prefix (F2
-   or F3, 0w when absent) and the REX byte (0w when absent). *)
+(* What the prefixes say: an operand-size (66) prefix, an address-size (67)
+   prefix, the repeat prefix (F2 or F3, 0w when absent) and the REX byte (0w
+   when absent). *)
 Datatype:
-  prefix = <| opsize : bool; rep : word8; rex : word8 |>
+  prefix = <| opsize : bool; addr32 : bool; rep : word8; rex : word8 |>
 End
 
 (* The operand size of a form with byte (S8) and full-size variants, at its
@@ -390,8 +402,9 @@ Definition stack_size_def:
   stack_size pf = if pf.opsize ∧ ¬word_bit 3 pf.rex then S16 else S64
 End
 
-Definition rex_bits_def:
-  rex_bits (rex:word8) = (word_bit 2 rex, word_bit 1 rex, word_bit 0 rex)
+(* The REX bits R, X and B and the address size, for decode_modrm. *)
+Definition modrm_bits_def:
+  modrm_bits pf = (word_bit 2 pf.rex, word_bit 1 pf.rex, word_bit 0 pf.rex, pf.addr32)
 End
 
 (* An operand of size sz: registers 4..7 of a byte operand are AH..BH
@@ -520,9 +533,10 @@ Definition sse4_binop_def:
 End
 
 (* The vector forms 0F b after the mandatory prefix p (0w when
-   absent) and the REX byte, with the bytes from b on and the number of
-   bytes from the 0F on. REX.R and REX.B select XMM8..XMM15 and R8..R15;
-   REX.W is admitted for the 66-prefixed MOVQ, PINSRQ and PEXTRQ forms. *)
+   absent), the REX byte and the address size, with the bytes from b on and
+   the number of bytes from the 0F on. REX.R and REX.B select XMM8..XMM15
+   and R8..R15; REX.W is admitted for the 66-prefixed MOVQ, PINSRQ and
+   PEXTRQ forms. *)
 Definition aes_opcode_def:
   aes_opcode (b:word8) =
     if b = 0xDCw then SOME AESENC else
@@ -532,9 +546,9 @@ Definition aes_opcode_def:
 End
 
 Definition decode_sse_def:
-  decode_sse (p:word8) (rex:word8) [] = Truncated ∧
-  decode_sse p rex (b::rest) =
-    let bits = (word_bit 2 rex, word_bit 1 rex, word_bit 0 rex) in
+  decode_sse (p:word8) (rex:word8) (a32:bool) [] = Truncated ∧
+  decode_sse p rex a32 (b::rest) =
+    let bits = (word_bit 2 rex, word_bit 1 rex, word_bit 0 rex, a32) in
       if word_bit 3 rex then
         (if p = 0x66w ∧ b = 0x7Ew then
            (case decode_reg_modrm bits rest of
@@ -690,7 +704,7 @@ End
 Definition decode_0f38_def:
   decode_0f38 pf [] = Truncated ∧
   decode_0f38 pf (c::rest) =
-    let rex = pf.rex; bits = rex_bits rex; sz = op_size pf in
+    let rex = pf.rex; bits = modrm_bits pf; sz = op_size pf in
       if c = 0xF6w then
         (if pf.rep = 0xF2w ∨ ¬pf.opsize ∧ pf.rep ≠ 0xF3w then Rejected
          else case modrm_imm bits 0 rest of
@@ -718,7 +732,7 @@ End
 Definition decode_0f_def:
   decode_0f pf [] = Truncated ∧
   decode_0f pf (b::rest) =
-    let rex = pf.rex; bits = rex_bits rex; sz = op_size pf;
+    let rex = pf.rex; bits = modrm_bits pf; sz = op_size pf;
         bsz = if word_bit 0 b then sz else S8
     in
       if b = 0x38w ∧ (case rest of c::_ => c = 0xF0w ∨ c = 0xF1w ∨ c = 0xF6w | [] => T) then
@@ -804,7 +818,8 @@ Definition decode_0f_def:
                   | other => unmatched other)
       else if b && 0xF8w = 0xC8w then Decoded (Bswap sz (reg_num (word_bit 0 rex) (w2w b))) 2
       else if pf.opsize ∧ pf.rep ≠ 0w then Rejected
-      else decode_sse (if pf.rep ≠ 0w then pf.rep else if pf.opsize then 0x66w else 0w) rex (b::rest)
+      else decode_sse (if pf.rep ≠ 0w then pf.rep else if pf.opsize then 0x66w else 0w) rex pf.addr32
+                      (b::rest)
 End
 
 (* The VEX-encoded BMI1 and BMI2 forms after a C4 byte, with the number of
@@ -814,15 +829,15 @@ End
    none, 1: 66, 2: F3, 3: F2). Forms with L = 1, other maps, and RORX with
    vvvv in use are rejected from the byte that holds them. *)
 Definition decode_vex_def:
-  decode_vex [] = Truncated ∧
-  decode_vex (b1::rest) =
+  decode_vex (a32:bool) [] = Truncated ∧
+  decode_vex a32 (b1::rest) =
     let mmap = (4 >< 0) b1 : word5 in
       if mmap ≠ 2w ∧ mmap ≠ 3w then Rejected
       else case rest of
         [] => Truncated
       | b2::rest' =>
           let v = ¬((6 >< 3) b2) : word4; pp = (1 >< 0) b2 : word2;
-              bits = (¬word_bit 7 b1, ¬word_bit 6 b1, ¬word_bit 5 b1);
+              bits = (¬word_bit 7 b1, ¬word_bit 6 b1, ¬word_bit 5 b1, a32);
               sz = if word_bit 7 b2 then S64 else S32
           in
             if word_bit 2 b2 ∨ mmap = 3w ∧ (pp ≠ 3w ∨ v ≠ 0w) then Rejected
@@ -866,7 +881,7 @@ End
    Intel and AMD CPUs execute it differently. *)
 Definition decode_one_def:
   decode_one pf (op:word8) rest =
-    let rex = pf.rex; bits = rex_bits rex; sz = op_size pf; ssz = stack_size pf;
+    let rex = pf.rex; bits = modrm_bits pf; sz = op_size pf; ssz = stack_size pf;
         bsz = if word_bit 0 op then sz else S8;
         rb = reg_num (word_bit 0 rex) (w2w op)
     in
@@ -937,9 +952,9 @@ Definition decode_one_def:
       else if op = 0x9Ew then Decoded Sahf 1
       else if op = 0x9Fw then Decoded Lahf 1
       else if op && 0xFCw = 0xA0w then
-        (case immediate 8 rest of
+        (case immediate (if pf.addr32 then 4 else 8) rest of
            Decoded a n =>
-             let m = RmMem (Mem NONE NONE 0w a) in
+             let m = RmMem (sized_address pf.addr32 (Mem NONE NONE 0w a)) in
                Decoded (if word_bit 1 op then Mov bsz m (RmReg 0w) else Mov bsz (RmReg 0w) m)
                        (1 + n)
          | other => unmatched other)
@@ -948,7 +963,7 @@ Definition decode_one_def:
            Decoded v n => Decoded (BinopImm TEST bsz (RmReg 0w) v) (1 + n)
          | other => unmatched other)
       else if 0xA4w ≤₊ op ∧ op ≤₊ 0xAFw then
-        Decoded (StringOp (string_op op) bsz (string_rep op pf.rep)) 1
+        Decoded (StringOp (string_op op) bsz (string_rep op pf.rep) pf.addr32) 1
       else if op && 0xF0w = 0xB0w then
         (let s = if op <₊ 0xB8w then S8 else sz in
            case immediate (if s = S64 then 8 else imm_bytes s) rest of
@@ -989,13 +1004,13 @@ Definition decode_one_def:
            a::b::c::_ => Decoded (Enter ssz (w2w (le_word [a; b])) c) 4
          | _ => Truncated)
       else if op = 0xC9w then Decoded (Leave ssz) 1
-      else if op = 0xD7w then Decoded Xlat 1
+      else if op = 0xD7w then Decoded (Xlat pf.addr32) 1
       else if op && 0xFCw = 0xE0w then
         (if pf.opsize then Rejected
          else case immediate 1 rest of
                 Decoded d n =>
-                  Decoded (Loop (if op = 0xE0w then LOOPNE else if op = 0xE1w then LOOPE
-                                 else if op = 0xE2w then LOOP else JRCXZ) d) (1 + n)
+                  Decoded (Loop pf.addr32 (if op = 0xE0w then LOOPNE else if op = 0xE1w then LOOPE
+                                           else if op = 0xE2w then LOOP else JRCXZ) d) (1 + n)
               | other => unmatched other)
       else if op = 0xE8w ∨ op = 0xE9w ∨ op = 0xEBw then
         (if pf.opsize then Rejected
@@ -1040,7 +1055,7 @@ Definition decode_one_def:
                   | other => unmatched other)
       else if op = 0x0Fw then decode_0f pf rest
       else if op = 0xC4w then
-        (if pf.opsize ∨ pf.rep ≠ 0w ∨ rex ≠ 0w then Rejected else decode_vex rest)
+        (if pf.opsize ∨ pf.rep ≠ 0w ∨ rex ≠ 0w then Rejected else decode_vex pf.addr32 rest)
       else Rejected
 End
 
@@ -1059,7 +1074,7 @@ Definition decode_def:
         let rex = (case REVERSE prefixes of
                      b::_ => if b && 0xF0w = 0x40w then b else 0w
                    | [] => 0w);
-            pf = <| opsize := has_prefix 0x66w prefixes;
+            pf = <| opsize := has_prefix 0x66w prefixes; addr32 := has_prefix 0x67w prefixes;
                     rep := (if has_prefix 0xF3w prefixes then 0xF3w
                             else if has_prefix 0xF2w prefixes then 0xF2w else 0w);
                     rex := rex |>
@@ -2209,7 +2224,14 @@ Definition address_of_def:
     (case base of NONE => 0w | SOME b => read_reg ops s b) +
     (case index of NONE => 0w | SOME i => read_reg ops s i << w2n scale) +
     disp ∧
-  address_of ops s len (RipRel disp) = s.rip + n2w len + disp
+  address_of ops s len (RipRel disp) = s.rip + n2w len + disp ∧
+  address_of ops s len (Addr32 a) = address_of ops s len a && 0xFFFFFFFFw
+End
+
+(* The size of the address registers: ECX, EBX, ESI and EDI under a 32-bit
+   address size (a32), all of RCX, RBX, RSI and RDI otherwise. *)
+Definition addr_reg_size_def:
+  addr_reg_size a32 = if a32 then S32 else S64
 End
 
 Definition read_bytes_def:
@@ -2361,12 +2383,14 @@ Definition word_flags_def:
 End
 
 (* One iteration of a string instruction, without moving RIP. RSI and RDI
-   step by the operand size, down when DF is set. *)
+   (ESI and EDI under a 32-bit address size, written zero-extended) step by
+   the operand size, down when DF is set. *)
 Definition string_step_def:
-  string_step ops u op sz s =
+  string_step ops u op sz a32 s =
     let n = size_bytes sz;
         d = (if s.df then -n2w n else n2w n);
-        si = read_reg ops s 6w; di = read_reg ops s 7w
+        asz = addr_reg_size a32;
+        si = read_reg ops s 6w && size_mask asz; di = read_reg ops s 7w && size_mask asz
     in
       case op of
         MOVS =>
@@ -2374,7 +2398,7 @@ Definition string_step_def:
              NONE => Fault Load
            | SOME v =>
                case store ops n di v s of
-                 Next t => Next (write_reg ops 7w (di + d) (write_reg ops 6w (si + d) t))
+                 Next t => Next (write_sized ops asz 7w (di + d) (write_sized ops asz 6w (si + d) t))
                | Fault f => Fault f)
       | CMPS =>
           (case load ops n si s of
@@ -2383,21 +2407,21 @@ Definition string_step_def:
                case load ops n di s of
                  NONE => Fault Load
                | SOME b =>
-                   Next (write_reg ops 7w (di + d) (write_reg ops 6w (si + d) s)
+                   Next (write_sized ops asz 7w (di + d) (write_sized ops asz 6w (si + d) s)
                          with flags := SND (binop_result u F sz CMP a b)))
       | STOS =>
           (case store ops n di (read_reg ops s 0w) s of
-             Next t => Next (write_reg ops 7w (di + d) t)
+             Next t => Next (write_sized ops asz 7w (di + d) t)
            | Fault f => Fault f)
       | LODS =>
           (case load ops n si s of
              NONE => Fault Load
-           | SOME v => Next (write_reg ops 6w (si + d) (write_sized ops sz 0w v s)))
+           | SOME v => Next (write_sized ops asz 6w (si + d) (write_sized ops sz 0w v s)))
       | SCAS =>
           (case load ops n di s of
              NONE => Fault Load
            | SOME b =>
-               Next (write_reg ops 7w (di + d) s
+               Next (write_sized ops asz 7w (di + d) s
                      with flags := SND (binop_result u F sz CMP (read_reg ops s 0w && size_mask sz) b)))
 End
 
@@ -2628,8 +2652,11 @@ Definition execute_with_def:
   execute_with ops cpu u (Bt op sz d r) len s =
     (let off = read_reg ops s r && size_mask sz;
          i = w2n off MOD (8 * size_bytes sz);
-         m = (case d of RmMem a => RmMem (Mem NONE NONE 0w (address_of ops s len a + bit_base sz off))
-                      | _ => d)
+         m = (case d of
+                RmMem a =>
+                  let b = Mem NONE NONE 0w (address_of ops s len a + bit_base sz off) in
+                    RmMem (case a of Addr32 _ => Addr32 b | _ => b)
+              | _ => d)
      in
        case read_operand ops sz s len m of
          NONE => Fault Load
@@ -2819,35 +2846,41 @@ Definition execute_with_def:
     (case read_operand ops S64 s len src of
        NONE => Fault Load
      | SOME target => Next (s with rip := target)) ∧
-  execute_with ops cpu u (Loop op d) len s =
-    (let c = read_reg ops s 1w in
+  execute_with ops cpu u (Loop a32 op d) len s =
+    (let asz = addr_reg_size a32; c = read_reg ops s 1w && size_mask asz in
        if op = JRCXZ then
          Next (s with rip := s.rip + n2w len + (if c = 0w then d else 0w))
        else
          let c = c - 1w;
              taken = (c ≠ 0w ∧ (op = LOOP ∨ (op = LOOPE ⇔ s.flags.ZF)))
          in
-           Next (write_reg ops 1w c s with rip := s.rip + n2w len + (if taken then d else 0w))) ∧
+           Next (write_sized ops asz 1w c s with rip := s.rip + n2w len + (if taken then d else 0w))) ∧
   execute_with ops cpu u (Ret n) len s =
     (let sp = read_reg ops s 4w in
        case load ops 8 sp s of
          NONE => Fault Load
        | SOME v => Next (write_reg ops 4w (sp + 8w + w2w n) s with rip := v)) ∧
-  execute_with ops cpu u Xlat len s =
-    (case load ops 1 (read_reg ops s 3w + (read_reg ops s 0w && 0xFFw)) s of
+  execute_with ops cpu u (Xlat a32) len s =
+    (case load ops 1 ((read_reg ops s 3w + (read_reg ops s 0w && 0xFFw)) && size_mask (addr_reg_size a32)) s of
        NONE => Fault Load
      | SOME v => Next (write_sized ops S8 0w v s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (StringOp op sz rep) len s =
-    (let c = read_reg ops s 1w in
-       if rep ≠ NoRep ∧ c = 0w then Next (s with rip := s.rip + n2w len)
+  execute_with ops cpu u (StringOp op sz rep a32) len s =
+    (let asz = addr_reg_size a32; c = read_reg ops s 1w && size_mask asz in
+       if rep ≠ NoRep ∧ c = 0w then
+         (* With ECX 0, Intel CPUs clear RCX's upper half and truncate RSI
+            (MOVS) and RDI (MOVS, STOS) to 32 bits; AMD CPUs leave them. *)
+         (if a32 ∧ (read_reg ops s 1w >>> 32 ≠ 0w ∨ op = MOVS ∧ read_reg ops s 6w >>> 32 ≠ 0w ∨
+                    (op = MOVS ∨ op = STOS) ∧ read_reg ops s 7w >>> 32 ≠ 0w)
+          then Fault Unsupported
+          else Next (s with rip := s.rip + n2w len))
        else
-         case string_step ops u op sz s of
+         case string_step ops u op sz a32 s of
            Fault f => Fault f
          | Next t =>
              if rep = NoRep then Next (t with rip := s.rip + n2w len)
              else
                let c = c - 1w;
-                   t = write_reg ops 1w c t;
+                   t = write_sized ops asz 1w c t;
                    stop = (c = 0w ∨ (op = CMPS ∨ op = SCAS) ∧ (rep = RepE ⇔ ¬t.flags.ZF))
                in
                  Next (if stop then t with rip := s.rip + n2w len else t)) ∧

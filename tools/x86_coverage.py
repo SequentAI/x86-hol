@@ -18,10 +18,15 @@ Each iform is put in a tier by its XED ISA set and instruction class:
   3    256-bit AVX, AVX2 and FMA; LOCK forms, fences, FS/GS base, SYSCALL
   out  system and I/O, x87 and MMX, AVX-512, and everything newer
 
-Words with a LOCK, FS or GS segment, or 67 address-size prefix are
-reported in rows of their own and do not count towards their iform, as are
-VEX words after a REX, 66, F2 or F3 byte, which the SDM makes #UD (XED
-reads some of them, such as 40 2E C4 ..., as the VEX instruction).
+Words with a LOCK, FS or GS segment prefix are reported in rows of their
+own and do not count towards their iform, as are VEX words after a REX, 66,
+F2 or F3 byte, which the SDM makes #UD (XED reads some of them, such as
+40 2E C4 ..., as the VEX instruction).
+
+Tier-1 iforms the sweep can't reach are XED's forms for other modes (32-bit
+operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
+invalid); UNREACHABLE names each with its reason, and the report flags any
+other unreached tier-1 iform and any of these the sweep reaches.
 
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
@@ -202,7 +207,8 @@ for _o in BT_OPS:
 for _o in FLAG_OPS:
     HOL_FORMS[f"FlagOp {_o}"] = {_o}
 for _o in LOOPS:
-    HOL_FORMS[f"Loop {_o}"] = {_o}
+    HOL_FORMS[f"Loop {_o}"] = HOL_FORMS[f"Loop F {_o}"] = {_o}
+    HOL_FORMS[f"Loop T {_o}"] = {"JECXZ" if _o == "JRCXZ" else _o}  # 32-bit address size
 for _o in STRING_OPS:
     for _size, _w in zip(("S8", "S16", "S32", "S64"), "BWDQ"):
         for _rep, _r in (("NoRep", ""), ("RepE", "REP_" if _o in ("MOVS", "STOS", "LODS")
@@ -216,6 +222,8 @@ def hol_key(instruction: str) -> str:
     words = instruction.split()
     if words[0] == "StringOp":  # the width and repeat mode name XED's class
         return " ".join(words[:4])
+    if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
+        return " ".join(words[:3])
     return " ".join(words[:2]) if words[0] in KEYED else words[0]
 
 
@@ -225,20 +233,22 @@ def hol_key(instruction: str) -> str:
 ESCAPES = {0x0F, 0xC4, 0xC5}
 LEGACY = {0x66, 0x67, 0xF2, 0xF3, 0xF0, 0x2E, 0x3E, 0x26, 0x36, 0x64, 0x65}
 # Every order of at most one each of 66, F2 or F3, and a null segment
-# override; the prefixes of the rows below are swept alone.
+# override; 67 alone and after 66 or F3; a REX byte before a legacy prefix,
+# which the CPU ignores; and the prefixes of the rows below alone.
 PREFIX_SETS = [list(order)
                for choice in itertools.product([None, 0x66], [None, 0xF2, 0xF3],
                                                [None, 0x2E, 0x3E, 0x26, 0x36])
                for order in itertools.permutations(b for b in choice if b is not None)]
-PREFIX_SETS += [[0xF0], [0x64], [0x65], [0x67]]
+PREFIX_SETS += [[0x67], [0x66, 0x67], [0xF3, 0x67], [0x48, 0x66], [0x44, 0xF2], [0x41, 0xF3], [0x4C, 0x2E],
+                [0x48, 0x67], [0xF0], [0x64], [0x65]]
 REXES = [None, *range(0x40, 0x50)]
 # A word's row: the prefixes that keep it from counting towards its iform.
-ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment", 0x67: "address size"}
+ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment"}
 BEFORE_VEX = "REX, 66, F2 or F3 before VEX"
-# Prefix orders swept before VEX words: segment prefixes are allowed there,
-# REX, 66, F2 and F3 make the word #UD.
-VEX_PREFIXES = [[0x2E], [0x40], [0x48], [0x66], [0xF2], [0xF3], [0x40, 0x2E], [0x2E, 0x40],
-                [0x2E, 0x66]]
+# Prefix orders swept before VEX words: segment and 67 prefixes are allowed
+# there, REX, 66, F2 and F3 make the word #UD.
+VEX_PREFIXES = [[0x2E], [0x67], [0x2E, 0x67], [0x40], [0x48], [0x66], [0xF2], [0xF3],
+                [0x40, 0x2E], [0x2E, 0x40], [0x2E, 0x66]]
 
 
 def heads() -> list[bytes]:
@@ -290,13 +300,13 @@ def row_of(word: bytes) -> str:
 
 # Intel ignores a 66 prefix on near branches in 64-bit mode; AMD truncates
 # the target to 16 bits.
-NEAR_BRANCHES = {"JMP", "CALL_NEAR", "RET_NEAR", "JRCXZ", "LOOP", "LOOPE", "LOOPNE"} | {
+NEAR_BRANCHES = {"JMP", "CALL_NEAR", "RET_NEAR", "JRCXZ", "JECXZ", "LOOP", "LOOPE", "LOOPNE"} | {
     f"J{c}" for c in CONDITIONS}
 
 
 def vendor_defined(iclass: str, word: bytes) -> bool:
     """Whether Intel and AMD CPUs execute the word differently."""
-    prefixes = word[:next(i for i, b in enumerate(word) if b not in LEGACY)]
+    prefixes = word[:next(i for i, b in enumerate(word) if b not in LEGACY and b & 0xF0 != 0x40)]
     return iclass in NEAR_BRANCHES and 0x66 in prefixes
 
 
@@ -517,6 +527,22 @@ def llvm_decodes(words: list[bytes], llvm: Path | None) -> list[Reading]:
 
 STATES = ("covered", "partial", "missing", "unsampled", "unreached")
 
+# The tier-1 iforms XED defines only outside 64-bit mode, and why.
+UNREACHABLE = {
+    **{f"{op}_{form}_IMMb_82r{digit}": "82 is invalid in 64-bit mode"
+       for digit, op in enumerate(["ADD", "OR", "ADC", "SBB", "AND", "SUB", "XOR", "CMP"])
+       for form in ("GPR8", "MEMb")},
+    "INC_GPRv_40": "40..4F are REX prefixes in 64-bit mode",
+    "DEC_GPRv_48": "40..4F are REX prefixes in 64-bit mode",
+    **{f"{branch}_RELBRz": "16/32-bit displacement outside 64-bit mode (RELBRd there)"
+       for branch in ["JMP", "CALL_NEAR"] + [f"J{c}" for c in CONDITIONS]},
+    "JCXZ_RELBRb": "16-bit address size, which 64-bit mode lacks",
+    "PUSHFD": "32-bit operand size, which 64-bit mode lacks for PUSHF",
+    "POPFD": "32-bit operand size, which 64-bit mode lacks for POPF",
+    "MOVSX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
+    "MOVZX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
+}
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -621,6 +647,12 @@ def main() -> None:
         print(f"tier 1 iforms not covered: {len(gaps)}")
         for r in gaps:
             print(f"  {r['iform']} ({r['state']}, {r['decoded']}/{r['in_scope']})")
+    unreached = {r["iform"] for r in report if r["tier"] == "1" and r["state"] == "unreached"}
+    print(f"tier 1 iforms unreached: {len(unreached)}")
+    for name in sorted(unreached):
+        print(f"  {name}: {UNREACHABLE.get(name, 'NOT EXPECTED')}")
+    for name in sorted(UNREACHABLE.keys() - unreached):
+        print(f"  {name}: expected unreached, but reached")
     for row in rows[1:]:
         print(f"{row if row == BEFORE_VEX else row + ' prefix'}: {per_row[row]['words']} words, "
               f"{per_row[row]['decoded']} decoded by HOL4")

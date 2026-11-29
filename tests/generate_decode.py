@@ -15,7 +15,7 @@ which the model must reject. llvm-objdump's AT&T output is parsed into the
 model's instruction syntax; a form outside the slice stops the script.
 """
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 import subprocess
@@ -36,9 +36,9 @@ VEX_SHIFTS = {"shlx": "SHL", "shrx": "SHR", "sarx": "SAR"}
 BLS = {"blsr": "BLSR", "blsi": "BLSI", "blsmsk": "BLSMSK"}
 STRING_OPS = {"movs": "MOVS", "cmps": "CMPS", "stos": "STOS", "lods": "LODS", "scas": "SCAS"}
 FLAG_OPS = {"clc": "CLC", "stc": "STC", "cmc": "CMC", "cld": "CLD", "std": "STD"}
-LOOPS = {"loop": "LOOP", "loope": "LOOPE", "loopne": "LOOPNE", "jrcxz": "JRCXZ"}
+LOOPS = {"loop": "LOOP", "loope": "LOOPE", "loopne": "LOOPNE", "jrcxz": "JRCXZ", "jecxz": "JRCXZ"}
 SIZES = {"b": "S8", "w": "S16", "l": "S32", "q": "S64"}
-LEGACY_PREFIXES = {0x66, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36}
+LEGACY_PREFIXES = {0x66, 0x67, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36}
 BITS = {"S8": 8, "S16": 16, "S32": 32, "S64": 64}
 HIGH = ["ah", "ch", "dh", "bh"]
 PBINOPS = {"xorps": "PXOR", "pxor": "PXOR", "paddd": "PADDD", "paddq": "PADDQ", "pand": "PAND",
@@ -68,6 +68,9 @@ class Disassembled:
     operands: list[str]
     target: int | None  # branch target address
     raw: bytes  # the encoding, for forms LLVM prints alike (LEAVE and ENTER with 66)
+    # A 32-bit address size: llvm-objdump prints addr32 where no operand shows
+    # it; instruction() also sets it from the operands.
+    addr32: bool = False
 
 
 def register(text: str) -> tuple[int, str]:
@@ -97,22 +100,37 @@ def signed(value: int, bits: int) -> int:
     return value & (1 << 64) - 1
 
 
+MEMORY = re.compile(r"(%[cdes]s:)?(-?0x[0-9a-f]+|-?\d+)?(\((%\w+)?(?:,(%\w+)(?:,(\d))?)?\))?")
+A32 = "a32:"  # marks a memory operand under a 32-bit address size
+
+
+def is_memory(text: str) -> bool:
+    match = MEMORY.fullmatch(text.removeprefix(A32))
+    return bool(match and (match.group(2) or match.group(3)))
+
+
 def memory(text: str) -> str:
-    """The model's address for an AT&T memory operand."""
-    text = re.sub(r"^%[cdes]s:", "", text)
-    if re.fullmatch(r"-?0x[0-9a-f]+|-?\d+", text):  # absolute, no base or index
-        return f"(Mem NONE NONE 0w 0x{signed(int(text, 0), 64):x}w)"
-    match = re.fullmatch(r"(-?0x[0-9a-f]+|-?\d+)?\((%\w+)?(?:,(%\w+)(?:,(\d))?)?\)", text)
-    if not match:
+    """The model's address for an AT&T memory operand, marked with A32 under
+    a 32-bit address size."""
+    a32 = text.startswith(A32)
+    match = MEMORY.fullmatch(text.removeprefix(A32))
+    if not is_memory(text) or not match:
         raise ValueError(f"unexpected memory operand {text}")
-    disp, base, index, scale = match.groups()
-    displacement = signed(int(disp, 0) if disp else 0, 64)
-    if base == "%rip":
-        return f"(RipRel 0x{displacement:x}w)"
-    base_term = "NONE" if base is None else f"(SOME {register(base)[0]}w)"
-    index_term = "NONE" if index is None else f"(SOME {register(index)[0]}w)"
-    log_scale = {None: 0, "1": 0, "2": 1, "4": 2, "8": 3}[scale]
-    return f"(Mem {base_term} {index_term} {log_scale}w 0x{displacement:x}w)"
+    _, disp, _, base, index, scale = match.groups()
+    displacement = signed(int(disp, 0) if disp else 0, 32 if a32 else 64)
+    if base in ("%rip", "%eip"):
+        if (base == "%eip") != a32:
+            raise ValueError(f"unexpected address register in {text}")
+        address = f"(RipRel 0x{displacement:x}w)"
+    else:
+        for r in (base, index):
+            if r is not None and register(r)[1] != ("S32" if a32 else "S64"):
+                raise ValueError(f"unexpected address register in {text}")
+        base_term = "NONE" if base is None else f"(SOME {register(base)[0]}w)"
+        index_term = "NONE" if index is None else f"(SOME {register(index)[0]}w)"
+        log_scale = {None: 0, "1": 0, "2": 1, "4": 2, "8": 3}[scale]
+        address = f"(Mem {base_term} {index_term} {log_scale}w 0x{displacement:x}w)"
+    return f"(Addr32 {address})" if a32 else address
 
 
 def operand(text: str) -> tuple[str, str | None]:
@@ -120,7 +138,7 @@ def operand(text: str) -> tuple[str, str | None]:
     register's size (None for memory)."""
     if text.removeprefix("%") in HIGH:
         return f"(RmHigh {HIGH.index(text.removeprefix('%'))}w)", "S8"
-    if text.startswith("%") and ":" not in text:
+    if not is_memory(text):
         reg, size = register(text)
         return f"(RmReg {reg}w)", size
     return f"(RmMem {memory(text)})", None
@@ -150,8 +168,23 @@ def relative(d: Disassembled) -> str:
     return f"0x{(d.target - d.offset - d.length) & (1 << 64) - 1:x}w"
 
 
+def address_size_32(d: Disassembled) -> bool:
+    """Whether llvm-objdump reads a 32-bit address size: it prints addr32, a
+    32-bit address register or EIP, or a 4-byte offset of MOV A0..A3 (8
+    bytes, and named movabs, otherwise)."""
+    registers = [r for o in d.operands if is_memory(o.removeprefix("*"))
+                 for r in re.findall(r"%(\w+)", o) if not re.fullmatch(r"[cdes]s", r)]
+    opcode = d.raw[prefix_length(d.raw)]
+    return (d.addr32 or any(r == "eip" or r in REG32 for r in registers)
+            or 0xA0 <= opcode <= 0xA3 and not d.mnemonic.startswith("movabs"))
+
+
 def instruction(d: Disassembled) -> str:
     """The model's instruction for llvm-objdump's mnemonic and operands."""
+    if address_size_32(d):
+        mark = lambda o: ("*" + A32 + o[1:] if o.startswith("*") else A32 + o)
+        d = replace(d, addr32=True, operands=[mark(o) if is_memory(o.removeprefix("*")) else o
+                                              for o in d.operands])
     m, ops = d.mnemonic, d.operands
     # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
     # read as PREFETCHRST2 and PREFETCHIT0.
@@ -242,12 +275,18 @@ def instruction(d: Disassembled) -> str:
     return integer_instruction(d)
 
 
-def stack_size(raw: bytes) -> str:
-    """The operand size of LEAVE and ENTER: 16 bits with a 66 prefix and no
-    REX.W in the REX byte right before the opcode, else 64."""
+def prefix_length(raw: bytes) -> int:
+    """The number of legacy prefix and REX bytes before the opcode."""
     n = 0
     while raw[n] in LEGACY_PREFIXES or raw[n] & 0xF0 == 0x40:
         n += 1
+    return n
+
+
+def stack_size(raw: bytes) -> str:
+    """The operand size of LEAVE and ENTER: 16 bits with a 66 prefix and no
+    REX.W in the REX byte right before the opcode, else 64."""
+    n = prefix_length(raw)
     rex_w = n > 0 and raw[n - 1] & 0xF8 == 0x48
     return "S16" if 0x66 in raw[:n] and not rex_w else "S64"
 
@@ -258,13 +297,14 @@ def integer_instruction(d: Disassembled) -> str:
     if m in ("rep", "repe", "repne"):  # a prefix printed as its own mnemonic
         inner, *rest = ops[0].split(None, 1)
         inner_ops = split_operands(rest[0]) + ops[1:] if rest else ops[1:]
+        d = replace(d, mnemonic=inner, operands=inner_ops)
         if inner[:-1] in STRING_OPS and inner[-1] in SIZES:
             op = STRING_OPS[inner[:-1]]
             rep = "RepNE" if m == "repne" and op in ("CMPS", "SCAS") else "RepE"
-            return f"StringOp {op} {SIZES[inner[-1]]} {rep}"
-        return instruction(Disassembled(d.offset, d.length, inner, inner_ops, d.target, d.raw))
+            return f"StringOp {op} {SIZES[inner[-1]]} {rep} {flag(address_size_32(d))}"
+        return instruction(d)
     if m[:-1] in STRING_OPS and m[-1] in SIZES and len(m) == 5:
-        return f"StringOp {STRING_OPS[m[:-1]]} {SIZES[m[-1]]} NoRep"
+        return f"StringOp {STRING_OPS[m[:-1]]} {SIZES[m[-1]]} NoRep {flag(d.addr32)}"
     stack = stack_size(d.raw)
     if m in ("leave", "leaveq", "leavew"):
         return f"Leave {stack}"
@@ -279,12 +319,14 @@ def integer_instruction(d: Disassembled) -> str:
     if m in ("call", "callq"):
         return f"Call {relative(d)}"
     if m in LOOPS:
-        return f"Loop {LOOPS[m]} {relative(d)}"
+        return f"Loop {flag(d.addr32 or m == 'jecxz')} {LOOPS[m]} {relative(d)}"
     if m.startswith("j") and m[1:] in CONDITIONS:
         return f"Jcc {CONDITIONS.index(m[1:])}w {relative(d)}"
     if m in FLAG_OPS:
         return f"FlagOp {FLAG_OPS[m]}"
-    simple = {"lahf": "Lahf", "sahf": "Sahf", "xlatb": "Xlat", "pushfq": "Pushf S64",
+    if m == "xlatb":
+        return f"Xlat {flag(d.addr32)}"
+    simple = {"lahf": "Lahf", "sahf": "Sahf", "pushfq": "Pushf S64",
               "pushfw": "Pushf S16", "popfq": "Popf S64", "popfw": "Popf S16",
               "cbtw": "Cbw S16", "cwtl": "Cbw S32", "cltq": "Cbw S64",
               "cwtd": "Cwd S16", "cltd": "Cwd S32", "cqto": "Cwd S64"}
@@ -340,7 +382,7 @@ def integer_instruction(d: Disassembled) -> str:
     if (p := sized(m, ("bswap",))):
         return f"Bswap {p[1]} {reg(ops[0])}"
     if (p := sized(m, ("xchg",))):
-        first, second = (ops[1], ops[0]) if not ops[1].startswith("%") else (ops[0], ops[1])
+        first, second = (ops[1], ops[0]) if is_memory(ops[1]) else (ops[0], ops[1])
         return f"Xchg {p[1]} {rm(first)} {rm(second)}"
     if (p := sized(m, ("xadd", "cmpxchg"))):
         return f"{'Xadd' if p[0] == 'xadd' else 'Cmpxchg'} {p[1]} {rm(ops[1])} {rm(ops[0])}"
@@ -386,6 +428,10 @@ def integer_instruction(d: Disassembled) -> str:
     raise ValueError(f"no model instruction for {m} {','.join(ops)}")
 
 
+def flag(b: bool) -> str:
+    return "T" if b else "F"
+
+
 def split_operands(text: str) -> list[str]:
     """Operands separated by commas outside parentheses."""
     operands, depth, current = [], 0, ""
@@ -421,6 +467,10 @@ def disassemble(symbols: dict[str, bytes], zig: str, objdump: str) -> dict[str, 
         if not row:
             continue
         offset, raw, mnemonic, operands = row.groups()
+        addr32 = mnemonic == "addr32"  # a prefix printed as its own mnemonic
+        if addr32:
+            mnemonic, *rest = operands.split(None, 1)
+            operands = rest[0] if rest else ""
         operands = split_operands(operands)
         target = None
         if (mnemonic.startswith(("j", "call", "loop")) and operands
@@ -428,7 +478,7 @@ def disassemble(symbols: dict[str, bytes], zig: str, objdump: str) -> dict[str, 
             target = int(operands[0], 16)
             operands = []
         current.append(Disassembled(int(offset, 16), len(raw.split()), mnemonic, operands, target,
-                                    bytes.fromhex(raw.replace(" ", ""))))
+                                    bytes.fromhex(raw.replace(" ", "")), addr32))
     return result
 
 
@@ -455,14 +505,14 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
         if len(rows) != 1 or rows[0].length != len(code):
             raise SystemExit(f"{label}: llvm-objdump does not read one instruction of {len(code)} bytes")
         row = rows[0]
-        text = f"{row.mnemonic} {','.join(row.operands)}".strip()
+        text = f"{'addr32 ' * row.addr32}{row.mnemonic} {','.join(row.operands)}".strip()
         result.append(Vector(f"{label}: {text}", window(code),
                              f"Decoded ({instruction(row)}) {row.length}"))
     for symbol, (name, code) in rejected.items():
         rows = listing[symbol]
         if len(rows) != 1 or rows[0].length != len(code):
             raise SystemExit(f"rejected {name}: llvm-objdump does not read one instruction")
-        text = f"{rows[0].mnemonic} {','.join(rows[0].operands)}".strip()
+        text = f"{'addr32 ' * rows[0].addr32}{rows[0].mnemonic} {','.join(rows[0].operands)}".strip()
         # Whole, so the 16-byte nop reaches the decoder's 15-byte limit.
         padded = code + b"\xcc" * max(0, WINDOW - len(code))
         result.append(Vector(f"rejected: {name}: {text}", padded, "Rejected"))

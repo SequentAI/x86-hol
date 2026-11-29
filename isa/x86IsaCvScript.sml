@@ -147,7 +147,7 @@ QED
 Triviality abstract_address_of:
   address_of functional_storage (abstract_state s) len a = address_of finite_storage s len a
 Proof
-  Cases_on `a` >> simp[address_of_def, abstract_reads] >>
+  Induct_on `a` >> simp[address_of_def, abstract_reads] >>
   rpt CASE_TAC >> simp[abstract_reads]
 QED
 
@@ -233,8 +233,8 @@ Proof
 QED
 
 Triviality abstract_string_step:
-  string_step functional_storage u op sz (abstract_state s) =
-    abstract_result (string_step finite_storage u op sz s)
+  string_step functional_storage u op sz a32 (abstract_state s) =
+    abstract_result (string_step finite_storage u op sz a32 s)
 Proof
   Cases_on `op` >>
   simp[string_step_def, abstract_reads, abstract_load, abstract_store] >>
@@ -349,8 +349,18 @@ Proof
 QED
 
 Definition cv_address_of_def:
-  cv_address_of s len a = address_of finite_storage s len a
+  cv_address_of s len (Mem base index scale disp) =
+    (case base of NONE => 0w | SOME b => cv_read_reg s b) +
+    (case index of NONE => 0w | SOME i => cv_read_reg s i << w2n scale) + disp ∧
+  cv_address_of (s:finite_state) len (RipRel disp) = s.rip + n2w len + disp ∧
+  cv_address_of s len (Addr32 a) = cv_address_of s len a && 0xFFFFFFFFw
 End
+
+Triviality cv_address_of_eq:
+  ∀a. cv_address_of s len a = address_of finite_storage s len a
+Proof
+  Induct >> simp[cv_address_of_def, address_of_def, cv_read_reg_def]
+QED
 
 Definition cv_load_def:
   cv_load n a s = load finite_storage n a s
@@ -407,7 +417,7 @@ Proof
 QED
 
 Definition cv_string_step_def:
-  cv_string_step u op sz s = string_step finite_storage u op sz s
+  cv_string_step u op sz a32 s = string_step finite_storage u op sz a32 s
 End
 
 Definition cv_execute_def:
@@ -416,7 +426,7 @@ End
 
 val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_def,
                cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
-               cv_address_of_def, cv_load_def, cv_store_def, cv_load128_def,
+               cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_operand_def,
                cv_write_operand_def, cv_write_sized_def, cv_push_def, cv_enter_frames_eq,
                cv_string_step_def, cv_execute_def, step_cv_def];
@@ -509,9 +519,10 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             pwiden_pair_def, pwiden_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def];
+val () = app translate_specialised [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def];
+val () = translate cv_address_of_def;
 val () = app translate_specialised
-  [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def, address_of_def, load_def,
-   store_def, load128_def, store128_def, read_aligned_xmm_def, write_sized_def, read_operand_def,
+  [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, write_sized_def, read_operand_def,
    write_operand_def, push_def];
 val () = translate cv_enter_frames_def;
 val () = app translate_specialised [string_step_def, execute_with_def, step_with_def];
