@@ -2866,7 +2866,13 @@ Definition execute_with_def:
      | SOME v => Next (write_sized ops S8 0w v s with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (StringOp op sz rep a32) len s =
     (let asz = addr_reg_size a32; c = read_reg ops s 1w && size_mask asz in
-       if rep ≠ NoRep ∧ c = 0w then Next (s with rip := s.rip + n2w len)
+       if rep ≠ NoRep ∧ c = 0w then
+         (* With ECX 0, Intel CPUs clear RCX's upper half and truncate RSI
+            (MOVS) and RDI (MOVS, STOS) to 32 bits; AMD CPUs leave them. *)
+         (if a32 ∧ (read_reg ops s 1w >>> 32 ≠ 0w ∨ op = MOVS ∧ read_reg ops s 6w >>> 32 ≠ 0w ∨
+                    (op = MOVS ∨ op = STOS) ∧ read_reg ops s 7w >>> 32 ≠ 0w)
+          then Fault Unsupported
+          else Next (s with rip := s.rip + n2w len))
        else
          case string_step ops u op sz a32 s of
            Fault f => Fault f

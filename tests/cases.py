@@ -3040,6 +3040,11 @@ class CaseBuilder:
             regs = at_data((RSI, DATA_BASE + 40), (RDI, DATA_BASE + 160))
             if count is not None:
                 regs[RCX] = dirty(count)
+            if count == 0:
+                # With ECX 0, Intel CPUs clear RCX's upper half and truncate
+                # RSI and RDI for MOVS and STOS; AMD CPUs leave them alone,
+                # and the model faults (x86ExecTest checks that).
+                regs[RCX], regs[RSI], regs[RDI] = 0, regs[RSI] & M32, regs[RDI] & M32
             self.add(f"67 {name}" + ("" if count is None else f" ecx={count}"), a32 + code, regs,
                      data=bytes(data))
         self.add("std; 67 rep movsb", b"\xfd\x67\xf3\xa4",
@@ -3053,11 +3058,14 @@ class CaseBuilder:
         regs = at_data((RBX, DATA_BASE))
         regs[RAX] = self.value() & ~0xFF | r.randrange(DATA_SIZE)
         self.add("67 xlatb", b"\x67\xd7", regs, data=self.data())
-        for offset in (100, -9):
-            regs = at_data((RDI, target))
+        # The last offset reaches the data only once EDI + offset / 8 is
+        # truncated to 32 bits.
+        for base, offset in [(target, 100), (target, -9), (0xFFFFFFF0, (target + 0x10) * 8 + 3)]:
+            regs = at_data((RDI, base))
             regs[RAX] = offset & M64
-            self.add(f"67 btl %eax, (%edi) offset={offset}", mem_op(b"\x0f\xa3", 0, RAX, Address(RDI), a32),
-                     regs, data=self.data(), undefined=OF | SF | AF | PF)
+            self.add(f"67 btl %eax, (%edi) edi={base:#x} offset={offset:#x}",
+                     mem_op(b"\x0f\xa3", 0, RAX, Address(RDI), a32), regs, data=self.data(),
+                     undefined=OF | SF | AF | PF)
         self.add("67 andnl (%edi), %eax, %eax", a32 + bytes.fromhex("c4e278f207"),
                  at_data((RDI, target)), data=self.data(), undefined=AF | PF)
         self.add("67 movups (%edi), %xmm0", mem_op(b"\x0f\x10", 0, 0, Address(RDI), a32),

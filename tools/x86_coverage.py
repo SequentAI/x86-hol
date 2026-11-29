@@ -245,10 +245,10 @@ REXES = [None, *range(0x40, 0x50)]
 # A word's row: the prefixes that keep it from counting towards its iform.
 ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment"}
 BEFORE_VEX = "REX, 66, F2 or F3 before VEX"
-# Prefix orders swept before VEX words: segment prefixes are allowed there,
-# REX, 66, F2 and F3 make the word #UD.
-VEX_PREFIXES = [[0x2E], [0x40], [0x48], [0x66], [0xF2], [0xF3], [0x40, 0x2E], [0x2E, 0x40],
-                [0x2E, 0x66]]
+# Prefix orders swept before VEX words: segment and 67 prefixes are allowed
+# there, REX, 66, F2 and F3 make the word #UD.
+VEX_PREFIXES = [[0x2E], [0x67], [0x2E, 0x67], [0x40], [0x48], [0x66], [0xF2], [0xF3],
+                [0x40, 0x2E], [0x2E, 0x40], [0x2E, 0x66]]
 
 
 def heads() -> list[bytes]:

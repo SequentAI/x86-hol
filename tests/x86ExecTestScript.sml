@@ -250,6 +250,17 @@ val () = check_fault "enter_rejects_unwritable_final_rsp"
       (0x100100w, 0w::0w::0w::0w::0x300008w::REPLICATE 11 0w, REPLICATE 16 0w, 0w, [], 0w,
        perm T T F, perm T T F)`` ``Store``;
 
+(* 67 rep movsb and 67 rep stosb with ECX 0 and the upper half of RCX or
+   RDI set: Intel CPUs clear it and AMD CPUs keep it, so the model faults. *)
+val () = check_fault "a32_rep_zero_count_with_upper_rcx_is_unsupported"
+  ``test_state [0x67w; 0xF3w; 0xA4w]
+      (0x100100w, 0w::0x100000000w::REPLICATE 14 0w, REPLICATE 16 0w, 0w, [], 0w,
+       perm T T F, perm T T F)`` ``Unsupported``;
+val () = check_fault "a32_rep_stos_zero_count_with_upper_rdi_is_unsupported"
+  ``test_state [0x67w; 0xF3w; 0xAAw]
+      (0x100100w, REPLICATE 7 0w ++ 0x100200000w::REPLICATE 8 0w, REPLICATE 16 0w, 0w, [], 0w,
+       perm T T F, perm T T F)`` ``Unsupported``;
+
 (* rep stosb with RCX 3: one step stores one byte, counts RCX down and
    advances RDI, leaving RIP on the instruction until RCX reaches 0. *)
 Definition one_step_def:
