@@ -172,12 +172,12 @@ def relative(d: Disassembled) -> str:
 
 def address_size_32(d: Disassembled) -> bool:
     """Whether llvm-objdump reads a 32-bit address size: it prints addr32, a
-    32-bit address register or EIP, or a 4-byte offset of MOV A0..A3 (8
+    32-bit address register, EIP or EIZ, or a 4-byte offset of MOV A0..A3 (8
     bytes, and named movabs, otherwise)."""
     registers = [r for o in d.operands if is_memory(o.removeprefix("*"))
                  for r in re.findall(r"%(\w+)", o) if not re.fullmatch(r"[cdes]s", r)]
     opcode = d.raw[prefix_length(d.raw)]
-    return (d.addr32 or any(r == "eip" or r in REG32 for r in registers)
+    return (d.addr32 or any(r in ("eip", "eiz") or r in REG32 for r in registers)
             or 0xA0 <= opcode <= 0xA3 and not d.mnemonic.startswith("movabs"))
 
 

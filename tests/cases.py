@@ -3089,6 +3089,9 @@ class CaseBuilder:
             self.add(f"67 movl (%edi,%eiz,{1 << scale}), %eax",
                      bytes([0x67, 0x8B, 0x04, scale << 6 | 0x27]),
                      at_data((RDI, target)), data=self.data())
+        # The same with no base, so llvm-objdump prints only (,%eiz,2).
+        self.add("67 movl disp(,%eiz,2), %eax",
+                 mem_op(b"\x8b", 0, RAX, Address(None, None, 1, target), a32), data=self.data())
 
     def late_cases(self) -> None:
         """Cases that end with DF set, a failed CMPXCHG to read-only memory,
