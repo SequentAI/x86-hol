@@ -3084,6 +3084,11 @@ class CaseBuilder:
         self.add("67 jmp rel8", b"\x67\xeb\x10")
         self.add("67 je rel8", b"\x67\x74\x10")
         self.add("67 addl %ecx, %eax", b"\x67\x01\xc8")
+        # A SIB byte with index 100 (none) and a scale, base EDI: llvm-objdump's %eiz.
+        for scale in (0, 1):
+            self.add(f"67 movl (%edi,%eiz,{1 << scale}), %eax",
+                     bytes([0x67, 0x8B, 0x04, scale << 6 | 0x27]),
+                     at_data((RDI, target)), data=self.data())
 
     def late_cases(self) -> None:
         """Cases that end with DF set, a failed CMPXCHG to read-only memory,

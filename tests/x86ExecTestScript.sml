@@ -282,3 +282,19 @@ val expected =
 val () =
   if aconv (rhs (concl result)) expected then ignore (save_thm ("rep_does_one_iteration_per_step", result))
   else raise Fail ("rep_does_one_iteration_per_step: got " ^ term_to_string (rhs (concl result)));
+
+(* 67 movl 0x80000000(%eip), %eax at 0x100100, 7 bytes long: the
+   sum RIP + 7 + disp is 0xFFFFFFFF80100107 and truncates to 0x80100107, where
+   the four readable bytes are. The harness's fixed pages can't show this: from
+   the code page a 32-bit displacement never leaves the low 4 GiB for mapped
+   data, so no generated case reaches data only after truncation. *)
+val result = cv_eval
+  ``one_step (set_perm 0x8010010A (perm T F F) (set_perm 0x80100109 (perm T F F)
+       (set_perm 0x80100108 (perm T F F) (set_perm 0x80100107 (perm T F F)
+         (place 0x80100107 [0x78w; 0x56w; 0x34w; 0x12w]
+           (place 0x100100 [0x67w; 0x8Bw; 0x05w; 0x00w; 0x00w; 0x00w; 0x80w] ^start))))))``;
+val expected =
+  ``SOME (0x100107w:word64, [0x12345678w; 0w; 0w; 0w; 0w; 0w; 0w; 0w:word64], [0w; 0w:word8])``;
+val () =
+  if aconv (rhs (concl result)) expected then ignore (save_thm ("a32_rip_relative_truncates_the_address", result))
+  else raise Fail ("a32_rip_relative_truncates_the_address: got " ^ term_to_string (rhs (concl result)));

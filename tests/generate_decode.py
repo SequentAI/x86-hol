@@ -117,6 +117,8 @@ def memory(text: str) -> str:
     if not is_memory(text) or not match:
         raise ValueError(f"unexpected memory operand {text}")
     _, disp, _, base, index, scale = match.groups()
+    if index == ("%eiz" if a32 else "%riz"):
+        index = None  # llvm-objdump's name for a SIB byte with no index
     displacement = signed(int(disp, 0) if disp else 0, 32 if a32 else 64)
     if base in ("%rip", "%eip"):
         if (base == "%eip") != a32:
