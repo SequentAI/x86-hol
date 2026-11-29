@@ -253,15 +253,16 @@ Triviality abstract_execute:
   execute_with functional_storage cpu u i len (abstract_state s) =
     abstract_result (execute_with finite_storage cpu u i len s)
 Proof
-  Cases_on `i` >>
-  simp[execute_with_def, abstract_reads, abstract_access_ok, abstract_read_bytes,
-       abstract_address_of, abstract_read_operand, abstract_load, abstract_load128,
-       abstract_read_aligned_xmm, abstract_write_sized, abstract_push,
-       abstract_enter_frames, abstract_string_step] >>
-  rpt CASE_TAC >>
-  gvs[abstract_result_def, abstract_updates, abstract_write_operand, abstract_store,
-      abstract_store128, abstract_next_rip, abstract_reads, abstract_write_sized,
-      abstract_push, abstract_enter_frames, abstract_string_step] >>
+  Cases_on `i` >> REWRITE_TAC[execute_with_def] >>
+  simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
+       abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
+       abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
+       abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
+       abstract_next_rip, abstract_result_def, case_abstract_result,
+       Q.ISPEC `abstract_result` COND_RAND] >>
+  rpt (CASE_TAC >>
+       asm_simp_tac bool_ss
+         [abstract_result_def, abstract_updates, abstract_reads, case_abstract_result]) >>
   rpt (pairarg_tac >> gvs[]) >>
   rw[abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
      next_rip_def, abstract_reads, abstract_write_sized, abstract_push] >>
