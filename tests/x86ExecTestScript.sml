@@ -10,12 +10,6 @@ Theory x86ExecTest
 Ancestors x86IsaCv x86ExecCases
 Libs cv_transLib wordsLib
 
-Definition flags_of_word_def:
-  flags_of_word (w:word64) =
-    <| CF := word_bit 0 w; PF := word_bit 2 w; AF := word_bit 4 w;
-       ZF := word_bit 6 w; SF := word_bit 7 w; OF := word_bit 11 w |>
-End
-
 Definition put_many_def:
   put_many (address:num) [] tree = tree ∧
   put_many address (value::values) tree =
@@ -63,7 +57,7 @@ End
 
 Definition test_state_def:
   test_state code ((entry, regs, xmm, flags, data, ret, data_perm, stack_perm) : exec_input) =
-    x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) entry (flags_of_word flags) F
+    x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) entry (word_flags flags) F
       (test_mem code data ret) (test_perms data_perm stack_perm) : finite_state
 End
 
@@ -97,13 +91,13 @@ Definition agrees_def:
   agrees cpu ((code, input, outcome, data, stack) : exec_case) ⇔
     case outcome of
       Reached rip regs xmm flags mask =>
-        (case run_to cpu rip fuel (flags_of_word flags) (test_state code input) of
+        (case run_to cpu rip fuel (word_flags flags) (test_state code input) of
            (NONE, t) => read_regs 16 0 t.regs = regs ∧ read_xmms 16 0 t.xmm = xmm ∧
                         flags_word t.flags t.df && mask = flags ∧
                         windows_agree data stack t
          | (SOME _, _) => F)
     | Faulted k =>
-        (case run_to cpu 0w fuel (flags_of_word 0w) (test_state code input) of
+        (case run_to cpu 0w fuel (word_flags 0w) (test_state code input) of
            (SOME k', t) => k' = k ∧ windows_agree data stack t
          | (NONE, _) => F)
 End
@@ -151,7 +145,7 @@ val start = ``test_state [] (0x100100w, REPLICATE 16 0w, REPLICATE 16 0w, 0w, []
 
 fun check_fault name state reason =
   let
-    val result = cv_eval ``step_cv CpuFault (flags_of_word 0w) ^state``
+    val result = cv_eval ``step_cv CpuFault (word_flags 0w) ^state``
     val expected = ``Fault ^reason : finite_state x86_result``
   in
     if aconv (rhs (concl result)) expected then ignore (save_thm (name, result))
@@ -255,3 +249,25 @@ val () = check_fault "enter_rejects_unwritable_final_rsp"
   ``test_state [0xC8w; 0x10w; 0x00w; 0x00w]
       (0x100100w, 0w::0w::0w::0w::0x300008w::REPLICATE 11 0w, REPLICATE 16 0w, 0w, [], 0w,
        perm T T F, perm T T F)`` ``Store``;
+
+(* rep stosb with RCX 3: one step stores one byte, counts RCX down and
+   advances RDI, leaving RIP on the instruction until RCX reaches 0. *)
+Definition one_step_def:
+  one_step (s:finite_state) =
+    case step_cv CpuFault (word_flags 0w) s of
+      Next t => SOME (t.rip, read_regs 8 0 t.regs, read_mem 0x200000 2 t.mem)
+    | Fault _ => NONE
+End
+
+val () = cv_auto_trans one_step_def;
+
+val result = cv_eval
+  ``one_step (test_state [0xF3w; 0xAAw]
+       (0x100100w, [0x41w; 3w; 0w; 0w; 0w; 0w; 0w; 0x200000w] ++ REPLICATE 8 0w,
+        REPLICATE 16 0w, 0w, [], 0w, perm T T F, perm T T F))``;
+val expected =
+  ``SOME (0x100100w:word64, [0x41w; 2w; 0w; 0w; 0w; 0w; 0w; 0x200001w:word64],
+         [0x41w; 0w:word8])``;
+val () =
+  if aconv (rhs (concl result)) expected then ignore (save_thm ("rep_does_one_iteration_per_step", result))
+  else raise Fail ("rep_does_one_iteration_per_step: got " ^ term_to_string (rhs (concl result)));

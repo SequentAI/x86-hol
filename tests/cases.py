@@ -287,8 +287,8 @@ NOPS = [bytes.fromhex(h) for h in [
     "66662e0f1f840000000000", "66" * 6 + "2e0f1f840000000000"]]
 
 # Encodings the model rejects (Unsupported) although llvm-objdump reads
-# them: forms outside the model (system, I/O, LOCK, FS/GS, 67, x87, MMX and
-# SSE beyond the slice), near branches with a 66 prefix, which Intel and AMD
+# them: forms outside the model (system, I/O, LOCK, FS/GS, x87, MMX and SSE
+# beyond the slice), near branches with a 66 prefix, which Intel and AMD
 # execute differently, and prefix orders the CPU faults on.
 REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("jmp rel8 with a 66 prefix", "66eb00"),
@@ -297,7 +297,6 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("ret with a 66 prefix", "66c3"),
     ("mov from an FS address", "648b07"),
     ("mov from a GS address", "658b07"),
-    ("mov with a 67 prefix", "678b07"),
     ("add with both F2 and F3", "f2f301c0"),
     ("syscall", "0f05"),
     ("cpuid", "0fa2"),
@@ -707,6 +706,8 @@ class CaseBuilder:
         self.sad_cases()
         self.tier1_cases()
         self.undefined_result_cases()
+        self.address_size_cases()
+        self.late_cases()
         return self.cases
 
     def data(self) -> bytes:
@@ -2987,6 +2988,110 @@ class CaseBuilder:
                 self.add(f"{mnemonic}{suffix} with zero source", prefix + reg_op(opcode, width, RAX, RBX),
                          regs, flags=0, undefined=CF | PF | AF | SF | OF)
         self.add("bswapw with nonzero low word", b"\x66\x0f\xc8", regs, flags=FLAG_MASK)
+
+    def address_size_cases(self) -> None:
+        """The 67 prefix: addresses truncated to 32 bits (ModRM, SIB,
+        EIP-relative, moffs, LEA), ESI, EDI, ECX and EBX for strings, LOOP,
+        JECXZ and XLAT, and forms whose operands it doesn't change. Upper
+        register halves are random, so using them shows."""
+        r = self.random
+        a32 = b"\x67"
+
+        def dirty(value: int) -> int:
+            return r.getrandbits(32) << 32 | value
+
+        def at_data(*pointers: tuple[int, int]) -> list[int]:
+            regs = self.regs()
+            for reg, value in pointers:
+                regs[reg] = dirty(value)
+            return regs
+
+        target = DATA_BASE + 64
+        self.add("67 movl (%edi), %eax", mem_op(b"\x8b", 0, RAX, Address(RDI), a32),
+                 at_data((RDI, target)), data=self.data())
+        for w, name in [(0, "movl"), (1, "movq")]:
+            self.add(f"67 {name} %rcx, (%edi)", mem_op(b"\x89", w, RCX, Address(RDI), a32),
+                     at_data((RDI, target)), data=self.data())
+        # ESI + EBX*4 and EDI + disp32 that pass 2^32 and wrap to the data.
+        self.add("67 movl (%esi,%ebx,4), %eax wrapping",
+                 mem_op(b"\x8b", 0, RAX, Address(RSI, RBX, 2), a32),
+                 at_data((RSI, 0xFFFFFF00), (RBX, (target + 0x100) // 4)), data=self.data())
+        self.add("67 movl 0x300000(%edi), %eax wrapping",
+                 mem_op(b"\x8b", 0, RAX, Address(RDI, disp=0x300000), a32),
+                 at_data((RDI, target - 0x300000 & M32)), data=self.data())
+        regs = self.regs()
+        self.add("67 movl disp(%eip), %eax",
+                 self.point(Address(None, rip=True), regs, target,
+                            lambda a: mem_op(b"\x8b", 0, RAX, a, a32)),
+                 regs, data=self.data())
+        for prefix, w, name in [(b"\x66\x67", 0, "leaw"), (a32, 0, "leal"), (a32, 1, "leaq")]:
+            self.add(f"67 {name} disp(%esi,%ecx,8)",
+                     mem_op(b"\x8d", w, RAX, Address(RSI, RCX, 3, 0x12345678), prefix))
+        moffs = target.to_bytes(4, "little")
+        self.add("67 movl moffs32, %eax", a32 + b"\xa1" + moffs, data=self.data())
+        self.add("67 movq moffs32, %rax", a32 + b"\x48\xa1" + moffs, data=self.data())
+        self.add("67 movb %al, moffs32", a32 + b"\xa2" + moffs, data=self.data())
+        for code, name, count in [(b"\xa4", "movsb", None), (b"\xad", "lodsl", None),
+                                  (b"\xf3\xaa", "rep stosb", 3), (b"\xf3\xa4", "rep movsb", 0),
+                                  (b"\xf3\xa5", "rep movsl", 3), (b"\xf3\xa6", "repe cmpsb", 3),
+                                  (b"\xf2\xae", "repne scasb", 3)]:
+            data = bytearray(self.data())
+            data[160:200] = data[40:80]
+            regs = at_data((RSI, DATA_BASE + 40), (RDI, DATA_BASE + 160))
+            if count is not None:
+                regs[RCX] = dirty(count)
+            self.add(f"67 {name}" + ("" if count is None else f" ecx={count}"), a32 + code, regs,
+                     data=bytes(data))
+        self.add("std; 67 rep movsb", b"\xfd\x67\xf3\xa4",
+                 at_data((RSI, DATA_BASE + 64), (RDI, DATA_BASE + 184), (RCX, 3)),
+                 data=self.data(), single=False)
+        for opcode, name in [(0xE2, "loopl"), (0xE1, "loopel"), (0xE0, "loopnel"), (0xE3, "jecxz")]:
+            for count in (0, 1, 2):
+                for zf in (0, ZF):
+                    self.add(f"67 {name} ecx={count} zf={zf >> 6}", bytes([0x67, opcode, 30]),
+                             at_data((RCX, count)), flags=self.flags() & ~ZF | zf)
+        regs = at_data((RBX, DATA_BASE))
+        regs[RAX] = self.value() & ~0xFF | r.randrange(DATA_SIZE)
+        self.add("67 xlatb", b"\x67\xd7", regs, data=self.data())
+        for offset in (100, -9):
+            regs = at_data((RDI, target))
+            regs[RAX] = offset & M64
+            self.add(f"67 btl %eax, (%edi) offset={offset}", mem_op(b"\x0f\xa3", 0, RAX, Address(RDI), a32),
+                     regs, data=self.data(), undefined=OF | SF | AF | PF)
+        self.add("67 andnl (%edi), %eax, %eax", a32 + bytes.fromhex("c4e278f207"),
+                 at_data((RDI, target)), data=self.data(), undefined=AF | PF)
+        self.add("67 movups (%edi), %xmm0", mem_op(b"\x0f\x10", 0, 0, Address(RDI), a32),
+                 at_data((RDI, target)), data=self.data(), xmm=self.xmm())
+        self.add("67 movzbl (%edi), %eax", mem_op(b"\x0f\xb6", 0, RAX, Address(RDI), a32),
+                 at_data((RDI, target)), data=self.data())
+        self.add("67 cmpxchg8b (%edi)", mem_op(b"\x0f\xc7", 0, 1, Address(RDI), a32),
+                 at_data((RDI, target)), data=self.data())
+        self.add("67 jmpq *(%edi)", mem_op(b"\xff", 0, 4, Address(RDI), a32), at_data((RDI, target)),
+                 data=(CODE_BASE + 0x40).to_bytes(8, "little") * (DATA_SIZE // 8))
+        # Near branches, stack operations and register forms use no address
+        # size: the prefix changes nothing.
+        self.add("67 pushq %rax", b"\x67\x50", stack_watch=16)
+        self.add("67 callq rel32", rel32(b"\x67\xe8", 0x20), stack_watch=16)
+        self.add("67 retq", b"\x67\xc3", ret_addr=CODE_BASE + 0x30, stack_watch=16)
+        self.add("67 jmp rel8", b"\x67\xeb\x10")
+        self.add("67 je rel8", b"\x67\x74\x10")
+        self.add("67 addl %ecx, %eax", b"\x67\x01\xc8")
+
+    def late_cases(self) -> None:
+        """Cases that end with DF set, a failed CMPXCHG to read-only memory,
+        which writes the old value back and so faults, and an XCHG whose
+        memory operand has a segment prefix (decoded memory operand first)."""
+        self.add("std; pushfq", b"\xfd\x9c", stack_watch=16, single=False)
+        regs = self.regs()
+        regs[RSI], regs[RDI], regs[RCX] = DATA_BASE + 64, DATA_BASE + 184, 3
+        self.add("std; rep movsb", b"\xfd\xf3\xa4", regs, data=self.data(), single=False)
+        regs = self.at_data()
+        data = self.data()
+        regs[RAX] = int.from_bytes(data[64:72], "little") ^ 1
+        self.add("cmpxchgq r, m (unequal) to read-only data",
+                 mem_op(b"\x0f\xb1", 1, RCX, Address(RDI)), regs, data=data, data_prot="r")
+        self.add("2e xchgl %eax, (%rdi)", mem_op(b"\x87", 0, RAX, Address(RDI), b"\x2e"),
+                 self.at_data(), data=self.data())
 
 
 def exec_cases() -> list[ExecCase]:
