@@ -1501,8 +1501,10 @@ Theorem byte_lanes_lanes:
   ∀i. i < 16 ⇒ lane8 i (byte_lanes op a b) = byte_lane op (lane8 i a) (lane8 i b)
 Proof
   CONV_TAC (REDEPTH_CONV (numLib.BOUNDED_FORALL_CONV (SIMP_CONV (srw_ss()) []))) >>
-  simp[byte_lanes_def, lanes32_def, byte_quad_def, lane8_def] >>
-  rpt conj_tac >> blastLib.BBLAST_TAC
+  rpt conj_tac >>
+  simp_tac (bool_ss ++ numSimps.REDUCE_ss)
+    [byte_lanes_def, lanes32_def, byte_quad_def, lane8_def] >>
+  blastLib.BBLAST_TAC
 QED
 
 Theorem pavgw_lanes:
