@@ -122,6 +122,37 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
     return outcomes
 
 
+# The legacy SSE forms whose 16-byte memory operand must be 16-byte
+# aligned (#GP otherwise), by opcode after 0F and mandatory prefix: none,
+# F2 or F3, or 66 (with the 0F 38 and 0F 3A maps).
+ALIGNED_0F = {0x57}
+ALIGNED_F2_F3_0F = {0x70}
+ALIGNED_66_0F = ({*range(0x60, 0x6E), 0x6F, 0x70, 0x74, 0x75, 0x76, 0x7F, *range(0xD1, 0xD6),
+                  *range(0xD8, 0xE6), *range(0xE7, 0xF0), *range(0xF1, 0xF7), *range(0xF8, 0xFF)})
+# In the 0F 38 map, all but PMOVSX/PMOVZX (a 32- or 64-bit operand)
+# and the F0..FF integer forms; in 0F 3A, the full-width forms
+# (PCMPxSTRx's operand needs no alignment).
+ALIGNED_66_0F3A = {0x08, 0x09, 0x0C, 0x0D, 0x0E, 0x0F, 0x40, 0x41, 0x42, 0x44, 0xDF}
+
+
+def aligned_m128(code: bytes) -> bool:
+    """Whether the instruction at the start of code has a memory operand
+    that must be 16-byte aligned (if it has one)."""
+    n = 0
+    while code[n] in (0x66, 0x67, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36) or 0x40 <= code[n] <= 0x4F:
+        n += 1
+    prefixes, op = set(code[:n]), code[n + 1:n + 3]
+    if code[n] != 0x0F or len(op) < 2:
+        return False
+    if prefixes & {0xF2, 0xF3}:
+        return op[0] in ALIGNED_F2_F3_0F
+    if 0x66 not in prefixes:
+        return op[0] in ALIGNED_0F
+    return (op[0] in ALIGNED_66_0F
+            or op[0] == 0x38 and op[1] < 0xF0 and op[1] & 0xEF not in range(0x20, 0x26)
+            or op[0] == 0x3A and op[1] in ALIGNED_66_0F3A)
+
+
 def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
     import unicorn
     from unicorn import x86_const as x86
@@ -168,12 +199,17 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
         before_store_fault: list[tuple[bytes, bytes]] = []
 
         def on_write(uc, access, address, size, value, _) -> None:
+            if aligned_access[0] and address % 16:
+                misaligned.append(address)
+                uc.emu_stop()
+            aligned_access[0] = False
             if not all((a & ~(PAGE - 1)) in writable for a in (address, address + size - 1)):
                 before_store_fault.append(before_instruction[-1])
 
-        # Unicorn omits the #GP of some misaligned legacy SIMD reads.
-        # Stop before access, as hardware does.
-        aligned_read = [False]
+        # Unicorn omits the #GP of misaligned legacy SIMD accesses. Stop at
+        # the first access, and record the windows from before the
+        # instruction, as hardware faults before any access.
+        aligned_access = [False]
         misaligned = []
 
         # Unicorn's QEMU 5 core gets BZHI and BEXTR wrong at an index or
@@ -245,20 +281,17 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
                     v = uc.reg_read(xmm[reg])
                     sums = [(v >> 64 * i & M32) + (v >> 64 * i + 32 & M32) & M32 for i in (0, 1)]
                     fix_xmm.append((reg, sum(x << 32 * i for i, x in enumerate(sums * 2))))
-            aligned_read[0] = b[:1] == b"\x66" and (
-                rest[:2] in (b"\x0f\x6f", b"\x0f\xef", b"\x0f\x6c", b"\x0f\x66", b"\x0f\x76")
-                or rest[:3] in (b"\x0f\x38\x00", b"\x0f\x38\x10")
-                or (rest[:2] == b"\x0f\x38" and len(rest) >= 4 and 0xDC <= rest[2] <= 0xDF))
+            aligned_access[0] = aligned_m128(b)
 
         def on_read(uc, access, address, size, value, _) -> bool:
             """Record a BZHI, PDEP or BEXTR memory operand; check the address on the
             first half of the 16-byte read."""
             if access == unicorn.UC_MEM_READ and bmi and bmi[-1].rm is None:
                 bmi[-1].rm = int.from_bytes(uc.mem_read(address, size), "little")
-            if aligned_read[0] and address % 16:
+            if aligned_access[0] and address % 16:
                 misaligned.append(address)
                 uc.emu_stop()
-            aligned_read[0] = False
+            aligned_access[0] = False
             return False
 
         uc.hook_add(unicorn.UC_HOOK_CODE, on_instruction)
@@ -283,6 +316,7 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
             fault = "alignment"
         if fault:
             outcomes.append(Outcome(fault, *(before_store_fault[0] if fault == "store"
+                                             else before_instruction[-1] if misaligned
                                              else windows())))
             continue
         if trapped != [3]:

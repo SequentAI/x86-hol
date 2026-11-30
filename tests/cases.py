@@ -146,6 +146,118 @@ SAD_OPS = [
 
 def psrad(v: int, count: int) -> int:
     return lanes32([signed(lane(v, 32, i), 32) >> count for i in range(4)])
+
+
+def lanes(values: list[int], bits: int) -> int:
+    """The vector of the low 128 // bits values, as lanes of bits bits."""
+    return sum((v & (1 << bits) - 1) << bits * i for i, v in enumerate(values[:128 // bits]))
+
+
+def lanewise(bits: int, f: Callable[[int, int], int]) -> Callable[[int, int], int]:
+    """f applied to each pair of unsigned lanes."""
+    return lambda a, b: lanes([f(lane(a, bits, i), lane(b, bits, i)) for i in range(128 // bits)],
+                              bits)
+
+
+def signed_lanewise(bits: int, f: Callable[[int, int], int]) -> Callable[[int, int], int]:
+    """f applied to each pair of signed lanes."""
+    return lanewise(bits, lambda x, y: f(signed(x, bits), signed(y, bits)))
+
+
+def interleave(bits: int, high: bool) -> Callable[[int, int], int]:
+    k = 64 // bits if high else 0
+    return lambda a, b: lanes([lane(v, bits, k + i // 2) for i in range(128 // bits)
+                               for v in [(a, b)[i % 2]]], bits)
+
+
+def shift_lanes(op: str, bits: int, v: int, count: int) -> int:
+    """PSLL (op "l"), PSRL ("r") or PSRA ("a") of each lane by count."""
+    def one(x: int) -> int:
+        if op == "a":
+            return signed(x, bits) >> min(count, bits - 1)
+        if count >= bits:
+            return 0
+        return x << count if op == "l" else x >> count
+    return lanes([one(lane(v, bits, i)) for i in range(128 // bits)], bits)
+
+
+def shift_bytes(op: str, v: int, count: int) -> int:
+    """PSLLDQ (op "l") or PSRLDQ ("r") by count bytes."""
+    n = min(count, 16) * 8
+    return (v << n if op == "l" else v >> n) & (1 << 128) - 1
+
+
+def sat_signed(bits: int) -> Callable[[int], int]:
+    return lambda v: saturate(v, -(1 << bits - 1), (1 << bits - 1) - 1)
+
+
+# The SSE2 lane operations: mnemonic, opcode after 66, and result.
+SSE2_OPS = [
+    ("paddb", b"\x0f\xfc", lanewise(8, lambda x, y: x + y)),
+    ("paddw", b"\x0f\xfd", lanewise(16, lambda x, y: x + y)),
+    ("psubb", b"\x0f\xf8", lanewise(8, lambda x, y: x - y)),
+    ("psubw", b"\x0f\xf9", lanewise(16, lambda x, y: x - y)),
+    ("paddsb", b"\x0f\xec", signed_lanewise(8, lambda x, y: sat_signed(8)(x + y))),
+    ("paddsw", b"\x0f\xed", signed_lanewise(16, lambda x, y: sat_signed(16)(x + y))),
+    ("psubsb", b"\x0f\xe8", signed_lanewise(8, lambda x, y: sat_signed(8)(x - y))),
+    ("psubsw", b"\x0f\xe9", signed_lanewise(16, lambda x, y: sat_signed(16)(x - y))),
+    ("paddusw", b"\x0f\xdd", lanewise(16, lambda x, y: min(x + y, 0xFFFF))),
+    ("psubusw", b"\x0f\xd9", lanewise(16, lambda x, y: max(x - y, 0))),
+    ("pcmpeqw", b"\x0f\x75", lanewise(16, lambda x, y: -(x == y))),
+    ("pcmpeqd", b"\x0f\x76", lanewise(32, lambda x, y: -(x == y))),
+    ("pcmpgtb", b"\x0f\x64", signed_lanewise(8, lambda x, y: -(x > y))),
+    ("pcmpgtw", b"\x0f\x65", signed_lanewise(16, lambda x, y: -(x > y))),
+    ("pcmpgtd", b"\x0f\x66", signed_lanewise(32, lambda x, y: -(x > y))),
+    ("pminub", b"\x0f\xda", lanewise(8, min)),
+    ("pmaxub", b"\x0f\xde", lanewise(8, max)),
+    ("pminsw", b"\x0f\xea", signed_lanewise(16, min)),
+    ("pmaxsw", b"\x0f\xee", signed_lanewise(16, max)),
+    ("pandn", b"\x0f\xdf", lambda a, b: ~a & b & (1 << 128) - 1),
+    ("pmullw", b"\x0f\xd5", lanewise(16, lambda x, y: x * y)),
+    ("pmulhw", b"\x0f\xe5", signed_lanewise(16, lambda x, y: x * y >> 16)),
+    ("pmulhuw", b"\x0f\xe4", lanewise(16, lambda x, y: x * y >> 16)),
+    ("packsswb", b"\x0f\x63", lambda a, b: lanes([sat_signed(8)(signed(lane(v, 16, i), 16))
+                                                   for v in (a, b) for i in range(8)], 8)),
+    ("punpcklbw", b"\x0f\x60", interleave(8, False)),
+    ("punpcklwd", b"\x0f\x61", interleave(16, False)),
+    ("punpckldq", b"\x0f\x62", interleave(32, False)),
+    ("punpcklqdq", b"\x0f\x6c", interleave(64, False)),
+    ("punpckhbw", b"\x0f\x68", interleave(8, True)),
+    ("punpckhwd", b"\x0f\x69", interleave(16, True)),
+    ("punpckhdq", b"\x0f\x6a", interleave(32, True)),
+    ("punpckhqdq", b"\x0f\x6d", interleave(64, True)),
+    # Earlier forms, now also from memory; their registers forms have
+    # their own cases.
+    ("paddd", b"\x0f\xfe", None), ("paddq", b"\x0f\xd4", None), ("pand", b"\x0f\xdb", None),
+    ("por", b"\x0f\xeb", None), ("pxor", b"\x0f\xef", None), ("pcmpeqb", b"\x0f\x74", None),
+    ("psubd", b"\x0f\xfa", None), ("psubq", b"\x0f\xfb", None), ("pmuludq", b"\x0f\xf4", None),
+    ("packssdw", b"\x0f\x6b", None), ("pmaddwd", b"\x0f\xf5", None),
+    ("packuswb", b"\x0f\x67", None), ("psadbw", b"\x0f\xf6", None), ("pavgb", b"\x0f\xe0", None),
+    ("pavgw", b"\x0f\xe3", None), ("paddusb", b"\x0f\xdc", None), ("psubusb", b"\x0f\xd8", None),
+    ("pshufb", b"\x0f\x38\x00", None), ("phaddd", b"\x0f\x38\x02", None),
+    ("pmaddubsw", b"\x0f\x38\x04", None), ("ptest", b"\x0f\x38\x17", None),
+    ("pabsd", b"\x0f\x38\x1e", None), ("pmuldq", b"\x0f\x38\x28", None),
+    ("packusdw", b"\x0f\x38\x2b", None), ("pcmpgtq", b"\x0f\x38\x37", None),
+    ("pminsd", b"\x0f\x38\x39", None), ("pminud", b"\x0f\x38\x3b", None),
+    ("pmaxsd", b"\x0f\x38\x3d", None), ("pmaxud", b"\x0f\x38\x3f", None),
+    ("pmulld", b"\x0f\x38\x40", None), ("phminposuw", b"\x0f\x38\x41", None),
+    ("aesimc", b"\x0f\x38\xdb", None),
+]
+SSE2_LANE_BITS = {name: int(bits) for name, bits in
+                  [(n, {"b": 8, "w": 16, "d": 32, "q": 64}.get(n[-1], 16)) for n, _, _ in SSE2_OPS]}
+
+# The shifts by an XMM count: mnemonic, opcode after 66, kind and lane width.
+XMM_SHIFTS = [("psrlw", b"\x0f\xd1", ("r", 16)), ("psrld", b"\x0f\xd2", ("r", 32)),
+              ("psrlq", b"\x0f\xd3", ("r", 64)), ("psraw", b"\x0f\xe1", ("a", 16)),
+              ("psrad", b"\x0f\xe2", ("a", 32)), ("psllw", b"\x0f\xf1", ("l", 16)),
+              ("pslld", b"\x0f\xf2", ("l", 32)), ("psllq", b"\x0f\xf3", ("l", 64))]
+# The shifts by imm8: mnemonic, opcode after 66, ModRM digit, kind and lane
+# width (128: the whole register by bytes).
+IMM_SHIFTS = [("psrlw", b"\x0f\x71", 2, ("r", 16)), ("psraw", b"\x0f\x71", 4, ("a", 16)),
+              ("psllw", b"\x0f\x71", 6, ("l", 16)), ("psrld", b"\x0f\x72", 2, ("r", 32)),
+              ("psrad", b"\x0f\x72", 4, ("a", 32)), ("pslld", b"\x0f\x72", 6, ("l", 32)),
+              ("psrlq", b"\x0f\x73", 2, ("r", 64)), ("psrldq", b"\x0f\x73", 3, ("r", 128)),
+              ("psllq", b"\x0f\x73", 6, ("l", 64)), ("pslldq", b"\x0f\x73", 7, ("l", 128))]
 CF, AF, OF, SF, ZF, PF = 1, 1 << 4, 1 << 11, 1 << 7, 1 << 6, 1 << 2
 
 # The supported PMOVZX/PMOVSX forms: mnemonic, opcode
@@ -315,152 +427,49 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("16-byte nop over the 15-byte limit", "66" * 7 + "2e0f1f840000000000"),
     ("movups xmm, xmm (0F 10, register source)", "0f10c1"),
     ("movups xmm, xmm (0F 11, register destination)", "0f11c1"),
-    ("movups with REX.W", "480f1006"),
     ("movupd (66 0F 10)", "660f1006"),
     ("movss (F3 0F 10)", "f30f1006"),
     ("movaps load (0F 28)", "0f2806"),
     ("movaps store (0F 29)", "0f2907"),
-    ("movdqa store (66 0F 7F)", "660f7f07"),
-    ("movdqu xmm, xmm (F3 0F 6F, register source)", "f30f6fc1"),
-    ("movdqu with REX.W", "f3480f6f06"),
-    ("movq xmm, m64 (F3 0F 7E)", "f30f7e06"),
-    ("xorps xmm, m128 (0F 57, memory source)", "0f5706"),
     ("xorpd (66 0F 57)", "660f57c1"),
-    ("pxor with REX.W", "66480fefc1"),
     ("pxor mmx (0F EF without 66)", "0fefc1"),
-    ("paddd xmm, m128 (66 0F FE, memory source)", "660ffe06"),
-    ("paddb (66 0F FC)", "660ffcc1"),
-    ("paddw (66 0F FD)", "660ffdc1"),
-    ("pshufd xmm, m128, imm8 (66 0F 70, memory source)", "660f700655"),
-    ("movd r32, xmm to memory (66 0F 7E)", "660f7e07"),
-    ("punpcklbw (66 0F 60)", "660f60c1"),
-    ("punpcklwd (66 0F 61)", "660f61c1"),
-    ("psraw (66 0F 71 /4)", "660f71e003"),
-    ("psllw (66 0F 71 /6)", "660f71f003"),
     ("pslld mmx (0F 72 /6 without 66)", "0f72f003"),
     ("psrlq mmx (0F 73 /2 without 66)", "0f73d003"),
-    ("pslld with REX.R (66 REX.R 0F 72 /6)", "66440f72f003"),
-    ("psrlq with REX.R (66 REX.R 0F 73 /2)", "66440f73d003"),
-    ("ptest from memory", "660f381707"),
-    ("pmulld from memory", "660f384007"),
-    ("pminud from memory", "660f383b07"),
-    ("pmaxud from memory", "660f383f07"),
-    ("pslld xmm, xmm (66 0F F2)", "660ff2c1"),
-    ("psllq xmm, xmm (66 0F F3)", "660ff3c1"),
     ("pshufb mmx (0F 38 00 without 66)", "0f3800c1"),
-    ("pshufb with REX.W", "66480f3800c1"),
     ("phaddw (66 0F 38 01)", "660f3801c1"),
-    ("pshuflw xmm, m128 (F2 0F 70, memory source)", "f20f700655"),
-    ("pshuflw with REX.W", "f2480f70c1d4"),
     ("movsd with REX.W (F2 REX.W 0F 10)", "f2480f1006"),
     ("pshufw mmx (0F 70 without a prefix)", "0f70c1d4"),
-    ("movdqu xmm, xmm (F3 0F 7F, register destination)", "f30f7fc1"),
-    ("movdqu store with REX.W", "f3480f7f07"),
     ("movsd (F2 0F 10)", "f20f1006"),
-    ("F2 and 66 before 0F 70", "66f20f70c1d4"),
-    ("pandn (66 0F DF)", "660fdfc1"),
-    ("pcmpeqw (66 0F 75)", "660f75c1"),
-    ("pcmpgtb (66 0F 64)", "660f64c1"),
     ("pcmpeqb mmx (0F 74 without 66)", "0f74c1"),
-    ("pcmpeqb xmm, m128 (66 0F 74, memory source)", "660f7406"),
-    ("pand xmm, m128 (66 0F DB, memory source)", "660fdb06"),
-    ("por xmm, m128 (66 0F EB, memory source)", "660feb06"),
-    ("paddq xmm, m128 (66 0F D4, memory source)", "660fd406"),
-    ("pmovmskb with REX.W (66 REX.W 0F D7)", "66480fd7c1"),
     ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
     ("pmovmskb with a memory operand (66 0F D7)", "660fd707"),
-    ("movq xmm, m64 (66 REX.W 0F 6E, memory source)", "66480f6e07"),
     ("movq mm, r64 (REX.W 0F 6E without 66)", "480f6ec0"),
-    ("pslldq with REX.W", "66480f73f904"),
-    ("pclmulqdq xmm, m128 (memory source)", "660f3a440700"),
-    ("pclmulqdq with REX.W", "66480f3a44c100"),
-    ("aesimc xmm, m128 (memory source)", "660f38db02"),
     ("vaesenc (VEX)", "c4e279dcc1"),
-    ("palignr xmm, m128 (memory source)", "660f3a0f0704"),
-    ("palignr with REX.W", "66480f3a0fc104"),
-    ("aeskeygenassist xmm, m128 (memory source)", "660f3adf0701"),
-    ("aeskeygenassist with REX.W", "66480f3adfc101"),
     ("vaeskeygenassist (VEX)", "c4e379dfc101"),
     ("vpextrq (VEX)", "c4e3f916c001"),
     ("pcmpgtd mmx without 66", "0f66c1"),
     ("pcmpeqd mmx without 66", "0f76c1"),
-    ("pcmpgtw xmm (word lanes)", "660f65c1"),
-    ("pblendvb with REX.W", "66480f3810c1"),
-    ("pcmpgtd with REX.W", "66480f66c1"),
-    ("pcmpeqd with REX.W", "66480f76c1"),
-    ("pmovzxbd register source", "66450f3831ca"),
-    ("pmovsxbd register source", "66450f3821ca"),
-    ("pmovzxdq register source", "66450f3835ca"),
-    ("pmovsxdq register source", "66450f3825ca"),
-    ("pmovzxbd with REX.W", "66480f383107"),
     ("pmovzxbq byte-to-qword lanes", "660f383207"),
     ("pmovsxbq byte-to-qword lanes", "660f382207"),
-    ("punpcklqdq xmm, m128 (memory source)", "66440f6c27"),
-    ("punpcklqdq with REX.W", "66480f6cc1"),
     ("palignr mmx (0F 3A 0F without 66)", "0f3a0fc104"),
     ("extractps (66 0F 3A 17)", "660f3a17c001"),
     ("movd mm, r32 (0F 6E without 66)", "0f6ec0"),
-    ("psubd xmm, m128 (memory source)", "660ffa07"),
-    ("psubq xmm, m128 (memory source)", "660ffb07"),
-    ("psubd with REX.W", "66480ffac1"),
-    ("pabsd xmm, m128 (memory source)", "660f381e07"),
     ("pabsd mmx without 66", "0f381ec1"),
-    ("phaddd xmm, m128 (memory source)", "660f380207"),
     ("phaddd mmx without 66", "0f3802c1"),
-    ("pcmpgtq xmm, m128 (memory source)", "660f383707"),
-    ("pcmpgtq with REX.W", "66480f3837c1"),
-    ("pmuludq xmm, m128 (memory source)", "660ff407"),
     ("pmuludq mmx without 66", "0ff4c1"),
-    ("pmuldq xmm, m128 (memory source)", "660f382807"),
-    ("pminsd xmm, m128 (memory source)", "660f383907"),
-    ("pmaxsd xmm, m128 (memory source)", "660f383d07"),
-    ("pmaxsd with REX.W", "66480f383dc1"),
-    ("packusdw xmm, m128 (memory source)", "660f382b07"),
-    ("packssdw xmm, m128 (memory source)", "660f6b07"),
     ("packssdw mmx without 66", "0f6bc1"),
-    ("packsswb (66 0F 63)", "660f63c1"),
-    ("pmaddwd xmm, m128 (memory source)", "660ff507"),
     ("pmaddwd mmx without 66", "0ff5c1"),
-    ("pmaddwd with REX.W", "66480ff5c1"),
-    ("pmaddubsw xmm, m128 (memory source)", "660f380407"),
     ("pmaddubsw mmx without 66", "0f3804c1"),
-    ("pmaddubsw with REX.W", "66480f3804c1"),
-    ("packuswb xmm, m128 (memory source)", "660f6707"),
     ("packuswb mmx without 66", "0f67c1"),
-    ("packuswb with REX.W", "66480f67c1"),
-    ("pmovzxbw register source", "66450f3830ca"),
-    ("pmovsxbw register source", "66450f3820ca"),
-    ("pmovzxbw with REX.W", "66480f383007"),
-    ("pmovsxbw with REX.W", "66480f382007"),
     ("pmovzxwd word-to-dword lanes", "660f383307"),
     ("pmovsxwd word-to-dword lanes", "660f382307"),
     ("pminsb (66 0F 38 38)", "660f3838c1"),
-    ("psadbw xmm, m128 (memory source)", "660ff607"),
     ("psadbw mmx without 66", "0ff6c1"),
-    ("psadbw with REX.W", "66480ff6c1"),
-    ("pavgb xmm, m128 (memory source)", "660fe007"),
     ("pavgb mmx without 66", "0fe0c1"),
-    ("pavgb with REX.W", "66480fe0c1"),
-    ("pavgw xmm, m128 (memory source)", "660fe307"),
     ("pavgw mmx without 66", "0fe3c1"),
-    ("pavgw with REX.W", "66480fe3c1"),
-    ("paddusb xmm, m128 (memory source)", "660fdc07"),
     ("paddusb mmx without 66", "0fdcc1"),
-    ("paddusb with REX.W", "66480fdcc1"),
-    ("paddusw (66 0F DD)", "660fddc1"),
-    ("paddsb (66 0F EC)", "660fecc1"),
-    ("psubusb xmm, m128 (memory source)", "660fd807"),
     ("psubusb mmx without 66", "0fd8c1"),
-    ("psubusb with REX.W", "66480fd8c1"),
-    ("psubusw (66 0F D9)", "660fd9c1"),
-    ("psubsb (66 0F E8)", "660fe8c1"),
-    ("phminposuw xmm, m128 (memory source)", "660f384107"),
-    ("phminposuw with REX.W", "66480f3841c1"),
     ("psrad mmx (0F 72 /4 without 66)", "0f72e003"),
-    ("psrad with REX.R (66 REX.R 0F 72 /4)", "66440f72e003"),
-    ("movq r64, xmm to memory (66 REX.W 0F 7E)", "66480f7e07"),
-    ("movq xmm, xmm (66 0F D6)", "660fd6c1"),
-    ("movdqa with REX.W", "66480f6f06"),
     ("movapd (66 0F 28)", "660f2806"),
     ("andn with a 66 prefix", "66c4e2f0f2c0"),
     ("andn with an F3 prefix", "f3c4e2f0f2c0"),
@@ -472,17 +481,8 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
 # Rejected encodings, each with the length of the window ending at the byte
 # that already rules it out: the model must reject that window rather than
 # find it truncated.
-REJECTED_EARLY = {"psrad with REX.R (66 REX.R 0F 72 /4)": 4,
-                  "pslldq with REX.W": 4, "pclmulqdq with REX.W": 5,
-                  "pclmulqdq xmm, m128 (memory source)": 5,
-                  "palignr xmm, m128 (memory source)": 5, "palignr with REX.W": 5,
-                  "aeskeygenassist xmm, m128 (memory source)": 5,
-                  "aeskeygenassist with REX.W": 5,
-                  "pshufb mmx (0F 38 00 without 66)": 3, "phaddw (66 0F 38 01)": 4,
-                  "pshuflw with REX.W": 4,
-                  "movsd with REX.W (F2 REX.W 0F 10)": 4, "pshufw mmx (0F 70 without a prefix)": 2,
-                  "pslld with REX.R (66 REX.R 0F 72 /6)": 4,
-                  "psrlq with REX.R (66 REX.R 0F 73 /2)": 4}
+REJECTED_EARLY = {"pshufb mmx (0F 38 00 without 66)": 3, "phaddw (66 0F 38 01)": 4,
+                  "movsd with REX.W (F2 REX.W 0F 10)": 4, "pshufw mmx (0F 70 without a prefix)": 2}
 
 # Encodings the model rejects that llvm-objdump does not decode either: it
 # reports <unknown> at their first byte.
@@ -708,6 +708,7 @@ class CaseBuilder:
         self.undefined_result_cases()
         self.address_size_cases()
         self.late_cases()
+        self.sse2_integer_cases()
         return self.cases
 
     def data(self) -> bytes:
@@ -3108,6 +3109,165 @@ class CaseBuilder:
                  mem_op(b"\x0f\xb1", 1, RCX, Address(RDI)), regs, data=data, data_prot="r")
         self.add("2e xchgl %eax, (%rdi)", mem_op(b"\x87", 0, RAX, Address(RDI), b"\x2e"),
                  self.at_data(), data=self.data())
+
+    def sse2_integer_cases(self) -> None:
+        """The SSE2 integer forms on the 66 0F map: each op between
+        registers at its lane bounds and from aligned memory, a misaligned
+        m128 source raising #GP; shifts by an XMM count and by imm8; MOVD,
+        MOVQ, PINSRW, PEXTRW, MOVDQA and MOVNTDQ stores, MOVNTI, MASKMOVDQU,
+        and prefixes the model ignores (REX.W, and REX.R on 71..73). 66 with
+        F2 or F3 has no case: unicorn lets 66 win, the SDM the other."""
+        r = self.random
+        for name, opcode, result in SSE2_OPS:
+            bits = SSE2_LANE_BITS.get(name, 16)
+            top = 1 << bits - 1
+            bounds = lanes([top, top - 1, 0, (1 << bits) - 1, 1, top + 1, top - 2, 2] * 8, bits)
+            spread = lanes([top, 0, (1 << bits) - 1, top - 1, top + 1, 1, 2, top - 2] * 8, bits)
+            operands = [(bounds, spread), (spread, bounds), (bounds, bounds),
+                        (r.getrandbits(128), r.getrandbits(128))]
+            for i, (a, b) in enumerate(operands):
+                d, s = (15, 8) if i % 2 else (2, 3)
+                xmm = self.xmm()
+                xmm[d], xmm[s] = a, b
+                self.add(f"{name} xmm{s}, xmm{d} #{i}", b"\x66" + reg_op(opcode, 0, d, s), xmm=xmm,
+                         expected_xmm=(d, result(a, b)) if result else None)
+            regs = self.regs()
+            offset = 16 * r.randrange(0, DATA_SIZE // 16)
+            regs[RSI] = DATA_BASE + offset
+            data = self.data()
+            xmm = self.xmm()
+            b = int.from_bytes(data[offset:offset + 16], "little")
+            self.add(f"{name} m128, xmm9", mem_op(opcode, 0, 9, Address(RSI), b"\x66"), regs,
+                     data=data, xmm=xmm, expected_xmm=(9, result(xmm[9], b)) if result else None)
+            regs = self.regs()
+            regs[RSI] = DATA_BASE + 16 + r.choice([1, 4, 8, 15])
+            self.add(f"{name} misaligned m128", mem_op(opcode, 0, 1, Address(RSI), b"\x66"), regs,
+                     data=self.data(), xmm=self.xmm())
+
+        counts = [0, 1, 7, 15, 16, 31, 32, 63, 64, (1 << 32) + 1, M64]
+        for name, opcode, (op, bits) in XMM_SHIFTS:
+            for count in counts:
+                xmm = self.xmm()
+                xmm[3] = count | r.getrandbits(64) << 64
+                self.add(f"{name} xmm3 (count {count:#x}), xmm12",
+                         b"\x66" + reg_op(opcode, 0, 12, 3), xmm=xmm,
+                         expected_xmm=(12, shift_lanes(op, bits, xmm[12], count)))
+            regs = self.regs()
+            regs[RDI] = DATA_BASE + 32
+            self.add(f"{name} m128 count", mem_op(opcode, 0, 5, Address(RDI), b"\x66"), regs,
+                     data=bytes([5] + [0] * 7 + [0xFF] * 8) * (DATA_SIZE // 16), xmm=self.xmm())
+        for name, opcode, digit, (op, bits) in IMM_SHIFTS:
+            for count in (0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 0xFF):
+                xmm = self.xmm()
+                x = r.randrange(16)
+                expected = (shift_bytes(op, xmm[x], count) if bits == 128
+                            else shift_lanes(op, bits, xmm[x], count))
+                self.add(f"{name} ${count:#x}, xmm{x}",
+                         b"\x66" + reg_op(opcode, 0, digit, x) + bytes([count]), xmm=xmm,
+                         expected_xmm=(x, expected))
+        # REX.R selects no register in a 71..73 digit group.
+        self.add("psllw $3, xmm1 with REX.R", bytes.fromhex("66440f71f103"), xmm=self.xmm())
+        self.add("psrlq $2, xmm9 with REX.RB", bytes.fromhex("66450f73d102"), xmm=self.xmm())
+
+        # Prefixes the legacy SSE forms ignore.
+        for text in ("66480fefc1", "66480ffcca", "66480f3800c1", "66480f3a0fc104", "66480f3adfc101"):
+            self.add(f"ignored prefix: {text}", bytes.fromhex(text), xmm=self.xmm())
+
+        # MOVD and MOVQ between XMM, general registers and memory.
+        for w, size in ((0, 4), (1, 8)):
+            m = "movq" if w else "movd"
+            for x, g in ((0, RAX), (9, 12), (14, RSI)):
+                self.add(f"{m} {REG64[g]}, xmm{x}", b"\x66" + reg_op(b"\x0f\x6e", w, x, g),
+                         xmm=self.xmm())
+                self.add(f"{m} xmm{x}, {REG64[g]}", b"\x66" + reg_op(b"\x0f\x7e", w, x, g),
+                         xmm=self.xmm())
+            for offset in (0, 3, DATA_SIZE - size):
+                regs = self.at_data(RDI, offset)
+                self.add(f"{m} m at offset {offset}, xmm11",
+                         mem_op(b"\x0f\x6e", w, 11, Address(RDI), b"\x66"), regs,
+                         data=self.data(), xmm=self.xmm())
+                self.add(f"{m} xmm6 -> m at offset {offset}",
+                         mem_op(b"\x0f\x7e", w, 6, Address(RDI), b"\x66"), self.at_data(RDI, offset),
+                         data=self.data(), xmm=self.xmm())
+            self.add(f"{m} xmm2 to read-only data",
+                     mem_op(b"\x0f\x7e", w, 2, Address(RDI), b"\x66"), self.at_data(RDI, 8),
+                     data=self.data(), data_prot="r", xmm=self.xmm())
+        for d, x in ((1, 2), (10, 3), (4, 4), (7, 15)):
+            self.add(f"movq xmm{x}, xmm{d} (F3 0F 7E)", b"\xf3" + reg_op(b"\x0f\x7e", 0, d, x),
+                     xmm=self.xmm())
+            self.add(f"movq xmm{d}, xmm{x} (66 0F D6)", b"\x66" + reg_op(b"\x0f\xd6", 0, d, x),
+                     xmm=self.xmm())
+        for offset in (0, 5, DATA_SIZE - 8):
+            self.add(f"movq m64 at offset {offset}, xmm13 (F3 0F 7E)",
+                     mem_op(b"\x0f\x7e", 0, 13, Address(RDI), b"\xf3"), self.at_data(RDI, offset),
+                     data=self.data(), xmm=self.xmm())
+            self.add(f"movq xmm8 -> m64 at offset {offset} (66 0F D6)",
+                     mem_op(b"\x0f\xd6", 0, 8, Address(RDI), b"\x66"), self.at_data(RDI, offset),
+                     data=self.data(), xmm=self.xmm())
+
+        # PINSRW and PEXTRW; the lane is imm8 mod 8.
+        for imm in (0, 3, 7, 8, 13, 0xFF):
+            x, g = r.randrange(16), self.operand()
+            self.add(f"pinsrw ${imm:#x}, {REG32[g]}, xmm{x}",
+                     b"\x66" + reg_op(b"\x0f\xc4", 0, x, g) + bytes([imm]), xmm=self.xmm())
+            self.add(f"pinsrw ${imm:#x}, m16, xmm{x}",
+                     mem_op(b"\x0f\xc4", 0, x, Address(RDI), b"\x66") + bytes([imm]),
+                     self.at_data(RDI, 2 * imm % (DATA_SIZE - 1)), data=self.data(), xmm=self.xmm())
+            self.add(f"pextrw ${imm:#x}, xmm{x}, {REG32[g]}",
+                     b"\x66" + reg_op(b"\x0f\xc5", 0, g, x) + bytes([imm]), xmm=self.xmm())
+        self.add("pinsrw with REX.W", bytes.fromhex("66480fc4c105"), xmm=self.xmm())
+
+        # Aligned 16-byte stores and register moves.
+        for name, opcode in (("movdqa", b"\x0f\x7f"), ("movntdq", b"\x0f\xe7")):
+            for offset, prot in ((0, "rw"), (32, "rw"), (16, "r"), (8, "rw"), (4, "r")):
+                self.add(f"{name} xmm5 -> m128 at offset {offset} ({prot})",
+                         mem_op(opcode, 0, 5, Address(RDI), b"\x66"), self.at_data(RDI, offset),
+                         data=self.data(), data_prot=prot, xmm=self.xmm())
+        for d, x in ((1, 2), (12, 7)):
+            self.add(f"movdqa xmm{x}, xmm{d} (66 0F 7F)", b"\x66" + reg_op(b"\x0f\x7f", 0, x, d),
+                     xmm=self.xmm())
+            self.add(f"movdqu xmm{x}, xmm{d} (F3 0F 6F)", b"\xf3" + reg_op(b"\x0f\x6f", 0, d, x),
+                     xmm=self.xmm())
+        for w in (0, 1):
+            for offset, prot in ((0, "rw"), (3, "rw"), (8, "r")):
+                g = self.operand(avoid=(RSP, RDI))
+                self.add(f"movnti {(REG64 if w else REG32)[g]} -> m at offset {offset} ({prot})",
+                         mem_op(b"\x0f\xc3", w, g, Address(RDI)), self.at_data(RDI, offset),
+                         data=self.data(), data_prot=prot)
+
+        # MASKMOVDQU stores the bytes whose mask byte has its top bit set at RDI.
+        masks = [0, 1 << 127, int.from_bytes(bytes([0x80, 0x7F] * 8), "little"),
+                 (1 << 128) - 1, r.getrandbits(128)]
+        for i, mask in enumerate(masks):
+            xmm = self.xmm()
+            xmm[9] = mask
+            self.add(f"maskmovdqu xmm9, xmm4 #{i}", b"\x66" + reg_op(b"\x0f\xf7", 0, 4, 9),
+                     self.at_data(RDI, 16 * i + 3), data=self.data(), xmm=xmm)
+        xmm = self.xmm()
+        xmm[1] = r.getrandbits(128)
+        regs = self.at_data(RDI, 64)
+        regs[RDI] |= r.getrandbits(32) << 32
+        self.add("67 maskmovdqu (EDI)", bytes.fromhex("67660ff7c1"), regs, data=self.data(), xmm=xmm)
+        xmm = self.xmm()
+        xmm[1] = 1 << 7  # stores byte 0 only
+        self.add("maskmovdqu to read-only data", bytes.fromhex("660ff7c1"), self.at_data(RDI, 0),
+                 data=self.data(), data_prot="r", xmm=xmm)
+
+        # PMOVSX and PMOVZX from a register, and the imm8 forms from memory.
+        for name, opcode, *_ in WIDEN_FORMS + WIDEN16_FORMS:
+            for d, x in ((5, 13), (0, 0)):
+                self.add(f"{name} xmm{x}, xmm{d}", b"\x66" + reg_op(bytes([0x0F, 0x38, opcode]), 0, d, x),
+                         xmm=self.xmm())
+        for name, prefix, opcode in (("pshufd", b"\x66", b"\x0f\x70"), ("pshuflw", b"\xf2", b"\x0f\x70"),
+                                     ("pshufhw", b"\xf3", b"\x0f\x70"),
+                                     ("palignr", b"\x66", b"\x0f\x3a\x0f"),
+                                     ("pclmulqdq", b"\x66", b"\x0f\x3a\x44"),
+                                     ("aeskeygenassist", b"\x66", b"\x0f\x3a\xdf")):
+            for offset in (48, 52):
+                imm = r.getrandbits(8)
+                self.add(f"{name} ${imm:#x}, m128 at offset {offset}, xmm10",
+                         mem_op(opcode, 0, 10, Address(RSI), prefix) + bytes([imm]),
+                         self.at_data(RSI, offset), data=self.data(), xmm=self.xmm())
 
 
 def exec_cases() -> list[ExecCase]:
