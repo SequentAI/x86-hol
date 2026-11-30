@@ -21,8 +21,8 @@ import re
 import subprocess
 import tempfile
 
-from cases import (REG8, REG16, REG32, REG64, REJECTED, REJECTED_EARLY, TRUNCATED, UNDECODED,
-                   exec_cases)
+from cases import (DECODED, REG8, REG16, REG32, REG64, REJECTED, REJECTED_EARLY, TRUNCATED,
+                   UNDECODED, exec_cases)
 
 WINDOW = 15
 CONDITIONS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
@@ -464,6 +464,8 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
     for case in exec_cases():
         if case.single:
             singles.setdefault(case.code, case.name)
+    for name, code in DECODED.items():
+        singles.setdefault(code, name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}
     rejected = {f"r{i}": (name, code) for i, (name, code) in enumerate(REJECTED.items())}
     undecoded = {f"u{i}": (name, code) for i, (name, code) in enumerate(UNDECODED.items())}

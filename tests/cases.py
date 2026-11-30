@@ -478,6 +478,18 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("vzeroupper (C5)", "c5f877"),
 ]}
 
+# Encodings checked only against llvm-objdump's decoding, with no
+# execution case: 66 with F2 or F3, where the SDM and XED take F2 or F3 as
+# the mandatory prefix but unicorn lets 66 win.
+DECODED = {name: bytes.fromhex(h) for name, h in [
+    ("pshuflw with 66 before F2", "66f20f70c11b"),
+    ("pshuflw with 66 after F2", "f2660f70c11b"),
+    ("pshufhw with 66 before F3", "66f30f70c11b"),
+    ("movdqu load with 66 before F3", "66f30f6fc1"),
+    ("movdqu store with 66 after F3", "f3660f7fca"),
+    ("movdqu store to memory with 66 before F3", "66f30f7f06"),
+]}
+
 # Rejected encodings, each with the length of the window ending at the byte
 # that already rules it out: the model must reject that window rather than
 # find it truncated.
@@ -3116,7 +3128,7 @@ class CaseBuilder:
         m128 source raising #GP; shifts by an XMM count and by imm8; MOVD,
         MOVQ, PINSRW, PEXTRW, MOVDQA and MOVNTDQ stores, MOVNTI, MASKMOVDQU,
         and prefixes the model ignores (REX.W, and REX.R on 71..73). 66 with
-        F2 or F3 has no case: unicorn lets 66 win, the SDM the other."""
+        F2 or F3 is in DECODED instead."""
         r = self.random
         for name, opcode, result in SSE2_OPS:
             bits = SSE2_LANE_BITS.get(name, 16)
@@ -3156,6 +3168,10 @@ class CaseBuilder:
             regs[RDI] = DATA_BASE + 32
             self.add(f"{name} m128 count", mem_op(opcode, 0, 5, Address(RDI), b"\x66"), regs,
                      data=bytes([5] + [0] * 7 + [0xFF] * 8) * (DATA_SIZE // 16), xmm=self.xmm())
+            regs = self.regs()
+            regs[RDI] = DATA_BASE + 40
+            self.add(f"{name} misaligned m128 count", mem_op(opcode, 0, 5, Address(RDI), b"\x66"),
+                     regs, data=self.data(), xmm=self.xmm())
         for name, opcode, digit, (op, bits) in IMM_SHIFTS:
             for count in (0, 1, 7, 8, 15, 16, 31, 32, 63, 64, 0xFF):
                 xmm = self.xmm()

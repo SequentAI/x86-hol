@@ -2473,8 +2473,9 @@ Definition read_vec_def:
 End
 
 (* MASKMOVDQU: the bytes of v whose byte of m has its top bit set, stored
-   at a. The SDM lets a CPU fault on a byte it does not store, so all 16
-   bytes must be writable; writing the others back unchanged is the same. *)
+   at a. The model requires all 16 bytes to be writable, a conservative
+   choice: it faults wherever a CPU might, though a CPU may skip the
+   unselected bytes. Writing those back unchanged is then the same. *)
 Definition maskmov_def:
   maskmov ops a (v:word128) (m:word128) s =
     case load128 ops a s of
