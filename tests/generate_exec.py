@@ -124,11 +124,15 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
 
 # The legacy SSE forms whose 16-byte memory operand must be 16-byte
 # aligned (#GP otherwise), by opcode after 0F and mandatory prefix: none,
-# F2 or F3, or 66 (with the 0F 38 and 0F 3A maps).
-ALIGNED_0F = {0x57}
-ALIGNED_F2_F3_0F = {0x70}
+# F2, F3, or 66 (with the 0F 38 and 0F 3A maps). The PS and PD forms are
+# alike with and without 66.
+ALIGNED_PS_PD = {0x14, 0x15, 0x28, 0x29, 0x2B, *range(0x54, 0x58), 0xC6}
+ALIGNED_0F = ALIGNED_PS_PD
+ALIGNED_F2_0F = {0x70}
+ALIGNED_F3_0F = {0x12, 0x16, 0x70}
 ALIGNED_66_0F = ({*range(0x60, 0x6E), 0x6F, 0x70, 0x74, 0x75, 0x76, 0x7F, *range(0xD1, 0xD6),
-                  *range(0xD8, 0xE6), *range(0xE7, 0xF0), *range(0xF1, 0xF7), *range(0xF8, 0xFF)})
+                  *range(0xD8, 0xE6), *range(0xE7, 0xF0), *range(0xF1, 0xF7), *range(0xF8, 0xFF)}
+                 | ALIGNED_PS_PD)
 # In the 0F 38 map, all but PMOVSX/PMOVZX (a 32- or 64-bit operand)
 # and the F0..FF integer forms; in 0F 3A, the full-width forms
 # (PCMPxSTRx's operand needs no alignment).
@@ -144,8 +148,8 @@ def aligned_m128(code: bytes) -> bool:
     prefixes, op = set(code[:n]), code[n + 1:n + 3]
     if code[n] != 0x0F or len(op) < 2:
         return False
-    if prefixes & {0xF2, 0xF3}:
-        return op[0] in ALIGNED_F2_F3_0F
+    if 0xF2 in prefixes or 0xF3 in prefixes:  # F2 or F3 wins over 66
+        return op[0] in (ALIGNED_F3_0F if 0xF3 in prefixes else ALIGNED_F2_0F)
     if 0x66 not in prefixes:
         return op[0] in ALIGNED_0F
     return (op[0] in ALIGNED_66_0F

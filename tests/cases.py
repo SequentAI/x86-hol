@@ -424,26 +424,20 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("mov to a segment register", "8ed8"),
     ("far jmp through memory", "ff28"),
     ("fld1 (x87)", "d9e8"),
-    ("prefetchnta (0F 18 /0)", "0f1800"),
     ("prefetchw (0F 0D /1)", "0f0d08"),
     ("cldemote (0F 1C /0)", "0f1c00"),
     ("rdsspq (F3 REX.W 0F 1E /1)", "f3480f1ec8"),
     ("16-byte nop over the 15-byte limit", "66" * 7 + "2e0f1f840000000000"),
-    ("movups xmm, xmm (0F 10, register source)", "0f10c1"),
-    ("movups xmm, xmm (0F 11, register destination)", "0f11c1"),
-    ("movupd (66 0F 10)", "660f1006"),
-    ("movss (F3 0F 10)", "f30f1006"),
-    ("movaps load (0F 28)", "0f2806"),
-    ("movaps store (0F 29)", "0f2907"),
-    ("xorpd (66 0F 57)", "660f57c1"),
     ("pxor mmx (0F EF without 66)", "0fefc1"),
+    ("movlpd xmm, xmm (66 0F 12 with a register operand)", "660f12c1"),
+    ("movhpd xmm, xmm (66 0F 16 with a register operand)", "660f16c1"),
+    ("movaps with F3 (F3 0F 28)", "f30f2806"),
+    ("andps with F3 (F3 0F 54)", "f30f5406"),
     ("pslld mmx (0F 72 /6 without 66)", "0f72f003"),
     ("psrlq mmx (0F 73 /2 without 66)", "0f73d003"),
     ("pshufb mmx (0F 38 00 without 66)", "0f3800c1"),
     ("phaddw (66 0F 38 01)", "660f3801c1"),
-    ("movsd with REX.W (F2 REX.W 0F 10)", "f2480f1006"),
     ("pshufw mmx (0F 70 without a prefix)", "0f70c1d4"),
-    ("movsd (F2 0F 10)", "f20f1006"),
     ("pcmpeqb mmx (0F 74 without 66)", "0f74c1"),
     ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
     ("pmovmskb with a memory operand (66 0F D7)", "660fd707"),
@@ -474,7 +468,6 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("paddusb mmx without 66", "0fdcc1"),
     ("psubusb mmx without 66", "0fd8c1"),
     ("psrad mmx (0F 72 /4 without 66)", "0f72e003"),
-    ("movapd (66 0F 28)", "660f2806"),
     ("andn with a 66 prefix", "66c4e2f0f2c0"),
     ("andn with an F3 prefix", "f3c4e2f0f2c0"),
     ("andn with a REX prefix", "40c4e2f0f2c0"),
@@ -498,7 +491,7 @@ DECODED = {name: bytes.fromhex(h) for name, h in [
 # that already rules it out: the model must reject that window rather than
 # find it truncated.
 REJECTED_EARLY = {"pshufb mmx (0F 38 00 without 66)": 3, "phaddw (66 0F 38 01)": 4,
-                  "movsd with REX.W (F2 REX.W 0F 10)": 4, "pshufw mmx (0F 70 without a prefix)": 2}
+                  "pshufw mmx (0F 70 without a prefix)": 2}
 
 # Encodings the model rejects that llvm-objdump does not decode either: it
 # reports <unknown> at their first byte.
@@ -520,6 +513,10 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
     ("66 0F 73 /4 (no PSRAQ)", "660f73e004"),
     ("66 0F 73 /1", "660f73c804"),
     ("pclmulqdq without 66 (0F 3A 44)", "0f3a44c100"),
+    ("movlps to a register (0F 13)", "0f13c1"),
+    ("movntps to a register (0F 2B)", "0f2bc1"),
+    ("lddqu from a register (F2 0F F0)", "f20ff0c1"),
+    ("movmskps from memory (0F 50)", "0f5006"),
     ("pclmulqdq with F3 for 66", "f30f3a44c100"),
     ("pblendvb without 66", "0f3810c1"),
     ("pmovzxbd without 66", "0f383107"),
@@ -725,6 +722,7 @@ class CaseBuilder:
         self.address_size_cases()
         self.late_cases()
         self.sse2_integer_cases()
+        self.ps_pd_cases()
         return self.cases
 
     def data(self) -> bytes:
@@ -3289,6 +3287,160 @@ class CaseBuilder:
                 self.add(f"{name} ${imm:#x}, m128 at offset {offset}, xmm10",
                          mem_op(opcode, 0, 10, Address(RSI), prefix) + bytes([imm]),
                          self.at_data(RSI, offset), data=self.data(), xmm=self.xmm())
+
+        # PACK* at the lanes where the narrowing clamps and where it does not.
+        for name, opcode, _ in SSE2_OPS:
+            if name.startswith("pack"):
+                bits = SSE2_LANE_BITS[name]
+                half = 1 << bits // 2
+                edges = [-half // 2 - 1, -half // 2, half // 2 - 1, half // 2, -1, 0, half - 1, half]
+                # 32-bit lanes: the signed edges in a, the unsigned ones in b.
+                a, b = lanes(edges, bits), lanes(edges[4:] + edges[:4], bits)
+                for d, x in ((4, 6), (11, 11)):
+                    xmm = self.xmm()
+                    xmm[d], xmm[x] = a, b if d != x else a
+                    self.add(f"{name} xmm{x}, xmm{d} at the clamp edges", b"\x66" + reg_op(opcode, 0, d, x),
+                             xmm=xmm)
+
+    def ps_pd_cases(self) -> None:
+        """The PS and PD bitwise ops, unpacks and shuffles; MOVAPS, MOVAPD,
+        MOVUPS, MOVUPD, MOVNTPS, MOVNTPD and LDDQU; MOVSS and MOVSD in every
+        form; MOVLPS, MOVLPD, MOVHPS, MOVHPD, MOVHLPS and MOVLHPS; MOVMSKPS
+        and MOVMSKPD; MOVDDUP, MOVSLDUP and MOVSHDUP; and the prefetches,
+        which never fault."""
+        r = self.random
+
+        def binop(name: str, prefix: bytes, opcode: bytes, result: Callable[[int, int], int] | None,
+                  imm: bytes = b"") -> None:
+            for d, x in ((0, 1), (9, 14), (7, 7)):
+                xmm = self.xmm()
+                self.add(f"{name} xmm{x}, xmm{d}", prefix + reg_op(opcode, 0, d, x) + imm, xmm=xmm,
+                         expected_xmm=(d, result(xmm[d], xmm[x])) if result else None)
+            regs = self.at_data(RSI, 16 * r.randrange(DATA_SIZE // 16))
+            data, xmm = self.data(), self.xmm()
+            offset = regs[RSI] - DATA_BASE
+            b = int.from_bytes(data[offset:offset + 16], "little")
+            self.add(f"{name} m128, xmm10", mem_op(opcode, 0, 10, Address(RSI), prefix) + imm, regs,
+                     data=data, xmm=xmm, expected_xmm=(10, result(xmm[10], b)) if result else None)
+            self.add(f"{name} misaligned m128", mem_op(opcode, 0, 3, Address(RSI), prefix) + imm,
+                     self.at_data(RSI, 16 + r.choice([1, 4, 8, 12])), data=self.data(), xmm=self.xmm())
+
+        mask = (1 << 128) - 1
+        for suffix, prefix in (("ps", b""), ("pd", b"\x66")):
+            wide = 64 if suffix == "pd" else 32
+            for name, opcode, result in (
+                    ("and", 0x54, lambda a, b: a & b), ("andn", 0x55, lambda a, b: ~a & b & mask),
+                    ("or", 0x56, lambda a, b: a | b), ("xor", 0x57, lambda a, b: a ^ b),
+                    ("unpckl", 0x14, interleave(wide, False)), ("unpckh", 0x15, interleave(wide, True))):
+                binop(name + suffix, prefix, bytes([0x0F, opcode]), result)
+        for imm in (0x00, 0x1B, 0xE4, 0xFF, r.getrandbits(8)):
+            binop(f"shufps ${imm:#x}", b"", b"\x0f\xc6",
+                  lambda a, b, imm=imm: lanes([lane(a, 32, imm & 3), lane(a, 32, imm >> 2 & 3),
+                                               lane(b, 32, imm >> 4 & 3), lane(b, 32, imm >> 6)], 32),
+                  bytes([imm]))
+        for imm in (0, 1, 2, 3, 0xFC):
+            binop(f"shufpd ${imm:#x}", b"\x66", b"\x0f\xc6",
+                  lambda a, b, imm=imm: lanes([lane(a, 64, imm & 1), lane(b, 64, imm >> 1 & 1)], 64),
+                  bytes([imm]))
+        binop("movsldup", b"\xf3", b"\x0f\x12",
+              lambda a, b: lanes([lane(b, 32, i) for i in (0, 0, 2, 2)], 32))
+        binop("movshdup", b"\xf3", b"\x0f\x16",
+              lambda a, b: lanes([lane(b, 32, i) for i in (1, 1, 3, 3)], 32))
+
+        # The 16-byte moves between registers, in both directions, and to and
+        # from memory: aligned, unaligned and to read-only data.
+        moves = [("movups", b"", 0x10, False), ("movupd", b"\x66", 0x10, False),
+                 ("movaps", b"", 0x28, True), ("movapd", b"\x66", 0x28, True)]
+        for name, prefix, opcode, aligned in moves:
+            for d, x in ((2, 5), (13, 8)):
+                self.add(f"{name} xmm{x}, xmm{d}", prefix + reg_op(bytes([0x0F, opcode]), 0, d, x),
+                         xmm=self.xmm())
+                self.add(f"{name} xmm{d}, xmm{x} (store form)",
+                         prefix + reg_op(bytes([0x0F, opcode + 1]), 0, d, x), xmm=self.xmm())
+            for offset in (32, 40):
+                self.add(f"{name} m128 at offset {offset}, xmm11",
+                         mem_op(bytes([0x0F, opcode]), 0, 11, Address(RSI), prefix),
+                         self.at_data(RSI, offset), data=self.data(), xmm=self.xmm())
+                at = offset if aligned else offset + 3
+                for prot in ("rw", "r"):
+                    self.add(f"{name} xmm4 -> m128 at offset {at} ({prot})",
+                             mem_op(bytes([0x0F, opcode + 1]), 0, 4, Address(RDI), prefix),
+                             self.at_data(RDI, at), data=self.data(), data_prot=prot, xmm=self.xmm())
+        for name, prefix in (("movntps", b""), ("movntpd", b"\x66")):
+            for offset, prot in ((16, "rw"), (24, "rw"), (48, "r")):
+                self.add(f"{name} xmm12 -> m128 at offset {offset} ({prot})",
+                         mem_op(b"\x0f\x2b", 0, 12, Address(RDI), prefix), self.at_data(RDI, offset),
+                         data=self.data(), data_prot=prot, xmm=self.xmm())
+        for offset in (0, 7, DATA_SIZE - 16):
+            self.add(f"lddqu m128 at offset {offset}, xmm9", mem_op(b"\x0f\xf0", 0, 9, Address(RSI), b"\xf2"),
+                     self.at_data(RSI, offset), data=self.data(), xmm=self.xmm())
+
+        # MOVSS and MOVSD: loads zero the rest, stores and register moves
+        # keep it.
+        for name, prefix, size in (("movss", b"\xf3", 4), ("movsd", b"\xf2", 8)):
+            for d, x in ((1, 6), (10, 3), (15, 15)):
+                self.add(f"{name} xmm{x}, xmm{d}", prefix + reg_op(b"\x0f\x10", 0, d, x), xmm=self.xmm())
+                self.add(f"{name} xmm{d}, xmm{x} (0F 11)", prefix + reg_op(b"\x0f\x11", 0, d, x),
+                         xmm=self.xmm())
+            for offset in (0, 5, DATA_SIZE - size):
+                self.add(f"{name} m at offset {offset}, xmm7", mem_op(b"\x0f\x10", 0, 7, Address(RSI), prefix),
+                         self.at_data(RSI, offset), data=self.data(), xmm=self.xmm())
+                self.add(f"{name} xmm12 -> m at offset {offset}",
+                         mem_op(b"\x0f\x11", 0, 12, Address(RDI), prefix), self.at_data(RDI, offset),
+                         data=self.data(), xmm=self.xmm())
+            self.add(f"{name} to read-only data", mem_op(b"\x0f\x11", 0, 2, Address(RDI), prefix),
+                     self.at_data(RDI, 8), data=self.data(), data_prot="r", xmm=self.xmm())
+            self.add(f"{name} with REX.W", prefix + reg_op(b"\x0f\x10", 1, 4, 9), xmm=self.xmm())
+
+        # The qword halves: loads and stores of MOVLPS, MOVLPD, MOVHPS and
+        # MOVHPD, and the register forms MOVHLPS and MOVLHPS.
+        for name, prefix, opcode in (("movlps", b"", 0x12), ("movlpd", b"\x66", 0x12),
+                                     ("movhps", b"", 0x16), ("movhpd", b"\x66", 0x16)):
+            for offset in (0, 3, DATA_SIZE - 8):
+                self.add(f"{name} m64 at offset {offset}, xmm8",
+                         mem_op(bytes([0x0F, opcode]), 0, 8, Address(RSI), prefix), self.at_data(RSI, offset),
+                         data=self.data(), xmm=self.xmm())
+                self.add(f"{name} xmm5 -> m64 at offset {offset}",
+                         mem_op(bytes([0x0F, opcode + 1]), 0, 5, Address(RDI), prefix),
+                         self.at_data(RDI, offset), data=self.data(), xmm=self.xmm())
+            self.add(f"{name} to read-only data", mem_op(bytes([0x0F, opcode + 1]), 0, 1, Address(RDI), prefix),
+                     self.at_data(RDI, 16), data=self.data(), data_prot="r", xmm=self.xmm())
+        for name, opcode in (("movhlps", 0x12), ("movlhps", 0x16)):
+            for d, x in ((0, 3), (12, 9), (6, 6)):
+                xmm = self.xmm()
+                lo, hi = (1, 0) if opcode == 0x12 else (0, 1)  # the source qword and the replaced one
+                expected = lanes([lane(xmm[x], 64, lo) if i == hi else lane(xmm[d], 64, i)
+                                  for i in (0, 1)], 64)
+                self.add(f"{name} xmm{x}, xmm{d}", reg_op(bytes([0x0F, opcode]), 0, d, x), xmm=xmm,
+                         expected_xmm=(d, expected))
+
+        # MOVMSKPS and MOVMSKPD into a 32- or 64-bit register.
+        signs = [0, (1 << 128) - 1, 1 << 127 | 1 << 63, 1 << 31 | 1 << 95, r.getrandbits(128)]
+        for name, prefix in (("movmskps", b""), ("movmskpd", b"\x66")):
+            for i, v in enumerate(signs):
+                g, x = self.operand(), r.randrange(16)
+                xmm = self.xmm()
+                xmm[x] = v
+                self.add(f"{name} xmm{x}, {(REG64 if i % 2 else REG32)[g]} #{i}",
+                         prefix + reg_op(b"\x0f\x50", i % 2, g, x), xmm=xmm)
+
+        # MOVDDUP from a register and from an unaligned m64.
+        for d, x in ((3, 11), (8, 8)):
+            xmm = self.xmm()
+            self.add(f"movddup xmm{x}, xmm{d}", b"\xf2" + reg_op(b"\x0f\x12", 0, d, x), xmm=xmm,
+                     expected_xmm=(d, lanes([lane(xmm[x], 64, 0)] * 2, 64)))
+        for offset in (0, 3, DATA_SIZE - 8):
+            self.add(f"movddup m64 at offset {offset}, xmm14",
+                     mem_op(b"\x0f\x12", 0, 14, Address(RSI), b"\xf2"), self.at_data(RSI, offset),
+                     data=self.data(), xmm=self.xmm())
+
+        # The prefetches: hints that never fault, even on unreadable data.
+        for digit, name in enumerate(("prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2")):
+            for prot in ("rw", ""):
+                self.add(f"{name} ({prot or 'unreadable'} data)", mem_op(b"\x0f\x18", 0, digit, Address(RSI)),
+                         self.at_data(RSI, 16 * digit), data=self.data(), data_prot=prot)
+            self.add(f"{name} of an unmapped address", mem_op(b"\x0f\x18", 0, digit, Address(RSI)),
+                     [0] * RSP + [STACK_TOP] + [0] * (15 - RSP))
 
 
 def exec_cases() -> list[ExecCase]:

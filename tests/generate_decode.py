@@ -41,9 +41,13 @@ SIZES = {"b": "S8", "w": "S16", "l": "S32", "q": "S64"}
 LEGACY_PREFIXES = {0x66, 0x67, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36}
 BITS = {"S8": 8, "S16": 16, "S32": 32, "S64": 64}
 HIGH = ["ah", "ch", "dh", "bh"]
-# The Pbinop ops by mnemonic; MOVQ, also a Pbinop, is told apart by its
-# encoding.
-PBINOPS = {"xorps": "PXOR", **{n.lower(): n for n in [
+# The Pbinop ops by mnemonic, the PS and PD forms by the integer op they
+# share; MOVQ, MOVSS and MOVSD, also Pbinops, are told apart by their
+# operands.
+PS_PD = {"andps": "PAND", "andpd": "PAND", "andnps": "PANDN", "andnpd": "PANDN", "orps": "POR",
+         "orpd": "POR", "xorps": "PXOR", "xorpd": "PXOR", "unpcklps": "PUNPCKLDQ",
+         "unpckhps": "PUNPCKHDQ", "unpcklpd": "PUNPCKLQDQ", "unpckhpd": "PUNPCKHQDQ"}
+PBINOPS = {**PS_PD, **{n.lower(): n for n in [
     "PXOR", "PADDD", "PADDQ", "PAND", "POR", "PCMPEQB", "PMULLD", "PMINUD",
     "PMAXUD", "PSUBD", "PSUBQ", "PABSD", "PHADDD", "PCMPGTQ", "PMULUDQ", "PMULDQ",
     "PMINSD", "PMAXSD", "PACKUSDW", "PACKSSDW", "PMADDWD", "PMADDUBSW", "PACKUSWB", "PSADBW",
@@ -53,9 +57,15 @@ PBINOPS = {"xorps": "PXOR", **{n.lower(): n for n in [
     "PANDN", "PMULLW", "PMULHW", "PMULHUW", "PACKSSWB", "PUNPCKLBW", "PUNPCKLWD", "PUNPCKLDQ",
     "PUNPCKLQDQ", "PUNPCKHBW", "PUNPCKHWD", "PUNPCKHDQ", "PUNPCKHQDQ", "PSLLW", "PSLLD", "PSLLQ",
     "PSRLW", "PSRLD", "PSRLQ", "PSRAW", "PSRAD", "PSLLDQ", "PSRLDQ", "PSHUFB",
-    "AESIMC", "PMOVSXBW", "PMOVSXBD", "PMOVSXDQ", "PMOVZXBW", "PMOVZXBD", "PMOVZXDQ"]}}
+    "AESIMC", "PMOVSXBW", "PMOVSXBD", "PMOVSXDQ", "PMOVZXBW", "PMOVZXBD", "PMOVZXDQ",
+    "MOVHLPS", "MOVLHPS", "MOVDDUP", "MOVSLDUP", "MOVSHDUP"]}}
 PIMMS = {"pshufd": "PSHUFD", "pshuflw": "PSHUFLW", "pshufhw": "PSHUFHW", "palignr": "PALIGNR",
-         "pclmulqdq": "PCLMULQDQ", "aeskeygenassist": "AESKEYGENASSIST"}
+         "pclmulqdq": "PCLMULQDQ", "aeskeygenassist": "AESKEYGENASSIST", "shufps": "SHUFPS",
+         "shufpd": "SHUFPD"}
+# The 16-byte moves, and those of them that require alignment.
+VECTOR_MOVES = ("movups", "movupd", "movaps", "movapd", "movdqu", "movdqa", "lddqu", "movntps",
+                "movntpd", "movntdq")
+ALIGNED_MOVES = ("movaps", "movapd", "movdqa", "movntps", "movntpd", "movntdq")
 LANE_SIZES = {"b": "S8", "w": "S16", "d": "S32", "q": "S64"}
 
 
@@ -201,14 +211,26 @@ def instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic, d.operands
     # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
     # read as PREFETCHRST2 and PREFETCHIT0.
-    if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0"):
+    if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0",
+                                    "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2"):
         return "Nop"
-    if m in ("movdqa", "movdqu") and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
+    if m in VECTOR_MOVES and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
         return f"VecMov {xmm(ops[1])}w {xmm(ops[0])}w"
-    if m in ("movups", "movdqu", "movdqa") and ops[1].startswith("%xmm"):
-        return f"VecLoad {flag(m == 'movdqa')} {xmm(ops[1])}w {memory(ops[0])}"
-    if m in ("movups", "movdqu", "movdqa", "movntdq"):
-        return f"VecStore {flag(m in ('movdqa', 'movntdq'))} {memory(ops[1])} {xmm(ops[0])}w"
+    if m in VECTOR_MOVES and ops[1].startswith("%xmm"):
+        return f"VecLoad {flag(m in ALIGNED_MOVES)} {xmm(ops[1])}w {memory(ops[0])}"
+    if m in VECTOR_MOVES:
+        return f"VecStore {flag(m in ALIGNED_MOVES)} {memory(ops[1])} {xmm(ops[0])}w"
+    if m in ("movss", "movsd") and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
+        return f"Pbinop {m.upper()} {xmm(ops[1])}w (RmReg {xmm(ops[0])}w)"
+    if m in ("movss", "movsd") and ops[1].startswith("%xmm"):
+        return f"MovdXmm {'S32' if m == 'movss' else 'S64'} {xmm(ops[1])}w (RmMem {memory(ops[0])})"
+    if m in ("movss", "movsd"):
+        return f"Pextr {'S32' if m == 'movss' else 'S64'} (RmMem {memory(ops[1])}) {xmm(ops[0])}w 0x0w"
+    if m in ("movlps", "movlpd", "movhps", "movhpd"):
+        lane = 1 if m[3] == "h" else 0
+        if ops[1].startswith("%xmm"):
+            return f"Pinsr S64 {xmm(ops[1])}w (RmMem {memory(ops[0])}) 0x{lane}w"
+        return f"Pextr S64 (RmMem {memory(ops[1])}) {xmm(ops[0])}w 0x{lane}w"
     if m in ("movntil", "movntiq"):
         number_, size = register(ops[0])
         return f"Mov {size} (RmMem {memory(ops[1])}) (RmReg {number_}w)"
@@ -240,8 +262,9 @@ def instruction(d: Disassembled) -> str:
         if m.startswith("pinsr"):
             return f"Pinsr {size} {xmm(ops[2])}w {rm(ops[1])} 0x{number(ops[0]):x}w"
         return f"Pextr {size} {rm(ops[2])} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
-    if m == "pmovmskb":
-        return f"Movmsk {reg(ops[1])} {xmm(ops[0])}w"
+    if m in ("pmovmskb", "movmskps", "movmskpd"):
+        size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
+        return f"Movmsk {size} {reg(ops[1])} {xmm(ops[0])}w"
     if m == "maskmovdqu":
         return f"Maskmov {flag(d.addr32)} {xmm(ops[1])}w {xmm(ops[0])}w"
     return integer_instruction(d)
