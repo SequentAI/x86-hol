@@ -252,6 +252,10 @@ def instruction(d: Disassembled) -> str:
         if ops[0] != "%xmm0":
             raise ValueError(f"unexpected {m} mask {ops[0]}")
         return f"Pblendvb {BLENDV[m]} {xmm(ops[2])}w {vector_source(ops[1])}"
+    if m.rstrip("q") in ("pcmpestri", "pcmpestrm", "pcmpistri", "pcmpistrm"):
+        lsz = "NONE" if "pcmpi" in m else "(SOME S64)" if m.endswith("q") else "(SOME S32)"
+        index = "T" if m.rstrip("q").endswith("i") else "F"
+        return f"Pcmpstr {lsz} {index} {xmm(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
     if m == "extractps":
         return f"Pextr S32 {rm(ops[2])} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
     if m in PBINOPS and len(ops) == 2 and ops[0].startswith("$"):

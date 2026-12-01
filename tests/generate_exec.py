@@ -248,7 +248,7 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
             if fix_xmm:
                 reg, value = fix_xmm.pop()
                 uc.reg_write(xmm[reg], value)
-            if fix_reg:
+            while fix_reg:
                 reg, value = fix_reg.pop()
                 uc.reg_write(order[reg], value)
             before_instruction[:] = [windows()]
@@ -285,6 +285,19 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
                     v = uc.reg_read(xmm[reg])
                     sums = [(v >> 64 * i & M32) + (v >> 64 * i + 32 & M32) & M32 for i in (0, 1)]
                     fix_xmm.append((reg, sum(x << 32 * i for i, x in enumerate(sums * 2))))
+            # PCMPESTRI and PCMPESTRM take the lengths from EAX and EDX even
+            # with REX.W, and the absolute value of -2^31 as negative, where the
+            # SDM saturates |EAX| and |EDX| (RAX and RDX with REX.W) to 16 bytes
+            # or 8 words. The backend runs them on the saturated lengths and
+            # restores RAX and RDX at the next instruction.
+            if b[:1] == b"\x66" and rest[:3] in (b"\x0f\x3a\x60", b"\x0f\x3a\x61"):
+                bits = 64 if len(b) > 1 and b[1] & 0xF8 == 0x48 else 32
+                for reg in (0, 2):
+                    value = uc.reg_read(order[reg])
+                    signed = value & (1 << bits) - 1
+                    signed -= signed >> bits - 1 << bits
+                    fix_reg.append((reg, value))
+                    uc.reg_write(order[reg], min(abs(signed), 8 if b[-1] & 1 else 16))
             aligned_access[0] = aligned_m128(b)
 
         def on_read(uc, access, address, size, value, _) -> bool:

@@ -796,6 +796,7 @@ class CaseBuilder:
         self.sse2_integer_cases()
         self.ps_pd_cases()
         self.sse41_cases()
+        self.sse42_cases()
         return self.cases
 
     def data(self) -> bytes:
@@ -3380,9 +3381,9 @@ class CaseBuilder:
 
     def vector_binop_cases(self, name: str, prefix: bytes, opcode: bytes,
                            result: Callable[[int, int], int] | None, imm: bytes = b"", *,
-                           aliased: bool = True) -> None:
+                           aliased: bool = True, width: int = 16) -> None:
         """An XMM binop between registers, the same register twice unless
-        not aliased, and from aligned and misaligned memory."""
+        not aliased, and from aligned and misaligned memory of width bytes."""
         r = self.random
         for d, x in ((0, 1), (9, 14), (7, 7))[:3 if aliased else 2]:
             xmm = self.xmm()
@@ -3392,9 +3393,9 @@ class CaseBuilder:
         data, xmm = self.data(), self.xmm()
         offset = regs[RSI] - DATA_BASE
         b = int.from_bytes(data[offset:offset + 16], "little")
-        self.add(f"{name} m128, xmm10", mem_op(opcode, 0, 10, Address(RSI), prefix) + imm, regs,
+        self.add(f"{name} m{8 * width}, xmm10", mem_op(opcode, 0, 10, Address(RSI), prefix) + imm, regs,
                  data=data, xmm=xmm, expected_xmm=(10, result(xmm[10], b)) if result else None)
-        self.add(f"{name} misaligned m128", mem_op(opcode, 0, 3, Address(RSI), prefix) + imm,
+        self.add(f"{name} misaligned m{8 * width}", mem_op(opcode, 0, 3, Address(RSI), prefix) + imm,
                  self.at_data(RSI, 16 + r.choice([1, 4, 8, 12])), data=self.data(), xmm=self.xmm())
 
     def ps_pd_cases(self) -> None:
@@ -3546,8 +3547,9 @@ class CaseBuilder:
                          expected_xmm=(d, result(a, b)))
             # Unicorn computes the horizontal ops with one register as both
             # operands wrongly: it overwrites the low half before reading it.
+            widths = {form[0]: 16 * form[2] // form[3] for form in WIDEN_SSE41_FORMS}
             self.vector_binop_cases(name, b"\x66", bytes([0x0F, 0x38, opcode]), result,
-                                    aliased=not name.startswith("ph"))
+                                    aliased=not name.startswith("ph"), width=widths.get(name, 16))
 
         for name, opcode, bits, imms in (("blendps", 0x0C, 32, (0, 5, 0xA, 0xF, 0xF0)),
                                          ("blendpd", 0x0D, 64, (0, 1, 2, 3, 0xFC)),
@@ -3648,6 +3650,67 @@ class CaseBuilder:
                          mem_op(opcode, 0, 13, Address(RSP, disp=disp), prefix) + imm,
                          xmm=self.xmm(), ret_addr=r.getrandbits(64))
         self.widen_page_end_cases(WIDEN_SSE41_FORMS)
+
+    def sse42_cases(self) -> None:
+        """PCMPESTRI, PCMPESTRM, PCMPISTRI and PCMPISTRM over every element
+        format, aggregation and polarity, both index and mask forms, on
+        strings with and without nulls; explicit lengths at and past their
+        saturation, negative and with dirty upper halves, with and without
+        REX.W; and m128 sources, aligned, unaligned and unreadable."""
+        r = self.random
+        text = lambda bs: int.from_bytes(bytes(bs).ljust(16, b"\0")[:16], "little")
+        # (first operand, second operand, EAX, EDX)
+        data = [(text(b"aeiou\0zzzzzzzzzz"), text(b"Hello, world!\0xy"), 5, 13),
+                (text(b"azAZ09\0\x80\xff"), text(b"Tier-2 SSE4.2 ok"), 6, 16),
+                (lanes([0x61, 0x7A, 0xFFFF, 0x8000, 0x7FFF, 0, 1, 2], 16),
+                 lanes([0x8000, 0x61, 0x62, 0x7A, 0xFFFF, 0x7FFF, 0, 3], 16), 5, 6),
+                # No suffix of the second operand starts the first: equal ordered
+                # matches such a partial needle at the register's end, and unicorn
+                # (QEMU 5) doesn't.
+                (text(b"n\xfe\x80dle"), text(b"a n\xfe\x80dle in hay!"), 6, 16)]
+        forms = [("pcmpestrm", 0x60), ("pcmpestri", 0x61), ("pcmpistrm", 0x62), ("pcmpistri", 0x63)]
+        for name, opcode in forms:
+            for imm in range(64):
+                a, b, la, lb = data[(imm >> 2) % len(data)]
+                d, x = ((1, 2), (9, 14), (0, 5), (12, 0))[imm % 4]
+                imm |= (imm & 1 ^ imm >> 4 & 1) << 6
+                xmm, regs = self.xmm(), self.regs()
+                xmm[d], xmm[x] = a, b
+                regs[RAX], regs[RDX] = la, lb
+                self.add(f"{name} ${imm:#x}, xmm{x}, xmm{d}",
+                         b"\x66" + reg_op(bytes([0x0F, 0x3A, opcode]), 0, d, x) + bytes([imm]),
+                         regs, flags=self.flags(), xmm=xmm)
+        # Lengths: saturating at 16 (bytes) and 8 (words), negative, and the
+        # upper half of RAX and RDX counting only with REX.W.
+        lengths = [0, 1, 7, 8, 9, 15, 16, 17, M64, M64 - 15, M64 - 16, 0x7FFFFFFF, 0x80000000,
+                   0xFFFFFFF0, 0x100000003, 0x8000000000000000, 0x7FFFFFFFFFFFFFFF]
+        for i, length in enumerate(lengths):
+            for w in (0, 1):
+                for name, opcode, imm in (("pcmpestri", 0x61, 0x08), ("pcmpestrm", 0x60, 0x49)):
+                    xmm, regs = self.xmm(), self.regs()
+                    xmm[3] = xmm[4] = data[3][0]
+                    regs[RAX], regs[RDX] = length, lengths[(i + 5) % len(lengths)]
+                    self.add(f"{name}{'q' if w else ''} ${imm:#x}, xmm4, xmm3, length {length:#x}",
+                             b"\x66" + reg_op(bytes([0x0F, 0x3A, opcode]), w, 3, 4) + bytes([imm]),
+                             regs, flags=self.flags(), xmm=xmm)
+        # REX.W changes nothing for the implicit forms.
+        for name, opcode in forms[2:]:
+            xmm = self.xmm()
+            xmm[6], xmm[7] = data[0][0], data[0][1]
+            self.add(f"{name} with REX.W", b"\x66" + reg_op(bytes([0x0F, 0x3A, opcode]), 1, 6, 7)
+                     + b"\x40", flags=self.flags(), xmm=xmm)
+        # m128 sources need no alignment.
+        for name, opcode in forms:
+            for offset, prot in ((32, "r"), (37, "rw"), (32, "")):
+                data_ = bytearray(self.data())
+                data_[offset:offset + 16] = data[0][1].to_bytes(16, "little")
+                regs = self.at_data(RSI, offset)
+                regs[RAX], regs[RDX] = 5, 13
+                xmm = self.xmm()
+                xmm[10] = data[0][0]
+                self.add(f"{name} $0x0, m128 at offset {offset} ({prot or 'unreadable'}), xmm10",
+                         mem_op(bytes([0x0F, 0x3A, opcode]), 0, 10, Address(RSI), b"\x66") + b"\x00",
+                         regs, data=bytes(data_), data_prot=prot, flags=self.flags(), xmm=xmm)
 
 
 def exec_cases() -> list[ExecCase]:

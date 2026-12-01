@@ -277,6 +277,13 @@ Datatype:
                                            whose XMM0 lane has its sign bit set come from
                                            the source *)
   | Ptest word4 rm                      (* 66 0F 38 17 /r: PTEST xmm, xmm/m128 *)
+  | Pcmpstr (size option) bool word4 rm word8
+                                        (* 66 0F 3A 60, 61 /r ib: PCMPESTRM, PCMPESTRI xmm,
+                                           xmm/m128, imm8, lengths in EAX and EDX (S32) or
+                                           with REX.W RAX and RDX (S64); 66 0F 3A 62, 63 /r
+                                           ib: PCMPISTRM, PCMPISTRI (NONE: up to the first
+                                           null element); the index forms (T) write ECX,
+                                           the mask forms XMM0 *)
   | AesRound aes_round word4 rm         (* 66 0F 38 DC..DF /r: AES round, xmm or aligned m128 *)
   | Pinsr size word4 rm word8           (* 66 0F C4 /r ib: PINSRW xmm, r32/m16, imm8 (S16);
                                            66 0F 3A 20 /r ib: PINSRB xmm, r32/m8, imm8 (S8);
@@ -729,7 +736,13 @@ Definition decode_sse_def:
              let lane_sz = ALOOKUP [(0x14w, S8); (0x15w, S16); (0x16w, sz); (0x17w, S32);
                                     (0x20w, S8); (0x22w, sz)] op
              in
-               if IS_SOME (pimm_0f3a op) ∨ IS_SOME lane_sz then
+               if 0x60w ≤₊ op ∧ op ≤₊ 0x63w then
+                 (case modrm_imm bits 1 rest' of
+                    Decoded (x, rm, imm) n =>
+                      Decoded (Pcmpstr (if op ≤₊ 0x61w then SOME sz else NONE) (word_bit 0 op)
+                                       x rm (w2w imm)) (3 + n)
+                  | other => unmatched other)
+               else if IS_SOME (pimm_0f3a op) ∨ IS_SOME lane_sz then
                  (case modrm_imm bits 1 rest' of
                     Decoded (x, rm, imm) n =>
                       Decoded (case pimm_0f3a op of
@@ -1871,6 +1884,105 @@ End
 Definition insert_lane_def:
   insert_lane w i (v:word128) (x:word128) =
     (v && ¬(lane_mask w << (w * i))) ‖ ((x && lane_mask w) << (w * i))
+End
+
+(* PCMPESTRI, PCMPESTRM, PCMPISTRI and PCMPISTRM (SDM Vol. 2, 4.1): imm[0]
+   picks bytes (16 elements) or words (8), imm[1] unsigned or signed
+   elements, imm[3:2] the aggregation, imm[5:4] the polarity and imm[6] the
+   index or mask form. a is the first operand with la valid elements, b
+   the second with lb. *)
+
+(* Element i of v, sign-extended for the signed formats. *)
+Definition str_elem_def:
+  str_elem (imm:word8) i (v:word128) =
+    let w = if word_bit 0 imm then 16 else 8 in
+      if word_bit 1 imm then lane_signed w (lane w i v) else lane w i v
+End
+
+Definition str_le_def:
+  str_le (imm:word8) (x:word128) y = if word_bit 1 imm then x ≤ y else x ≤₊ y
+End
+
+(* Equal any: one of the first k elements of a, if valid, equals e. *)
+Definition str_any_def:
+  str_any imm a la e 0 = F ∧
+  str_any imm a la e (SUC i) = (str_any imm a la e i ∨ i < la ∧ str_elem imm i a = e)
+End
+
+(* Ranges: e lies in one of the first k ranges a[2i]..a[2i + 1] with both
+   ends valid. *)
+Definition str_ranges_def:
+  str_ranges imm a la e 0 = F ∧
+  str_ranges imm a la e (SUC i) =
+    (str_ranges imm a la e i ∨
+     2 * i + 1 < la ∧ str_le imm (str_elem imm (2 * i) a) e ∧
+     str_le imm e (str_elem imm (2 * i + 1) a))
+End
+
+(* Equal ordered at element j of b: each of the first k elements of a
+   equals b's element k places after j, an invalid element of a matching
+   anything and an invalid element of b only an invalid one of a. *)
+Definition str_ordered_def:
+  str_ordered imm a la b lb j 0 = T ∧
+  str_ordered imm a la b lb j (SUC k) =
+    (str_ordered imm a la b lb j k ∧
+     (la ≤ k ∨ j + k < lb ∧ str_elem imm k a = str_elem imm (j + k) b))
+End
+
+(* Bit j of IntRes2, for n elements. Equal each compares two invalid
+   elements as equal, a valid and an invalid one as different. *)
+Definition str_bit_def:
+  str_bit imm a la b lb n j =
+    let e = str_elem imm j b;
+        agg = w2n ((3 >< 2) imm : word2);
+        pol = w2n ((5 >< 4) imm : word2);
+        r = (if agg = 0 then j < lb ∧ str_any imm a la e n
+             else if agg = 1 then j < lb ∧ str_ranges imm a la e (n DIV 2)
+             else if agg = 2 then
+               (if j < la ∧ j < lb then str_elem imm j a = e else la ≤ j ∧ lb ≤ j)
+             else str_ordered imm a la b lb j (n - j))
+    in
+      if pol = 1 ∨ pol = 3 ∧ j < lb then ¬r else r
+End
+
+(* The low k bits of IntRes2. *)
+Definition str_mask_def:
+  str_mask imm a la b lb n 0 = 0w : word16 ∧
+  str_mask imm a la b lb n (SUC j) =
+    str_mask imm a la b lb n j ‖ (if str_bit imm a la b lb n j then 1w << j else 0w)
+End
+
+(* The explicit length in x, read as an sz-bit signed value: its absolute
+   value, saturated to n. *)
+Definition str_elen_def:
+  str_elen sz n (x:word64) =
+    let y = (if sz = S64 then x else sw2sw (w2w x : word32));
+        ay = if word_msb y then -y else y
+    in
+      if n2w n <₊ ay then n else w2n ay
+End
+
+(* The implicit length among the first k elements of v: up to its first
+   null element. *)
+Definition str_ilen_def:
+  str_ilen imm v 0 = 0 ∧
+  str_ilen imm v (SUC i) =
+    let k = str_ilen imm v i in if k < i ∨ str_elem imm i v = 0w then k else SUC i
+End
+
+(* The index of the lowest (or, with msb, highest) set bit among the low k
+   bits of m, or n if none is set. *)
+Definition str_index_def:
+  str_index msb (m:word16) n 0 = n ∧
+  str_index msb m n (SUC i) =
+    let k = str_index msb m n i in if word_bit i m ∧ (msb ∨ k = n) then i else k
+End
+
+(* The low k bits of m, each widened to a w-bit lane of ones or zeros. *)
+Definition expand_mask_def:
+  expand_mask w 0 (m:word16) = 0w : word128 ∧
+  expand_mask w (SUC j) m =
+    expand_mask w j m ‖ (if word_bit j m then lane_mask w << (w * j) else 0w)
 End
 
 (* INSERTPS: dword imm[7:6] of b into dword imm[5:4] of a, then the dwords
@@ -3311,6 +3423,29 @@ Definition execute_with_def:
     (case read_aligned_xmm ops s len src of
        Next v => Next (s with <| flags := ptest_flags (read_xmm ops s d) v;
                                  rip := s.rip + n2w len |>)
+     | Fault f => Fault f) ∧
+  execute_with ops cpu u (Pcmpstr lsz index d src imm) len s =
+    (* The memory operand needs no alignment. *)
+    (case (case src of
+             RmMem m => (case load128 ops (address_of ops s len m) s of
+                           NONE => Fault Load
+                         | SOME v => Next v)
+           | _ => read_aligned_xmm ops s len src) of
+       Next b =>
+         let a = read_xmm ops s d;
+             n = if word_bit 0 imm then 8 else 16;
+             la = (case lsz of SOME sz => str_elen sz n (read_reg ops s 0w)
+                             | NONE => str_ilen imm a n);
+             lb = (case lsz of SOME sz => str_elen sz n (read_reg ops s 2w)
+                             | NONE => str_ilen imm b n);
+             m = str_mask imm a la b lb n n;
+             t = s with <| flags := <| CF := (m ≠ 0w); PF := F; AF := F; ZF := (lb < n);
+                                      SF := (la < n); OF := word_bit 0 m |>;
+                           rip := s.rip + n2w len |>
+         in
+           Next (if index then write_reg ops 1w (n2w (str_index (word_bit 6 imm) m n n)) t
+                 else write_xmm ops 0w (if word_bit 6 imm then expand_mask (128 DIV n) n m
+                                        else w2w m) t)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (AesRound op d src) len s =
     (case read_aligned_xmm ops s len src of

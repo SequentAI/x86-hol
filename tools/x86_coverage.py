@@ -28,6 +28,11 @@ operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
 invalid); UNREACHABLE names each with its reason, and the report flags any
 other unreached tier-1 iform and any of these the sweep reaches.
 
+Tier-2 forms the model leaves out (IEEE-754 floating point, MXCSR, MMX
+registers) are named by class in LEFT_OUT with the reason. The tool exits
+non-zero when a tier-2 iform is not covered and not named there, or named
+there and covered.
+
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
 groups, are decoded by `decode` in HOL4 (`cv_eval`, through `holbuild
@@ -101,6 +106,22 @@ EXCLUDED = {
     "cache hint": "PREFETCHW PREFETCH_EXCLUSIVE PREFETCH_RESERVED",
 }
 EXCLUDED_CLASSES = {c: why for why, names in EXCLUDED.items() for c in names.split()}
+# Classes of tier 2 the model leaves out, with the reason.
+LEFT_OUT = {
+    "IEEE-754 arithmetic": "ADDPS ADDSS ADDPD ADDSD SUBPS SUBSS SUBPD SUBSD MULPS MULSS MULPD "
+                           "MULSD DIVPS DIVSS DIVPD DIVSD SQRTPS SQRTSS SQRTPD SQRTSD MAXPS "
+                           "MAXSS MAXPD MAXSD MINPS MINSS MINPD MINSD RCPPS RCPSS RSQRTPS "
+                           "RSQRTSS ADDSUBPS ADDSUBPD HADDPS HADDPD HSUBPS HSUBPD DPPS DPPD "
+                           "ROUNDPS ROUNDSS ROUNDPD ROUNDSD",
+    "IEEE-754 comparison": "CMPPS CMPSS CMPPD CMPSD_XMM COMISS COMISD UCOMISS UCOMISD",
+    "IEEE-754 conversion": "CVTDQ2PD CVTDQ2PS CVTPD2DQ CVTPD2PS CVTPS2DQ CVTPS2PD CVTSD2SI "
+                           "CVTSD2SS CVTSI2SD CVTSI2SS CVTSS2SD CVTSS2SI CVTTPD2DQ CVTTPS2DQ "
+                           "CVTTSD2SI CVTTSS2SI",
+    "MMX register operand": "MOVDQ2Q MOVQ2DQ CVTPI2PS CVTPS2PI CVTTPS2PI CVTPI2PD CVTPD2PI "
+                            "CVTTPD2PI",
+    "MXCSR": "LDMXCSR STMXCSR",
+}
+LEFT_OUT_CLASSES = {c: why for why, names in LEFT_OUT.items() for c in names.split()}
 # Opcode digits the SDM leaves undocumented that CPUs run as SHL and TEST.
 UNDOCUMENTED_ALIASES = {("SHL", "r6"), ("TEST", "r1")}
 SEGMENT_IFORMS = {"MOV_GPRv_SEG", "MOV_MEMw_SEG", "MOV_SEG_GPR16", "MOV_SEG_MEMw",
@@ -109,7 +130,8 @@ SEGMENT_IFORMS = {"MOV_GPRv_SEG", "MOV_MEMw_SEG", "MOV_SEG_GPR16", "MOV_SEG_MEMw
 
 
 def tier_of(iform: str, iclass: str, isa_set: str, category: str) -> tuple[str, str]:
-    """The tier of an iform, and why it is outside tier 1 if a tier-1 set has it."""
+    """The tier of an iform, and why it is outside tier 1 if a tier-1 set has
+    it, or why the model leaves it out if it is in tier 2."""
     if category == "MMX":
         return "out", "MMX"
     if (iclass, isa_set) in TIER1_FORMS:
@@ -127,7 +149,7 @@ def tier_of(iform: str, iclass: str, isa_set: str, category: str) -> tuple[str, 
             return "out", EXCLUDED_CLASSES[iclass]
         return "1", ""
     if isa_set in TIER2_ISA_SETS:
-        return "2", ""
+        return "2", LEFT_OUT_CLASSES.get(iclass, "")
     if isa_set in TIER3_ISA_SETS:
         return "3", ""
     return "out", ""
@@ -205,6 +227,9 @@ HOL_FORMS: dict[str, set[str]] = {
     "VecStore": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "MOVNTPS", "MOVNTPD",
                  "MOVNTDQ"},
     "VecMov": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQA", "MOVDQU"}, "Ptest": {"PTEST"},
+    "Pcmpstr S32 T": {"PCMPESTRI"}, "Pcmpstr S64 T": {"PCMPESTRI64"},
+    "Pcmpstr S32 F": {"PCMPESTRM"}, "Pcmpstr S64 F": {"PCMPESTRM64"},
+    "Pcmpstr NONE T": {"PCMPISTRI", "PCMPISTRI64"}, "Pcmpstr NONE F": {"PCMPISTRM"},
     "AesRound AESENC": {"AESENC"}, "AesRound AESENCLAST": {"AESENCLAST"},
     "AesRound AESDEC": {"AESDEC"}, "AesRound AESDECLAST": {"AESDECLAST"},
     # Keyed by their lane size.
@@ -264,6 +289,9 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:4])
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
+    if words[0] == "Pcmpstr":  # the length registers (NONE: implicit), then the index form
+        explicit = words[1] != "NONE"
+        return f"Pcmpstr {words[2].rstrip(')') if explicit else 'NONE'} {words[3 if explicit else 2]}"
     if words[0] in KEYED or words[0] in SIZED and words[1] in ("S8", "S16", "S32", "S64"):
         return " ".join(words[:2])
     return words[0]
@@ -695,6 +723,13 @@ def main() -> None:
         print(f"  {name}: {UNREACHABLE.get(name, 'NOT EXPECTED')}")
     for name in sorted(UNREACHABLE.keys() - unreached):
         print(f"  {name}: expected unreached, but reached")
+    tier2 = [r for r in report if r["tier"] == "2"]
+    unexpected = [r for r in tier2 if (r["state"] == "covered") == bool(r["excluded"])]
+    print("tier 2 iforms left out: " + ", ".join(
+        f"{n} {why}" for why, n in sorted(Counter(r["excluded"] for r in tier2 if r["excluded"]).items())))
+    for r in unexpected:
+        print(f"  {r['iform']}: " + (f"left out ({r['excluded']}), but covered" if r["excluded"]
+                                     else f"{r['state']}, {r['decoded']}/{r['in_scope']}, NOT EXPECTED"))
     for row in rows[1:]:
         print(f"{row if row == BEFORE_VEX else row + ' prefix'}: {per_row[row]['words']} words, "
               f"{per_row[row]['decoded']} decoded by HOL4")
@@ -714,6 +749,8 @@ def main() -> None:
                                          "rows": per_row, "mismatches": mismatches,
                                          "reference_disagreements": disagreements},
                                         indent=1) + "\n")
+    if unexpected:
+        raise SystemExit(f"{len(unexpected)} tier-2 iforms are not as LEFT_OUT expects")
 
 
 if __name__ == "__main__":
