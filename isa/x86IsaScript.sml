@@ -1643,13 +1643,11 @@ End
 
 (* Operations on a pair of lanes x and y. The comparisons give all ones
    when they hold. LaneAddS and LaneSubS saturate to the signed range,
-   LaneAddUS and LaneSubUS to the unsigned one; LaneAvg rounds up; LaneAbs
-   and LaneSign depend on y's sign. LaneMulHrs is PMULHRSW's rounded high
-   half of a word product. *)
+   LaneAddUS and LaneSubUS to the unsigned one. *)
 Datatype:
   lane_op = LaneAdd | LaneSub | LaneAddS | LaneSubS | LaneAddUS | LaneSubUS | LaneEq | LaneGt
-          | LaneMinU | LaneMaxU | LaneMinS | LaneMaxS | LaneAvg | LaneMulLow | LaneMulHigh
-          | LaneMulHighU | LaneMulHrs | LaneAbs | LaneSign
+          | LaneMinU | LaneMaxU | LaneMinS | LaneMaxS | LaneMulLow | LaneMulHigh
+          | LaneMulHighU
 End
 
 Definition lane_result_def:
@@ -1668,13 +1666,9 @@ Definition lane_result_def:
       | LaneMaxU => if x <₊ y then y else x
       | LaneMinS => if sx < sy then x else y
       | LaneMaxS => if sx < sy then y else x
-      | LaneAvg => (x + y + 1w) >>> 1
       | LaneMulLow => x * y
       | LaneMulHigh => (sx * sy) >> w
       | LaneMulHighU => (x * y) >>> w
-      | LaneMulHrs => (((sx * sy) >> 14) + 1w) >> 1
-      | LaneAbs => if sy < 0w then -sy else sy
-      | LaneSign => if sy < 0w then -x else if y = 0w then 0w else x
 End
 
 (* The low n w-bit lanes of op applied lane by lane to a and b. *)

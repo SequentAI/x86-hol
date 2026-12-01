@@ -243,8 +243,12 @@ SSE2_OPS = [
     ("pmulld", b"\x0f\x38\x40", None), ("phminposuw", b"\x0f\x38\x41", None),
     ("aesimc", b"\x0f\x38\xdb", None),
 ]
-SSE2_LANE_BITS = {name: int(bits) for name, bits in
-                  [(n, {"b": 8, "w": 16, "d": 32, "q": 64}.get(n[-1], 16)) for n, _, _ in SSE2_OPS]}
+# The source lane width of each op: from the mnemonic's last letter, but
+# the narrowing and widening ops name their result's lanes there.
+SOURCE_LANE_BITS = {"packsswb": 16, "packuswb": 16, "packssdw": 32, "packusdw": 32,
+                    "pmaddwd": 16, "pmaddubsw": 8, "pmuludq": 32, "pmuldq": 32, "psadbw": 8}
+SSE2_LANE_BITS = {n: SOURCE_LANE_BITS.get(n, {"b": 8, "w": 16, "d": 32, "q": 64}.get(n[-1], 16))
+                  for n, _, _ in SSE2_OPS}
 
 # The shifts by an XMM count: mnemonic, opcode after 66, kind and lane width.
 XMM_SHIFTS = [("psrlw", b"\x0f\xd1", ("r", 16)), ("psrld", b"\x0f\xd2", ("r", 32)),
@@ -3280,7 +3284,8 @@ class CaseBuilder:
                                      ("pclmulqdq", b"\x66", b"\x0f\x3a\x44"),
                                      ("aeskeygenassist", b"\x66", b"\x0f\x3a\xdf")):
             for offset in (48, 52):
-                imm = r.getrandbits(8)
+                # PALIGNR shifts past both sources from 32 up.
+                imm = r.randrange(1, 16) if name == "palignr" else r.getrandbits(8)
                 self.add(f"{name} ${imm:#x}, m128 at offset {offset}, xmm10",
                          mem_op(opcode, 0, 10, Address(RSI), prefix) + bytes([imm]),
                          self.at_data(RSI, offset), data=self.data(), xmm=self.xmm())

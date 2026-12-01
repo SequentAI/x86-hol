@@ -42,9 +42,9 @@ holbuild -j4 build x86HolTheory
 holbuild check
 ```
 
-If `x86ExecTestTheory` runs out of memory, build with `--max-heap 4000`:
-its thousands of evaluations let Poly/ML grow the heap toward its cap,
-though little of it stays live.
+If `x86ExecTestTheory` runs out of memory, build its ancestors first,
+then it with `--max-heap 4000`: its thousands of evaluations let Poly/ML
+grow the heap toward its cap, though little of it stays live.
 
 To reproduce the observations, use x86-64 Linux with a C compiler and
 a CPU supporting the instructions under test. Install `python-zig`
