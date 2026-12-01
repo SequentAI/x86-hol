@@ -276,12 +276,77 @@ WIDEN16_FORMS = (
     ("pmovzxbw", 0x30, 1, 2, False),
     ("pmovsxbw", 0x20, 1, 2, True),
 )
+WIDEN_SSE41_FORMS = (
+    ("pmovsxbq", 0x22, 1, 8, True),
+    ("pmovzxbq", 0x32, 1, 8, False),
+    ("pmovsxwd", 0x23, 2, 4, True),
+    ("pmovzxwd", 0x33, 2, 4, False),
+    ("pmovsxwq", 0x24, 2, 8, True),
+    ("pmovzxwq", 0x34, 2, 8, False),
+)
 
 
 def widen_lanes(data: bytes, width: int, result_width: int, signed: bool) -> bytes:
     return b"".join(int.from_bytes(data[i:i + width], "little", signed=signed)
                     .to_bytes(result_width, "little", signed=signed)
                     for i in range(0, len(data), width))
+
+
+def widen(width: int, result_width: int, signed: bool) -> Callable[[int, int], int]:
+    """PMOVSX or PMOVZX of the source's low lanes."""
+    n = 16 * width // result_width
+    return lambda a, b: int.from_bytes(widen_lanes(b.to_bytes(16, "little")[:n], width,
+                                                   result_width, signed), "little")
+
+
+def horizontal(bits: int, f: Callable[[int, int], int]) -> Callable[[int, int], int]:
+    """f of each adjacent pair of signed lanes, the destination's pairs low."""
+    return lambda a, b: lanes([f(signed(lane(v, bits, 2 * i), bits), signed(lane(v, bits, 2 * i + 1), bits))
+                               for v in (a, b) for i in range(64 // bits)], bits)
+
+
+def psign(x: int, y: int) -> int:
+    return -x if y < 0 else 0 if y == 0 else x
+
+
+def mpsadbw(a: int, b: int, imm: int) -> int:
+    i, j = 4 * (imm >> 2 & 1), 4 * (imm & 3)
+    return lanes([sum(abs(lane(a, 8, i + k + t) - lane(b, 8, j + t)) for t in range(4))
+                  for k in range(8)], 16)
+
+
+def insertps(a: int, b: int, imm: int) -> int:
+    """INSERTPS with a register source b."""
+    v = a & ~(M32 << 32 * (imm >> 4 & 3)) | lane(b, 32, imm >> 6) << 32 * (imm >> 4 & 3)
+    return lanes([0 if imm >> i & 1 else lane(v, 32, i) for i in range(4)], 32)
+
+
+def blend(bits: int, imm: int) -> Callable[[int, int], int]:
+    return lambda a, b: lanes([lane(b if imm >> i & 1 else a, bits, i) for i in range(128 // bits)],
+                              bits)
+
+
+# The SSSE3 and SSE4.1 lane operations added with tier 2: mnemonic, opcode
+# after 66 0F 38, and result.
+SSE41_OPS = [
+    ("phaddw", 0x01, horizontal(16, lambda x, y: x + y)),
+    ("phaddsw", 0x03, horizontal(16, lambda x, y: sat_signed(16)(x + y))),
+    ("phsubw", 0x05, horizontal(16, lambda x, y: x - y)),
+    ("phsubd", 0x06, horizontal(32, lambda x, y: x - y)),
+    ("phsubsw", 0x07, horizontal(16, lambda x, y: sat_signed(16)(x - y))),
+    ("psignb", 0x08, signed_lanewise(8, psign)),
+    ("psignw", 0x09, signed_lanewise(16, psign)),
+    ("psignd", 0x0A, signed_lanewise(32, psign)),
+    ("pmulhrsw", 0x0B, signed_lanewise(16, lambda x, y: ((x * y >> 14) + 1) >> 1)),
+    ("pabsb", 0x1C, signed_lanewise(8, lambda x, y: abs(y))),
+    ("pabsw", 0x1D, signed_lanewise(16, lambda x, y: abs(y))),
+    ("pcmpeqq", 0x29, lanewise(64, lambda x, y: M64 if x == y else 0)),
+    ("pminsb", 0x38, signed_lanewise(8, min)),
+    ("pminuw", 0x3A, lanewise(16, min)),
+    ("pmaxsb", 0x3C, signed_lanewise(8, max)),
+    ("pmaxuw", 0x3E, lanewise(16, max)),
+] + [(name, opcode, widen(width, result_width, sign))
+     for name, opcode, width, result_width, sign in WIDEN_SSE41_FORMS]
 
 
 def rex(w: int, r: int, x: int, b: int, force: bool = False) -> bytes:
@@ -436,7 +501,10 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("pslld mmx (0F 72 /6 without 66)", "0f72f003"),
     ("psrlq mmx (0F 73 /2 without 66)", "0f73d003"),
     ("pshufb mmx (0F 38 00 without 66)", "0f3800c1"),
-    ("phaddw (66 0F 38 01)", "660f3801c1"),
+    ("invept (66 0F 38 80)", "660f388008"),
+    ("phaddw mmx without 66", "0f3801c1"),
+    ("roundps (66 0F 3A 08)", "660f3a08c104"),
+    ("dpps (66 0F 3A 40)", "660f3a40c1ff"),
     ("pshufw mmx (0F 70 without a prefix)", "0f70c1d4"),
     ("pcmpeqb mmx (0F 74 without 66)", "0f74c1"),
     ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
@@ -447,10 +515,7 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("vpextrq (VEX)", "c4e3f916c001"),
     ("pcmpgtd mmx without 66", "0f66c1"),
     ("pcmpeqd mmx without 66", "0f76c1"),
-    ("pmovzxbq byte-to-qword lanes", "660f383207"),
-    ("pmovsxbq byte-to-qword lanes", "660f382207"),
     ("palignr mmx (0F 3A 0F without 66)", "0f3a0fc104"),
-    ("extractps (66 0F 3A 17)", "660f3a17c001"),
     ("movd mm, r32 (0F 6E without 66)", "0f6ec0"),
     ("pabsd mmx without 66", "0f381ec1"),
     ("phaddd mmx without 66", "0f3802c1"),
@@ -459,9 +524,6 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("pmaddwd mmx without 66", "0ff5c1"),
     ("pmaddubsw mmx without 66", "0f3804c1"),
     ("packuswb mmx without 66", "0f67c1"),
-    ("pmovzxwd word-to-dword lanes", "660f383307"),
-    ("pmovsxwd word-to-dword lanes", "660f382307"),
-    ("pminsb (66 0F 38 38)", "660f3838c1"),
     ("psadbw mmx without 66", "0ff6c1"),
     ("pavgb mmx without 66", "0fe0c1"),
     ("pavgw mmx without 66", "0fe3c1"),
@@ -490,7 +552,7 @@ DECODED = {name: bytes.fromhex(h) for name, h in [
 # Rejected encodings, each with the length of the window ending at the byte
 # that already rules it out: the model must reject that window rather than
 # find it truncated.
-REJECTED_EARLY = {"pshufb mmx (0F 38 00 without 66)": 3, "phaddw (66 0F 38 01)": 4,
+REJECTED_EARLY = {"pshufb mmx (0F 38 00 without 66)": 3, "invept (66 0F 38 80)": 4,
                   "pshufw mmx (0F 70 without a prefix)": 2}
 
 # Encodings the model rejects that llvm-objdump does not decode either: it
@@ -530,6 +592,9 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
     ("aesdec without 66", "0f38dec1"),
     ("aesdeclast without 66", "0f38dfc1"),
     ("aeskeygenassist without 66", "0f3adfc101"),
+    ("movntdqa from a register (66 0F 38 2A)", "660f382ac1"),
+    ("blendvps without 66", "0f3814c1"),
+    ("mpsadbw without 66", "0f3a42c101"),
 ]}
 
 # Encodings the model decodes, each checked whole by llvm-objdump; every
@@ -537,6 +602,13 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
 TRUNCATED = {name: bytes.fromhex(h) for name, h in [
     ("pblendvb with high registers", "66450f3810f9"),
     ("pblendvb with SIB and disp32", "66470f3810bc8c00010000"),
+    ("blendvpd with extended registers", "66450f3815c1"),
+    ("pmovsxwq with high base and disp8", "66450f38247c2403"),
+    ("mpsadbw with extended registers", "66450f3a42c105"),
+    ("insertps from m32 with disp8", "66440f3a2148041d"),
+    ("extractps to r32 from xmm11", "66450f3a17d902"),
+    ("pinsrb from r32 into xmm13", "66450f3a20e905"),
+    ("movntdqa with RIP-relative disp32", "66440f382a3d00100000"),
     ("pcmpgtd with high registers", "66450f66f9"),
     ("pcmpeqd with SIB and disp32", "66470f76bc8c00010000"),
     ("pmovzxbd with high base and disp8", "66450f38317c2403"),
@@ -723,6 +795,7 @@ class CaseBuilder:
         self.late_cases()
         self.sse2_integer_cases()
         self.ps_pd_cases()
+        self.sse41_cases()
         return self.cases
 
     def data(self) -> bytes:
@@ -2143,6 +2216,9 @@ class CaseBuilder:
         prefix = b"\x66"
         samples = {(1, 4): bytes([0x00, 0x7F, 0x80, 0xFF]),
                    (4, 8): bytes.fromhex("00000080 ffffffff"),
+                   (1, 8): bytes([0x7F, 0x80]),
+                   (2, 4): bytes.fromhex("0080 ff7f ffff 0100"),
+                   (2, 8): bytes.fromhex("0080 ffff"),
                    (1, 2): bytes([0x00, 0x7F, 0x80, 0xFF, 0x01, 0xFE, 0x81, 0x7E])}
         for name, opcode, width, result_width, signed in forms:
             source = samples[width, result_width]
@@ -3302,6 +3378,25 @@ class CaseBuilder:
                     self.add(f"{name} xmm{x}, xmm{d} at the clamp edges", b"\x66" + reg_op(opcode, 0, d, x),
                              xmm=xmm)
 
+    def vector_binop_cases(self, name: str, prefix: bytes, opcode: bytes,
+                           result: Callable[[int, int], int] | None, imm: bytes = b"", *,
+                           aliased: bool = True) -> None:
+        """An XMM binop between registers, the same register twice unless
+        not aliased, and from aligned and misaligned memory."""
+        r = self.random
+        for d, x in ((0, 1), (9, 14), (7, 7))[:3 if aliased else 2]:
+            xmm = self.xmm()
+            self.add(f"{name} xmm{x}, xmm{d}", prefix + reg_op(opcode, 0, d, x) + imm, xmm=xmm,
+                     expected_xmm=(d, result(xmm[d], xmm[x])) if result else None)
+        regs = self.at_data(RSI, 16 * r.randrange(DATA_SIZE // 16))
+        data, xmm = self.data(), self.xmm()
+        offset = regs[RSI] - DATA_BASE
+        b = int.from_bytes(data[offset:offset + 16], "little")
+        self.add(f"{name} m128, xmm10", mem_op(opcode, 0, 10, Address(RSI), prefix) + imm, regs,
+                 data=data, xmm=xmm, expected_xmm=(10, result(xmm[10], b)) if result else None)
+        self.add(f"{name} misaligned m128", mem_op(opcode, 0, 3, Address(RSI), prefix) + imm,
+                 self.at_data(RSI, 16 + r.choice([1, 4, 8, 12])), data=self.data(), xmm=self.xmm())
+
     def ps_pd_cases(self) -> None:
         """The PS and PD bitwise ops, unpacks and shuffles; MOVAPS, MOVAPD,
         MOVUPS, MOVUPD, MOVNTPS, MOVNTPD and LDDQU; MOVSS and MOVSD in every
@@ -3310,21 +3405,7 @@ class CaseBuilder:
         which never fault."""
         r = self.random
 
-        def binop(name: str, prefix: bytes, opcode: bytes, result: Callable[[int, int], int] | None,
-                  imm: bytes = b"") -> None:
-            for d, x in ((0, 1), (9, 14), (7, 7)):
-                xmm = self.xmm()
-                self.add(f"{name} xmm{x}, xmm{d}", prefix + reg_op(opcode, 0, d, x) + imm, xmm=xmm,
-                         expected_xmm=(d, result(xmm[d], xmm[x])) if result else None)
-            regs = self.at_data(RSI, 16 * r.randrange(DATA_SIZE // 16))
-            data, xmm = self.data(), self.xmm()
-            offset = regs[RSI] - DATA_BASE
-            b = int.from_bytes(data[offset:offset + 16], "little")
-            self.add(f"{name} m128, xmm10", mem_op(opcode, 0, 10, Address(RSI), prefix) + imm, regs,
-                     data=data, xmm=xmm, expected_xmm=(10, result(xmm[10], b)) if result else None)
-            self.add(f"{name} misaligned m128", mem_op(opcode, 0, 3, Address(RSI), prefix) + imm,
-                     self.at_data(RSI, 16 + r.choice([1, 4, 8, 12])), data=self.data(), xmm=self.xmm())
-
+        binop = self.vector_binop_cases
         mask = (1 << 128) - 1
         for suffix, prefix in (("ps", b""), ("pd", b"\x66")):
             wide = 64 if suffix == "pd" else 32
@@ -3441,6 +3522,132 @@ class CaseBuilder:
                          self.at_data(RSI, 16 * digit), data=self.data(), data_prot=prot)
             self.add(f"{name} of an unmapped address", mem_op(b"\x0f\x18", 0, digit, Address(RSI)),
                      [0] * RSP + [STACK_TOP] + [0] * (15 - RSP))
+
+    def sse41_cases(self) -> None:
+        """The SSSE3 and SSE4.1 integer forms added with tier 2: each lane op
+        at its lane bounds and from memory, PMOVSX and PMOVZX reading only
+        their narrow source; BLENDPS, BLENDPD, PBLENDW, MPSADBW and INSERTPS
+        over their immediates; BLENDVPS and BLENDVPD on XMM0's sign bits;
+        PINSRB, PEXTRB, PEXTRW and EXTRACTPS to registers and memory;
+        MOVNTDQA; and the narrow vector reads ending at and crossing the
+        stack page end."""
+        r = self.random
+        for name, opcode, result in SSE41_OPS:
+            bits = {"b": 8, "w": 16, "d": 32, "q": 64}[name[-2] if name.startswith("pmov") else name[-1]]
+            top = 1 << bits - 1
+            bounds = lanes([top, top - 1, 0, (1 << bits) - 1, 1, top + 1, top - 2, 2] * 8, bits)
+            spread = lanes([top, 0, (1 << bits) - 1, top - 1, top + 1, 1, 2, top - 2] * 8, bits)
+            for i, (a, b) in enumerate([(bounds, spread), (spread, bounds), (bounds, bounds)]):
+                d, x = (15, 8) if i % 2 else (2, 3)
+                xmm = self.xmm()
+                xmm[d], xmm[x] = a, b
+                self.add(f"{name} xmm{x}, xmm{d} at lane bounds #{i}",
+                         b"\x66" + reg_op(bytes([0x0F, 0x38, opcode]), 0, d, x), xmm=xmm,
+                         expected_xmm=(d, result(a, b)))
+            # Unicorn computes the horizontal ops with one register as both
+            # operands wrongly: it overwrites the low half before reading it.
+            self.vector_binop_cases(name, b"\x66", bytes([0x0F, 0x38, opcode]), result,
+                                    aliased=not name.startswith("ph"))
+
+        for name, opcode, bits, imms in (("blendps", 0x0C, 32, (0, 5, 0xA, 0xF, 0xF0)),
+                                         ("blendpd", 0x0D, 64, (0, 1, 2, 3, 0xFC)),
+                                         ("pblendw", 0x0E, 16, (0, 0x5A, 0x81, 0xFF))):
+            for imm in imms:
+                self.vector_binop_cases(f"{name} ${imm:#x}", b"\x66", bytes([0x0F, 0x3A, opcode]),
+                                        blend(bits, imm), bytes([imm]))
+        for imm in (0, 1, 2, 3, 4, 7, 0xF8, r.getrandbits(8)):
+            self.vector_binop_cases(f"mpsadbw ${imm:#x}", b"\x66", b"\x0f\x3a\x42",
+                                    lambda a, b, imm=imm: mpsadbw(a, b, imm), bytes([imm]))
+        xmm = self.xmm()
+        xmm[4], xmm[5] = 0, (1 << 128) - 1  # the largest sums
+        self.add("mpsadbw $0x7 on 0 and all ones", b"\x66" + reg_op(b"\x0f\x3a\x42", 0, 4, 5) + b"\x07",
+                 xmm=xmm, expected_xmm=(4, mpsadbw(0, (1 << 128) - 1, 7)))
+
+        # INSERTPS: every source and destination lane, zero masks, and an m32
+        # source, where the source lane bits are ignored.
+        for imm in (0x00, 0x10, 0x20, 0x30, 0x40, 0x80, 0xC0, 0xE4, 0x0F, 0x35, 0x9A, r.getrandbits(8)):
+            for d, x in ((1, 6), (12, 9), (7, 7)):
+                xmm = self.xmm()
+                self.add(f"insertps ${imm:#x}, xmm{x}, xmm{d}",
+                         b"\x66" + reg_op(b"\x0f\x3a\x21", 0, d, x) + bytes([imm]), xmm=xmm,
+                         expected_xmm=(d, insertps(xmm[d], xmm[x], imm)))
+            for offset in (32, 35):
+                regs, data, xmm = self.at_data(RSI, offset), self.data(), self.xmm()
+                value = int.from_bytes(data[offset:offset + 4], "little")
+                self.add(f"insertps ${imm:#x}, m32 at offset {offset}, xmm10",
+                         mem_op(b"\x0f\x3a\x21", 0, 10, Address(RSI), b"\x66") + bytes([imm]),
+                         regs, data=data, xmm=xmm,
+                         expected_xmm=(10, insertps(xmm[10], value << 32 * (imm >> 6), imm)))
+        self.add("insertps from unreadable data",
+                 mem_op(b"\x0f\x3a\x21", 0, 2, Address(RSI), b"\x66") + b"\x10",
+                 self.at_data(RSI, 32), data=self.data(), data_prot="", xmm=self.xmm())
+
+        # BLENDVPS and BLENDVPD take each lane from the source where XMM0's
+        # lane has its sign bit set.
+        for name, opcode, bits in (("blendvps", 0x14, 32), ("blendvpd", 0x15, 64)):
+            top = 1 << bits - 1
+            for mask in (0, (1 << 128) - 1, lanes([top, top - 1, 1, top | 1], bits),
+                         lanes([top - 1, top, (1 << bits) - 1, 0], bits), r.getrandbits(128)):
+                for d, x in ((3, 12), (0, 5), (9, 0), (6, 6)):
+                    xmm = self.xmm()
+                    xmm[0] = mask if d != 0 and x != 0 else xmm[0]
+                    signs = lanes([lane(xmm[0], bits, i) >> bits - 1 for i in range(128 // bits)], bits)
+                    self.add(f"{name} xmm0={xmm[0]:#x}, xmm{x}, xmm{d}",
+                             b"\x66" + reg_op(bytes([0x0F, 0x38, opcode]), 0, d, x), xmm=xmm,
+                             expected_xmm=(d, blend(bits, sum(lane(signs, bits, i) << i
+                                                              for i in range(128 // bits)))(xmm[d], xmm[x])))
+            xmm = self.xmm()
+            xmm[0] = lanes([top, 0, top, 0], bits)
+            for offset in (48, 52):
+                self.add(f"{name} m128 at offset {offset}, xmm11",
+                         mem_op(bytes([0x0F, 0x38, opcode]), 0, 11, Address(RSI), b"\x66"),
+                         self.at_data(RSI, offset), data=self.data(), xmm=xmm)
+
+        # The byte, word and dword extracts and the byte insert, to and from
+        # registers (zero-extending to 64 bits, REX.W or not) and memory.
+        for name, opcode, bits in (("pextrb", 0x14, 8), ("pextrw", 0x15, 16), ("extractps", 0x17, 32)):
+            for i, imm in enumerate((0, 1, 3, 7, 15, 0xFF, r.getrandbits(8))):
+                g, x = self.operand(), r.randrange(16)
+                xmm = self.xmm()
+                k = imm & (128 // bits - 1)
+                self.add(f"{name} ${imm:#x}, xmm{x}, {(REG64 if i % 2 else REG32)[g]}",
+                         b"\x66" + reg_op(bytes([0x0F, 0x3A, opcode]), i % 2, x, g) + bytes([imm]),
+                         xmm=xmm, expected_reg=(g, lane(xmm[x], bits, k)))
+            for offset, prot in ((32, "rw"), (37, "rw"), (32, "r")):
+                self.add(f"{name} $0x3, xmm13, m{bits} at offset {offset} ({prot})",
+                         mem_op(bytes([0x0F, 0x3A, opcode]), 0, 13, Address(RDI), b"\x66") + b"\x03",
+                         self.at_data(RDI, offset), data=self.data(), data_prot=prot, xmm=self.xmm())
+        for imm in (0, 1, 7, 8, 15, 0xF3):
+            regs, xmm = self.regs(), self.xmm()
+            g, x = self.operand(), r.randrange(16)
+            self.add(f"pinsrb ${imm:#x}, {REG32[g]}, xmm{x}",
+                     b"\x66" + reg_op(b"\x0f\x3a\x20", 0, x, g) + bytes([imm]), regs, xmm=xmm,
+                     expected_xmm=(x, xmm[x] & ~(0xFF << 8 * (imm & 15)) | (regs[g] & 0xFF) << 8 * (imm & 15)))
+        for offset, prot in ((33, "r"), (40, "")):
+            self.add(f"pinsrb $0x9, m8 at offset {offset}, xmm2",
+                     mem_op(b"\x0f\x3a\x20", 0, 2, Address(RSI), b"\x66") + b"\x09",
+                     self.at_data(RSI, offset), data=self.data(), data_prot=prot, xmm=self.xmm())
+
+        # MOVNTDQA: an aligned m128 load, which faults when misaligned.
+        for offset, prot in ((32, "rw"), (48, "r"), (40, "rw"), (32, "")):
+            self.add(f"movntdqa m128 at offset {offset} ({prot or 'unreadable'}), xmm7",
+                     mem_op(b"\x0f\x38\x2a", 0, 7, Address(RSI), b"\x66"), self.at_data(RSI, offset),
+                     data=self.data(), data_prot=prot, xmm=self.xmm())
+
+        # Narrow vector reads ending exactly at the stack page end, where the
+        # saved return address supplies the bytes, and crossing it.
+        for name, prefix, opcode, size in (("movddup", b"\xf2", b"\x0f\x12", 8),
+                                           ("movsd", b"\xf2", b"\x0f\x10", 8),
+                                           ("movss", b"\xf3", b"\x0f\x10", 4),
+                                           ("movlps", b"", b"\x0f\x12", 8),
+                                           ("movhps", b"", b"\x0f\x16", 8),
+                                           ("insertps $0x10", b"\x66", b"\x0f\x3a\x21", 4)):
+            imm = b"\x10" if name.startswith("insertps") else b""
+            for disp, where in ((8 - size, "exact read at"), (9 - size, "crossing")):
+                self.add(f"{name} {size}-byte {where} the stack page end",
+                         mem_op(opcode, 0, 13, Address(RSP, disp=disp), prefix) + imm,
+                         xmm=self.xmm(), ret_addr=r.getrandbits(64))
+        self.widen_page_end_cases(WIDEN_SSE41_FORMS)
 
 
 def exec_cases() -> list[ExecCase]:

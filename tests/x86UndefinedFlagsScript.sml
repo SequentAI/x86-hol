@@ -329,6 +329,14 @@ Proof
   Cases_on `r` >> simp[next_rip_def] >> metis_tac[]
 QED
 
+val vector_flags_tac =
+  pop_assum mp_tac >> rw[execute_with_def, LET_THM] >>
+  gvs[AllCaseEqs(), next_rip_next, maskmov_def, write_xmm_def, write_reg_def] >>
+  TRY (Cases_on `dst`) >>
+  gvs[write_operand_def, store_def, store128_def, write_sized_def, write_reg_def, next_rip_next,
+      AllCaseEqs(), write_bytes_fields] >>
+  rw[] >> gvs[write_bytes_fields];
+
 (* The vector instructions other than PTEST leave the flags as they were. *)
 Theorem vector_flags_unchanged:
   (execute_with ops cpu u (VecLoad aligned x a) len s = Next t ∨
@@ -337,7 +345,7 @@ Theorem vector_flags_unchanged:
    execute_with ops cpu u (Pbinop op d src) len s = Next t ∨
    execute_with ops cpu u (PbinopImm iop d src imm) len s = Next t ∨
    execute_with ops cpu u (PshiftImm op x imm) len s = Next t ∨
-   execute_with ops cpu u (Pblendvb d src) len s = Next t ∨
+   execute_with ops cpu u (Pblendvb bsz d src) len s = Next t ∨
    execute_with ops cpu u (AesRound aop d src) len s = Next t ∨
    execute_with ops cpu u (Pinsr sz x src imm) len s = Next t ∨
    execute_with ops cpu u (Pextr sz dst x imm) len s = Next t ∨
@@ -345,12 +353,12 @@ Theorem vector_flags_unchanged:
    execute_with ops cpu u (Movmsk msz r x) len s = Next t ∨
    execute_with ops cpu u (Maskmov a32 x m) len s = Next t) ⇒ t.flags = s.flags
 Proof
-  rw[execute_with_def, LET_THM] >>
-  gvs[AllCaseEqs(), next_rip_next, maskmov_def, write_xmm_def, write_reg_def] >>
-  TRY (Cases_on `dst`) >>
-  gvs[write_operand_def, store_def, store128_def, write_sized_def, write_reg_def, next_rip_next,
-      AllCaseEqs(), write_bytes_fields] >>
-  rw[] >> gvs[write_bytes_fields]
+  (* One step per instruction, so each gets its own tactic time budget. *)
+  rpt strip_tac
+  >- vector_flags_tac >- vector_flags_tac >- vector_flags_tac >- vector_flags_tac
+  >- vector_flags_tac >- vector_flags_tac >- vector_flags_tac >- vector_flags_tac
+  >- vector_flags_tac >- vector_flags_tac >- vector_flags_tac >- vector_flags_tac
+  >- vector_flags_tac
 QED
 
 (* Each instruction depends on u through the flags it leaves undefined

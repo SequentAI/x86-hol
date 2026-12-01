@@ -58,14 +58,19 @@ PBINOPS = {**PS_PD, **{n.lower(): n for n in [
     "PUNPCKLQDQ", "PUNPCKHBW", "PUNPCKHWD", "PUNPCKHDQ", "PUNPCKHQDQ", "PSLLW", "PSLLD", "PSLLQ",
     "PSRLW", "PSRLD", "PSRLQ", "PSRAW", "PSRAD", "PSLLDQ", "PSRLDQ", "PSHUFB",
     "AESIMC", "PMOVSXBW", "PMOVSXBD", "PMOVSXDQ", "PMOVZXBW", "PMOVZXBD", "PMOVZXDQ",
-    "MOVHLPS", "MOVLHPS", "MOVDDUP", "MOVSLDUP", "MOVSHDUP"]}}
+    "MOVHLPS", "MOVLHPS", "MOVDDUP", "MOVSLDUP", "MOVSHDUP", "PABSB", "PABSW", "PSIGNB", "PSIGNW",
+    "PSIGND", "PMULHRSW", "PHADDW", "PHADDSW", "PHSUBW", "PHSUBD", "PHSUBSW", "PCMPEQQ", "PMINSB",
+    "PMAXSB", "PMINUW", "PMAXUW", "PMOVSXBQ", "PMOVSXWD", "PMOVSXWQ", "PMOVZXBQ", "PMOVZXWD",
+    "PMOVZXWQ"]}}
 PIMMS = {"pshufd": "PSHUFD", "pshuflw": "PSHUFLW", "pshufhw": "PSHUFHW", "palignr": "PALIGNR",
          "pclmulqdq": "PCLMULQDQ", "aeskeygenassist": "AESKEYGENASSIST", "shufps": "SHUFPS",
-         "shufpd": "SHUFPD"}
+         "shufpd": "SHUFPD", "blendps": "BLENDPS", "blendpd": "BLENDPD", "pblendw": "PBLENDW",
+         "mpsadbw": "MPSADBW", "insertps": "INSERTPS"}
 # The 16-byte moves, and those of them that require alignment.
 VECTOR_MOVES = ("movups", "movupd", "movaps", "movapd", "movdqu", "movdqa", "lddqu", "movntps",
-                "movntpd", "movntdq")
-ALIGNED_MOVES = ("movaps", "movapd", "movdqa", "movntps", "movntpd", "movntdq")
+                "movntpd", "movntdq", "movntdqa")
+ALIGNED_MOVES = ("movaps", "movapd", "movdqa", "movntps", "movntpd", "movntdq", "movntdqa")
+BLENDV = {"pblendvb": "S8", "blendvps": "S32", "blendvpd": "S64"}
 LANE_SIZES = {"b": "S8", "w": "S16", "d": "S32", "q": "S64"}
 
 
@@ -243,10 +248,12 @@ def instruction(d: Disassembled) -> str:
         if ops[1].startswith("%xmm"):
             return f"MovdXmm {size} {xmm(ops[1])}w {rm(ops[0])}"
         return f"Pextr {size} {rm(ops[1])} {xmm(ops[0])}w 0x0w"
-    if m == "pblendvb":
+    if m in BLENDV:
         if ops[0] != "%xmm0":
-            raise ValueError(f"unexpected pblendvb mask {ops[0]}")
-        return f"Pblendvb {xmm(ops[2])}w {vector_source(ops[1])}"
+            raise ValueError(f"unexpected {m} mask {ops[0]}")
+        return f"Pblendvb {BLENDV[m]} {xmm(ops[2])}w {vector_source(ops[1])}"
+    if m == "extractps":
+        return f"Pextr S32 {rm(ops[2])} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
     if m in PBINOPS and len(ops) == 2 and ops[0].startswith("$"):
         return f"PshiftImm {PBINOPS[m]} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
     if m in PBINOPS:

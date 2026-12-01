@@ -152,12 +152,15 @@ Datatype:
          | PUNPCKHDQ | PUNPCKHQDQ | PSLLW | PSLLD | PSLLQ | PSRLW | PSRLD | PSRLQ | PSRAW
          | PSRAD | PSLLDQ | PSRLDQ | PSHUFB | AESIMC | PMOVSXBW | PMOVSXBD | PMOVSXDQ
          | PMOVZXBW | PMOVZXBD | PMOVZXDQ | MOVQ | MOVSS | MOVSD | MOVHLPS | MOVLHPS
-         | MOVDDUP | MOVSLDUP | MOVSHDUP
+         | MOVDDUP | MOVSLDUP | MOVSHDUP | PABSB | PABSW | PSIGNB | PSIGNW | PSIGND | PMULHRSW
+         | PHADDW | PHADDSW | PHSUBW | PHSUBD | PHSUBSW | PCMPEQQ | PMINSB | PMAXSB | PMINUW
+         | PMAXUW | PMOVSXBQ | PMOVSXWD | PMOVSXWQ | PMOVZXBQ | PMOVZXWD | PMOVZXWQ
 End
 
 (* Packed operations on two XMM operands and an immediate. *)
 Datatype:
   pimm = PSHUFD | PSHUFLW | PSHUFHW | PALIGNR | PCLMULQDQ | AESKEYGENASSIST | SHUFPS | SHUFPD
+       | BLENDPS | BLENDPD | PBLENDW | MPSADBW | INSERTPS
 End
 
 (* Mem: base (if any) + index << scale (if any) + displacement. RipRel: the
@@ -249,7 +252,8 @@ Datatype:
                                            the prefetches 0F 18 /0..3 *)
   | VecLoad bool word4 address          (* (66) 0F 10, F3 0F 6F /r: MOVUPS, MOVUPD, MOVDQU
                                            xmm, m128; F2 0F F0 /r: LDDQU; (66) 0F 28,
-                                           66 0F 6F /r: MOVAPS, MOVAPD, MOVDQA (aligned, T) *)
+                                           66 0F 6F, 66 0F 38 2A /r: MOVAPS, MOVAPD, MOVDQA,
+                                           MOVNTDQA (aligned, T) *)
   | VecStore bool address word4         (* (66) 0F 11, F3 0F 7F /r: MOVUPS, MOVUPD, MOVDQU
                                            m128, xmm; (66) 0F 29, 2B, 66 0F 7F, E7 /r:
                                            MOVAPS, MOVAPD, MOVNTPS, MOVNTPD, MOVDQA, MOVNTDQ
@@ -264,19 +268,25 @@ Datatype:
                                            MOVLHPS xmm, xmm *)
   | PbinopImm pimm word4 rm word8       (* 66 0F 70, F2 0F 70, F3 0F 70 /r ib: PSHUFD, PSHUFLW,
                                            PSHUFHW; (66) 0F C6 /r ib: SHUFPS, SHUFPD;
-                                           66 0F 3A 0F, 44, DF /r ib: PALIGNR, PCLMULQDQ,
-                                           AESKEYGENASSIST xmm, xmm/m128, imm8 *)
+                                           the forms of pimm_0f3a: op xmm, xmm/m128, imm8
+                                           (INSERTPS: xmm/m32) *)
   | PshiftImm pbinop word4 word8        (* 66 0F 71, 72, 73 /2 /3 /4 /6 /7 ib: shifts of
                                            an xmm by imm8 *)
-  | Pblendvb word4 rm                   (* 66 0F 38 10 /r: PBLENDVB xmm, xmm/m128, XMM0 *)
+  | Pblendvb size word4 rm              (* 66 0F 38 10, 14, 15 /r: PBLENDVB (S8), BLENDVPS (S32),
+                                           BLENDVPD (S64) xmm, xmm/m128, XMM0: the lanes
+                                           whose XMM0 lane has its sign bit set come from
+                                           the source *)
   | Ptest word4 rm                      (* 66 0F 38 17 /r: PTEST xmm, xmm/m128 *)
   | AesRound aes_round word4 rm         (* 66 0F 38 DC..DF /r: AES round, xmm or aligned m128 *)
   | Pinsr size word4 rm word8           (* 66 0F C4 /r ib: PINSRW xmm, r32/m16, imm8 (S16);
+                                           66 0F 3A 20 /r ib: PINSRB xmm, r32/m8, imm8 (S8);
                                            66 0F 3A 22 /r ib: PINSRD (S32), with REX.W
                                            PINSRQ (S64) xmm, r/m, imm8; (66) 0F 12, 16 /r:
                                            MOVLPS, MOVLPD, MOVHPS, MOVHPD xmm, m64 (S64,
                                            lane 0 or 1) *)
   | Pextr size rm word4 word8           (* 66 0F C5 /r ib: PEXTRW r32, xmm, imm8 (S16);
+                                           66 0F 3A 14, 15, 17 /r ib: PEXTRB (S8), PEXTRW
+                                           (S16), EXTRACTPS (S32) r/m, xmm, imm8;
                                            66 0F 3A 16 /r ib: PEXTRD (S32), with REX.W
                                            PEXTRQ (S64) r/m, xmm, imm8; 66 0F 7E /r: MOVD,
                                            with REX.W MOVQ r/m, xmm (lane 0); 66 0F D6 /r:
@@ -551,7 +561,20 @@ Definition pbinop_0f38_def:
              (0x20w, PMOVSXBW); (0x21w, PMOVSXBD); (0x25w, PMOVSXDQ); (0x28w, PMULDQ);
              (0x2Bw, PACKUSDW); (0x30w, PMOVZXBW); (0x31w, PMOVZXBD); (0x35w, PMOVZXDQ);
              (0x37w, PCMPGTQ); (0x39w, PMINSD); (0x3Bw, PMINUD); (0x3Dw, PMAXSD);
-             (0x3Fw, PMAXUD); (0x40w, PMULLD); (0x41w, PHMINPOSUW); (0xDBw, AESIMC)] b
+             (0x3Fw, PMAXUD); (0x40w, PMULLD); (0x41w, PHMINPOSUW); (0xDBw, AESIMC);
+             (0x01w, PHADDW); (0x03w, PHADDSW); (0x05w, PHSUBW); (0x06w, PHSUBD);
+             (0x07w, PHSUBSW); (0x08w, PSIGNB); (0x09w, PSIGNW); (0x0Aw, PSIGND);
+             (0x0Bw, PMULHRSW); (0x1Cw, PABSB); (0x1Dw, PABSW); (0x22w, PMOVSXBQ);
+             (0x23w, PMOVSXWD); (0x24w, PMOVSXWQ); (0x29w, PCMPEQQ); (0x32w, PMOVZXBQ);
+             (0x33w, PMOVZXWD); (0x34w, PMOVZXWQ); (0x38w, PMINSB); (0x3Aw, PMINUW);
+             (0x3Cw, PMAXSB); (0x3Ew, PMAXUW)] b
+End
+
+(* The op xmm, xmm/mem, imm8 forms 66 0F 3A b. *)
+Definition pimm_0f3a_def:
+  pimm_0f3a (b:word8) : pimm option =
+    ALOOKUP [(0x0Cw, BLENDPS); (0x0Dw, BLENDPD); (0x0Ew, PBLENDW); (0x0Fw, PALIGNR);
+             (0x21w, INSERTPS); (0x42w, MPSADBW); (0x44w, PCLMULQDQ); (0xDFw, AESKEYGENASSIST)] b
 End
 
 (* The shift of 66 0F 71, 72 or 73 /d ib. *)
@@ -682,29 +705,40 @@ Definition decode_sse_def:
         (case rest of
            [] => Truncated
          | op::rest' =>
-             if IS_SOME (pbinop_0f38 op) ∨ op = 0x10w ∨ op = 0x17w ∨ IS_SOME (aes_opcode op) then
+             if IS_SOME (pbinop_0f38 op) ∨ op = 0x10w ∨ op = 0x14w ∨ op = 0x15w ∨ op = 0x17w ∨
+                IS_SOME (aes_opcode op) then
                (case decode_modrm bits rest' of
                   Decoded (d, src) n =>
                     Decoded (if IS_SOME (pbinop_0f38 op) then Pbinop (THE (pbinop_0f38 op)) d src
-                             else if op = 0x10w then Pblendvb d src
+                             else if op = 0x10w then Pblendvb S8 d src
+                             else if op = 0x14w then Pblendvb S32 d src
+                             else if op = 0x15w then Pblendvb S64 d src
                              else if op = 0x17w then Ptest d src
                              else AesRound (THE (aes_opcode op)) d src) (3 + n)
+                | other => unmatched other)
+             else if op = 0x2Aw then
+               (case decode_modrm bits rest' of
+                  Decoded (x, RmMem a) n => Decoded (VecLoad T x a) (3 + n)
+                | Decoded _ _ => Rejected
                 | other => unmatched other)
              else Rejected)
       else if p = 0x66w ∧ b = 0x3Aw then
         (case rest of
            [] => Truncated
          | op::rest' =>
-             if op = 0x0Fw ∨ op = 0x44w ∨ op = 0xDFw ∨ op = 0x16w ∨ op = 0x22w then
-               (case modrm_imm bits 1 rest' of
-                  Decoded (x, rm, imm) n =>
-                    Decoded (if op = 0x16w then Pextr sz rm x (w2w imm)
-                             else if op = 0x22w then Pinsr sz x rm (w2w imm)
-                             else PbinopImm (if op = 0x0Fw then PALIGNR
-                                             else if op = 0x44w then PCLMULQDQ
-                                             else AESKEYGENASSIST) x rm (w2w imm)) (3 + n)
-                | other => unmatched other)
-             else Rejected)
+             let lane_sz = ALOOKUP [(0x14w, S8); (0x15w, S16); (0x16w, sz); (0x17w, S32);
+                                    (0x20w, S8); (0x22w, sz)] op
+             in
+               if IS_SOME (pimm_0f3a op) ∨ IS_SOME lane_sz then
+                 (case modrm_imm bits 1 rest' of
+                    Decoded (x, rm, imm) n =>
+                      Decoded (case pimm_0f3a op of
+                                 SOME iop => PbinopImm iop x rm (w2w imm)
+                               | NONE =>
+                                   if op <₊ 0x20w then Pextr (THE lane_sz) rm x (w2w imm)
+                                   else Pinsr (THE lane_sz) x rm (w2w imm)) (3 + n)
+                  | other => unmatched other)
+               else Rejected)
       else Rejected
 End
 
@@ -1706,11 +1740,14 @@ End
 
 (* Operations on a pair of lanes x and y. The comparisons give all ones
    when they hold. LaneAddS and LaneSubS saturate to the signed range,
-   LaneAddUS and LaneSubUS to the unsigned one. *)
+   LaneAddUS and LaneSubUS to the unsigned one. LaneAbs is the absolute
+   value of y (the most negative value stays), LaneSign x negated, kept or
+   cleared as y is negative, positive or zero, and LaneMulHrs the rounded
+   high half of the product, scaled by 2 (PMULHRSW). *)
 Datatype:
   lane_op = LaneAdd | LaneSub | LaneAddS | LaneSubS | LaneAddUS | LaneSubUS | LaneEq | LaneGt
           | LaneMinU | LaneMaxU | LaneMinS | LaneMaxS | LaneMulLow | LaneMulHigh
-          | LaneMulHighU
+          | LaneMulHighU | LaneAbs | LaneSign | LaneMulHrs
 End
 
 Definition lane_result_def:
@@ -1732,6 +1769,61 @@ Definition lane_result_def:
       | LaneMulLow => x * y
       | LaneMulHigh => (sx * sy) >> w
       | LaneMulHighU => (x * y) >>> w
+      | LaneAbs => if sy < 0w then -y else y
+      | LaneSign => if sy < 0w then -x else if y = 0w then 0w else x
+      | LaneMulHrs => (((sx * sy) >> (w - 2)) + 1w) >> 1
+End
+
+(* The low n lanes of op applied to the pairs of adjacent lanes of v: lane
+   i is op of lanes 2i and 2i + 1 (PHADD and PHSUB). *)
+Definition hlanes_def:
+  hlanes op w 0 (v:word128) = 0w : word128 ∧
+  hlanes op w (SUC n) v =
+    hlanes op w n v ‖ ((lane_result op w (lane w (2 * n) v) (lane w (2 * n + 1) v) && lane_mask w)
+                       << (w * n))
+End
+
+(* The low n w-bit lanes of v, sign- or zero-extended to k bits each
+   (PMOVSX and PMOVZX). *)
+Definition extend_lanes_def:
+  extend_lanes signed w k 0 (v:word128) = 0w : word128 ∧
+  extend_lanes signed w k (SUC n) v =
+    extend_lanes signed w k n v ‖
+    (((if signed then lane_signed w (lane w n v) else lane w n v) && lane_mask k) << (k * n))
+End
+
+(* The low n w-bit lanes of a, each replaced by b's where its bit of imm is
+   set (BLENDPS, BLENDPD, PBLENDW, and INSERTPS's zero mask). *)
+Definition blend_lanes_def:
+  blend_lanes w 0 (a:word128) (b:word128) (imm:word8) = 0w : word128 ∧
+  blend_lanes w (SUC n) a b imm =
+    blend_lanes w n a b imm ‖ (lane w n (if word_bit n imm then b else a) << (w * n))
+End
+
+(* The absolute difference of byte i of a and byte j of b. *)
+Definition sad_byte_def:
+  sad_byte (a:word128) (b:word128) i j =
+    let x = lane 8 i a; y = lane 8 j b in if x <₊ y then y - x else x - y
+End
+
+(* The sum of the absolute differences of bytes i..i+3 of a and j..j+3 of
+   b. *)
+Definition sad4_def:
+  sad4 a b i j =
+    sad_byte a b i j + sad_byte a b (i + 1) (j + 1) + sad_byte a b (i + 2) (j + 2) +
+    sad_byte a b (i + 3) (j + 3)
+End
+
+Definition mpsad_words_def:
+  mpsad_words a b i j 0 = 0w : word128 ∧
+  mpsad_words a b i j (SUC n) = mpsad_words a b i j n ‖ (sad4 a b (i + n) j << (16 * n))
+End
+
+(* MPSADBW: word i is the sum of the absolute differences of a's bytes from
+   4 * imm[2] + i and b's four bytes from 4 * imm[1:0]. *)
+Definition mpsadbw_def:
+  mpsadbw a b (imm:word8) =
+    mpsad_words a b (if word_bit 2 imm then 4 else 0) (4 * w2n ((1 >< 0) imm : word2)) 8
 End
 
 (* The low n w-bit lanes of op applied lane by lane to a and b. *)
@@ -1781,6 +1873,14 @@ Definition insert_lane_def:
     (v && ¬(lane_mask w << (w * i))) ‖ ((x && lane_mask w) << (w * i))
 End
 
+(* INSERTPS: dword imm[7:6] of b into dword imm[5:4] of a, then the dwords
+   imm[3:0] selects cleared. *)
+Definition insertps_def:
+  insertps a b (imm:word8) =
+    blend_lanes 32 4 (insert_lane 32 (w2n ((5 >< 4) imm : word2)) a
+                                  (lane 32 (w2n ((7 >< 6) imm : word2)) b)) 0w imm
+End
+
 (* MOVSLDUP (k = 0) and MOVSHDUP (k = 1): dword k and k + 2 of v, each
    twice. *)
 Definition dup_lanes32_def:
@@ -1803,7 +1903,19 @@ Definition pbinop_bytes_def:
     | PMOVZXDQ => 8
     | MOVQ => 8
     | MOVDDUP => 8
+    | PMOVSXBQ => 2
+    | PMOVZXBQ => 2
+    | PMOVSXWD => 8
+    | PMOVZXWD => 8
+    | PMOVSXWQ => 4
+    | PMOVZXWQ => 4
     | _ => 16
+End
+
+(* The source bytes a PbinopImm reads from memory: 16 (aligned) but for
+   INSERTPS's dword. *)
+Definition pimm_bytes_def:
+  pimm_bytes op = if op = INSERTPS then 4n else 16
 End
 
 (* The result of op with destination a and source b; a shift counts by
@@ -1902,6 +2014,28 @@ Definition pbinop_result_def:
     | MOVDDUP => lane 64 0 b ‖ (lane 64 0 b << 64)
     | MOVSLDUP => dup_lanes32 0 b
     | MOVSHDUP => dup_lanes32 1 b
+    | PABSB => lanewise LaneAbs 8 16 a b
+    | PABSW => lanewise LaneAbs 16 8 a b
+    | PSIGNB => lanewise LaneSign 8 16 a b
+    | PSIGNW => lanewise LaneSign 16 8 a b
+    | PSIGND => lanewise LaneSign 32 4 a b
+    | PMULHRSW => lanewise LaneMulHrs 16 8 a b
+    | PHADDW => hlanes LaneAdd 16 4 a ‖ (hlanes LaneAdd 16 4 b << 64)
+    | PHADDSW => hlanes LaneAddS 16 4 a ‖ (hlanes LaneAddS 16 4 b << 64)
+    | PHSUBW => hlanes LaneSub 16 4 a ‖ (hlanes LaneSub 16 4 b << 64)
+    | PHSUBD => hlanes LaneSub 32 2 a ‖ (hlanes LaneSub 32 2 b << 64)
+    | PHSUBSW => hlanes LaneSubS 16 4 a ‖ (hlanes LaneSubS 16 4 b << 64)
+    | PCMPEQQ => lanewise LaneEq 64 2 a b
+    | PMINSB => lanewise LaneMinS 8 16 a b
+    | PMAXSB => lanewise LaneMaxS 8 16 a b
+    | PMINUW => lanewise LaneMinU 16 8 a b
+    | PMAXUW => lanewise LaneMaxU 16 8 a b
+    | PMOVSXBQ => extend_lanes T 8 64 2 b
+    | PMOVSXWD => extend_lanes T 16 32 4 b
+    | PMOVSXWQ => extend_lanes T 16 64 2 b
+    | PMOVZXBQ => extend_lanes F 8 64 2 b
+    | PMOVZXWD => extend_lanes F 16 32 4 b
+    | PMOVZXWQ => extend_lanes F 16 64 2 b
 End
 
 (* The result of op with destination a, source b and immediate imm. *)
@@ -1919,6 +2053,11 @@ Definition pimm_result_def:
                 (lane 32 (w2n ((7 >< 6) imm : word2)) b << 96)
     | SHUFPD => lane 64 (if word_bit 0 imm then 1 else 0) a ‖
                 (lane 64 (if word_bit 1 imm then 1 else 0) b << 64)
+    | BLENDPS => blend_lanes 32 4 a b imm
+    | BLENDPD => blend_lanes 64 2 a b imm
+    | PBLENDW => blend_lanes 16 8 a b imm
+    | MPSADBW => mpsadbw a b imm
+    | INSERTPS => insertps a b imm
 End
 
 Definition size_mask_def:
@@ -3147,17 +3286,26 @@ Definition execute_with_def:
                       with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (PbinopImm op d src imm) len s =
-    (case read_aligned_xmm ops s len src of
-       Next v => Next (write_xmm ops d (pimm_result op (read_xmm ops s d) v imm) s
-                      with rip := s.rip + n2w len)
+    (case read_vec ops s len (pimm_bytes op) src of
+       Next v =>
+         (* INSERTPS from memory inserts the loaded dword: imm[7:6] then
+            selects nothing. *)
+         let imm = (case src of RmMem _ => if op = INSERTPS then imm && 0x3Fw else imm | _ => imm) in
+           Next (write_xmm ops d (pimm_result op (read_xmm ops s d) v imm) s
+                 with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (PshiftImm op x imm) len s =
     Next (write_xmm ops x (pbinop_result op (read_xmm ops s x) (w2w imm)) s
           with rip := s.rip + n2w len) ∧
-  execute_with ops cpu u (Pblendvb d src) len s =
+  execute_with ops cpu u (Pblendvb sz d src) len s =
     (case read_aligned_xmm ops s len src of
-       Next v => Next (write_xmm ops d (pblendvb 16 (read_xmm ops s d) v (read_xmm ops s 0w)) s
-                      with rip := s.rip + n2w len)
+       Next v =>
+         let m = read_xmm ops s 0w;
+             sel = if sz = S8 then m
+                   else lanewise LaneGt (8 * size_bytes sz) (16 DIV size_bytes sz) 0w m
+         in
+           Next (write_xmm ops d (pblendvb 16 (read_xmm ops s d) v sel) s
+                 with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (Ptest d src) len s =
     (case read_aligned_xmm ops s len src of
