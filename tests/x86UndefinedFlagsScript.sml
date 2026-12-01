@@ -342,7 +342,7 @@ Theorem vector_flags_unchanged:
    execute_with ops cpu u (Pinsr sz x src imm) len s = Next t ∨
    execute_with ops cpu u (Pextr sz dst x imm) len s = Next t ∨
    execute_with ops cpu u (MovdXmm sz x src) len s = Next t ∨
-   execute_with ops cpu u (Movmsk r x) len s = Next t ∨
+   execute_with ops cpu u (Movmsk msz r x) len s = Next t ∨
    execute_with ops cpu u (Maskmov a32 x m) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, LET_THM] >>

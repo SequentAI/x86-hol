@@ -151,8 +151,17 @@ PBINOPS = ["PXOR", "PADDD", "PADDQ", "PAND", "POR", "PCMPEQB", "PMULLD", "PMINUD
            "PUNPCKLDQ", "PUNPCKLQDQ", "PUNPCKHBW", "PUNPCKHWD", "PUNPCKHDQ", "PUNPCKHQDQ",
            "PSLLW", "PSLLD", "PSLLQ", "PSRLW", "PSRLD", "PSRLQ", "PSRAW", "PSRAD", "PSLLDQ",
            "PSRLDQ", "PSHUFB", "AESIMC", "PMOVSXBW", "PMOVSXBD", "PMOVSXDQ", "PMOVZXBW",
-           "PMOVZXBD", "PMOVZXDQ", "MOVQ"]
-PIMMS = ["PSHUFD", "PSHUFLW", "PSHUFHW", "PALIGNR", "PCLMULQDQ", "AESKEYGENASSIST"]
+           "PMOVZXBD", "PMOVZXDQ", "MOVQ", "MOVSS", "MOVSD", "MOVHLPS", "MOVLHPS", "MOVDDUP",
+           "MOVSLDUP", "MOVSHDUP"]
+# XED's classes of a Pbinop op other than its own name: the PS and PD forms
+# of the bitwise ops and unpacks, and MOVSD's.
+PBINOP_CLASSES = {"PXOR": {"PXOR", "XORPS", "XORPD"}, "PAND": {"PAND", "ANDPS", "ANDPD"},
+                  "PANDN": {"PANDN", "ANDNPS", "ANDNPD"}, "POR": {"POR", "ORPS", "ORPD"},
+                  "PUNPCKLDQ": {"PUNPCKLDQ", "UNPCKLPS"}, "PUNPCKHDQ": {"PUNPCKHDQ", "UNPCKHPS"},
+                  "PUNPCKLQDQ": {"PUNPCKLQDQ", "UNPCKLPD"}, "PUNPCKHQDQ": {"PUNPCKHQDQ", "UNPCKHPD"},
+                  "MOVSD": {"MOVSD_XMM"}}
+PIMMS = ["PSHUFD", "PSHUFLW", "PSHUFHW", "PALIGNR", "PCLMULQDQ", "AESKEYGENASSIST", "SHUFPS",
+         "SHUFPD"]
 BT_OPS = ["BT", "BTS", "BTR", "BTC"]
 FLAG_OPS = ["CLC", "STC", "CMC", "CLD", "STD"]
 LOOPS = ["LOOP", "LOOPE", "LOOPNE", "JRCXZ"]
@@ -184,13 +193,18 @@ HOL_FORMS: dict[str, set[str]] = {
     "Xchg": {"XCHG"}, "Xadd": {"XADD"}, "Cmpxchg": {"CMPXCHG"},
     "Cmpxchg2 F": {"CMPXCHG8B"}, "Cmpxchg2 T": {"CMPXCHG16B"}, "BitScan F": {"BSF"},
     "BitScan T": {"BSR"}, "Xlat": {"XLAT"},
-    "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32"},
-    "VecLoad": {"MOVUPS", "MOVDQU", "MOVDQA"}, "VecStore": {"MOVUPS", "MOVDQU", "MOVDQA", "MOVNTDQ"},
-    "VecMov": {"MOVDQA", "MOVDQU"}, "Pblendvb": {"PBLENDVB"}, "Ptest": {"PTEST"},
+    "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32", "PREFETCHNTA", "PREFETCHT0", "PREFETCHT1",
+            "PREFETCHT2"},
+    "VecLoad": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "LDDQU"},
+    "VecStore": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "MOVNTPS", "MOVNTPD",
+                 "MOVNTDQ"},
+    "VecMov": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQA", "MOVDQU"}, "Pblendvb": {"PBLENDVB"}, "Ptest": {"PTEST"},
     "AesRound AESENC": {"AESENC"}, "AesRound AESENCLAST": {"AESENCLAST"},
     "AesRound AESDEC": {"AESDEC"}, "AesRound AESDECLAST": {"AESDECLAST"},
-    "Pinsr": {"PINSRW", "PINSRD", "PINSRQ"}, "Pextr": {"PEXTRW", "PEXTRD", "PEXTRQ", "MOVD", "MOVQ"},
-    "MovdXmm": {"MOVD", "MOVQ"}, "Movmsk": {"PMOVMSKB"}, "Maskmov": {"MASKMOVDQU"},
+    "Pinsr": {"PINSRW", "PINSRD", "PINSRQ", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
+    "Pextr": {"PEXTRW", "PEXTRD", "PEXTRQ", "MOVD", "MOVQ", "MOVSS", "MOVSD_XMM", "MOVLPS",
+              "MOVLPD", "MOVHPS", "MOVHPD"},
+    "MovdXmm": {"MOVD", "MOVQ", "MOVSS", "MOVSD_XMM"}, "Movmsk": {"PMOVMSKB", "MOVMSKPS", "MOVMSKPD"}, "Maskmov": {"MASKMOVDQU"},
     # Constructors the decoder had before tier 1, for measuring older commits.
     "MovImm64": {"MOV"}, "Movzx": {"MOVZX"}, "Movsx": {"MOVSX"}, "Movsxd": {"MOVSXD"},
     "Cdqe": {"CDQE"}, "Cqo": {"CQO"}, "Dec64": {"DEC"}, "MovbeLoad": {"MOVBE"},
@@ -225,7 +239,7 @@ for _o in STRING_OPS:
                                          else "REPE_"), ("RepNE", "REPNE_")):
             HOL_FORMS[f"StringOp {_o} {_size} {_rep}"] = {f"{_r}{_o}{_w}"}
 for _p in PBINOPS:
-    HOL_FORMS[f"Pbinop {_p}"] = {_p} | ({"XORPS"} if _p == "PXOR" else set())
+    HOL_FORMS[f"Pbinop {_p}"] = PBINOP_CLASSES.get(_p, {_p})
     HOL_FORMS[f"PshiftImm {_p}"] = {_p}
 for _p in PIMMS:
     HOL_FORMS[f"PbinopImm {_p}"] = {_p}

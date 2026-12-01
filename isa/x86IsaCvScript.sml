@@ -529,7 +529,7 @@ val () = app cv_auto_trans [aes_round_result_def, aes_imc_result_def, sub_word_d
 
 val () = cv_auto_trans decode_def;
 val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, paddd_def,
-                            paddq_def, bytes_eq_def, byte_signs_def, phaddd_def,
+                            paddq_def, bytes_eq_def, lane_signs_def, byte_signs_def, phaddd_def,
                             pcmpgtq_lane_def, mul32_def, pmul_even_def, sat16_def,
                             sat_pair_def, pack_dwords_def, lane16_def, lane8_def, words32_def,
                             madd_pair_def, pmaddwd_def, maddubs_word_def, pmaddubsw_def,
@@ -539,7 +539,7 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             minpos_aux_def, phminposuw_def, lane_mask_def, lane_def,
                             lane_signed_def, saturate_def, lane_result_def, lanewise_def,
                             interleave_def, narrow_def, lane_shift_def, shift_lanes_def,
-                            insert_lane_def, pbinop_bytes_def, pshufd_def, word16_at_def, pshufw_def,
+                            insert_lane_def, dup_lanes32_def, pbinop_bytes_def, pshufd_def, word16_at_def, pshufw_def,
                             pshufb_def, pshift_def, psrad_def,
                             ptest_flags_def, crc32c_bit_def, crc32c_bits_def, pshiftdq_def,
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,

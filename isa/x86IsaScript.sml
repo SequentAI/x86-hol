@@ -135,7 +135,11 @@ End
 (* Packed operations on two XMM operands. The shifts take their count from
    the low qword of the second (or from an immediate, PshiftImm); PSLLDQ
    and PSRLDQ have only the immediate form. MOVQ keeps the low qword of
-   the second and clears the high one. *)
+   the second and clears the high one. MOVSS and MOVSD (register forms)
+   replace the low dword or qword of the first; MOVHLPS and MOVLHPS move a
+   qword of the second into the other half of the first; MOVDDUP,
+   MOVSLDUP and MOVSHDUP duplicate the low qword or the even or odd
+   dwords of the second. *)
 Datatype:
   pbinop = PXOR | PADDD | PADDQ | PAND | POR | PCMPEQB | PMULLD | PMINUD | PMAXUD
          | PSUBD | PSUBQ | PABSD | PHADDD | PCMPGTQ | PMULUDQ | PMULDQ | PMINSD | PMAXSD
@@ -147,12 +151,13 @@ Datatype:
          | PUNPCKLBW | PUNPCKLWD | PUNPCKLDQ | PUNPCKLQDQ | PUNPCKHBW | PUNPCKHWD
          | PUNPCKHDQ | PUNPCKHQDQ | PSLLW | PSLLD | PSLLQ | PSRLW | PSRLD | PSRLQ | PSRAW
          | PSRAD | PSLLDQ | PSRLDQ | PSHUFB | AESIMC | PMOVSXBW | PMOVSXBD | PMOVSXDQ
-         | PMOVZXBW | PMOVZXBD | PMOVZXDQ | MOVQ
+         | PMOVZXBW | PMOVZXBD | PMOVZXDQ | MOVQ | MOVSS | MOVSD | MOVHLPS | MOVLHPS
+         | MOVDDUP | MOVSLDUP | MOVSHDUP
 End
 
 (* Packed operations on two XMM operands and an immediate. *)
 Datatype:
-  pimm = PSHUFD | PSHUFLW | PSHUFHW | PALIGNR | PCLMULQDQ | AESKEYGENASSIST
+  pimm = PSHUFD | PSHUFLW | PSHUFHW | PALIGNR | PCLMULQDQ | AESKEYGENASSIST | SHUFPS | SHUFPD
 End
 
 (* Mem: base (if any) + index << scale (if any) + displacement. RipRel: the
@@ -240,18 +245,27 @@ Datatype:
   | Ret word16                          (* C3; C2 iw *)
   | Xlat bool                           (* D7 *)
   | StringOp strop size rep bool        (* A4..A7, AA..AF *)
-  | Nop                                 (* 90, F3 90, and the hint NOPs 0F 0D, 0F 18..1F /r *)
-  | VecLoad bool word4 address          (* 0F 10, F3 0F 6F /r: MOVUPS, MOVDQU xmm, m128;
-                                           66 0F 6F /r: MOVDQA xmm, m128 (aligned, T) *)
-  | VecStore bool address word4         (* 0F 11, F3 0F 7F /r: MOVUPS, MOVDQU m128, xmm;
-                                           66 0F 7F, E7 /r: MOVDQA, MOVNTDQ (aligned, T) *)
-  | VecMov word4 word4                  (* 66, F3 0F 6F /r: MOVDQA, MOVDQU xmm, xmm (and
-                                           66, F3 0F 7F /r, destination in r/m) *)
+  | Nop                                 (* 90, F3 90, the hint NOPs 0F 0D, 0F 18..1F /r and
+                                           the prefetches 0F 18 /0..3 *)
+  | VecLoad bool word4 address          (* (66) 0F 10, F3 0F 6F /r: MOVUPS, MOVUPD, MOVDQU
+                                           xmm, m128; F2 0F F0 /r: LDDQU; (66) 0F 28,
+                                           66 0F 6F /r: MOVAPS, MOVAPD, MOVDQA (aligned, T) *)
+  | VecStore bool address word4         (* (66) 0F 11, F3 0F 7F /r: MOVUPS, MOVUPD, MOVDQU
+                                           m128, xmm; (66) 0F 29, 2B, 66 0F 7F, E7 /r:
+                                           MOVAPS, MOVAPD, MOVNTPS, MOVNTPD, MOVDQA, MOVNTDQ
+                                           (aligned, T) *)
+  | VecMov word4 word4                  (* (66) 0F 10, 28, 66, F3 0F 6F /r: MOVUPS, MOVUPD,
+                                           MOVAPS, MOVAPD, MOVDQA, MOVDQU xmm, xmm (and
+                                           (66) 0F 11, 29, 66, F3 0F 7F /r, destination in
+                                           r/m) *)
   | Pbinop pbinop word4 rm              (* the forms of pbinop_opcode: op xmm, xmm/mem, the
-                                           memory operand pbinop_bytes long *)
+                                           memory operand pbinop_bytes long; F3, F2 0F 10, 11
+                                           /r: MOVSS, MOVSD xmm, xmm; 0F 12, 16 /r: MOVHLPS,
+                                           MOVLHPS xmm, xmm *)
   | PbinopImm pimm word4 rm word8       (* 66 0F 70, F2 0F 70, F3 0F 70 /r ib: PSHUFD, PSHUFLW,
-                                           PSHUFHW; 66 0F 3A 0F, 44, DF /r ib: PALIGNR,
-                                           PCLMULQDQ, AESKEYGENASSIST xmm, xmm/m128, imm8 *)
+                                           PSHUFHW; (66) 0F C6 /r ib: SHUFPS, SHUFPD;
+                                           66 0F 3A 0F, 44, DF /r ib: PALIGNR, PCLMULQDQ,
+                                           AESKEYGENASSIST xmm, xmm/m128, imm8 *)
   | PshiftImm pbinop word4 word8        (* 66 0F 71, 72, 73 /2 /3 /4 /6 /7 ib: shifts of
                                            an xmm by imm8 *)
   | Pblendvb word4 rm                   (* 66 0F 38 10 /r: PBLENDVB xmm, xmm/m128, XMM0 *)
@@ -259,15 +273,23 @@ Datatype:
   | AesRound aes_round word4 rm         (* 66 0F 38 DC..DF /r: AES round, xmm or aligned m128 *)
   | Pinsr size word4 rm word8           (* 66 0F C4 /r ib: PINSRW xmm, r32/m16, imm8 (S16);
                                            66 0F 3A 22 /r ib: PINSRD (S32), with REX.W
-                                           PINSRQ (S64) xmm, r/m, imm8 *)
+                                           PINSRQ (S64) xmm, r/m, imm8; (66) 0F 12, 16 /r:
+                                           MOVLPS, MOVLPD, MOVHPS, MOVHPD xmm, m64 (S64,
+                                           lane 0 or 1) *)
   | Pextr size rm word4 word8           (* 66 0F C5 /r ib: PEXTRW r32, xmm, imm8 (S16);
                                            66 0F 3A 16 /r ib: PEXTRD (S32), with REX.W
                                            PEXTRQ (S64) r/m, xmm, imm8; 66 0F 7E /r: MOVD,
                                            with REX.W MOVQ r/m, xmm (lane 0); 66 0F D6 /r:
-                                           MOVQ m64, xmm (S64, lane 0) *)
+                                           MOVQ m64, xmm (S64, lane 0); F3, F2 0F 11 /r:
+                                           MOVSS m32, MOVSD m64, xmm (lane 0); (66) 0F 13,
+                                           17 /r: MOVLPS, MOVLPD, MOVHPS, MOVHPD m64, xmm
+                                           (S64, lane 0 or 1) *)
   | MovdXmm size word4 rm               (* 66 0F 6E /r: MOVD xmm, r/m32 (S32); with REX.W
-                                           MOVQ xmm, r/m64 (S64) *)
-  | Movmsk word4 word4                  (* 66 0F D7 /r: PMOVMSKB r32, xmm *)
+                                           MOVQ xmm, r/m64 (S64); F3, F2 0F 10 /r: MOVSS
+                                           xmm, m32, MOVSD xmm, m64 *)
+  | Movmsk size word4 word4             (* 66 0F D7 /r: PMOVMSKB r32, xmm (S8); (66) 0F 50 /r:
+                                           MOVMSKPS (S32), MOVMSKPD (S64): the sign bits of
+                                           the lanes *)
   | Maskmov bool word4 word4            (* 66 0F F7 /r: MASKMOVDQU xmm, xmm to [RDI] ([EDI]
                                            with a 32-bit address size, T) *)
 End
@@ -496,7 +518,8 @@ Definition decode_reg_modrm_def:
 End
 
 (* The op xmm, xmm/mem forms 0F b after the mandatory prefix p (66, F2, F3,
-   or 0w for none). *)
+   or 0w for none). The PS and PD forms of the bitwise ops and unpacks are
+   the integer ops on the same bits. *)
 Definition pbinop_opcode_def:
   pbinop_opcode (p:word8) (b:word8) : pbinop option =
     if p = 0x66w then
@@ -513,10 +536,12 @@ Definition pbinop_opcode_def:
                (0xEEw, PMAXSW); (0xEFw, PXOR); (0xF1w, PSLLW); (0xF2w, PSLLD); (0xF3w, PSLLQ);
                (0xF4w, PMULUDQ); (0xF5w, PMADDWD); (0xF6w, PSADBW); (0xF8w, PSUBB);
                (0xF9w, PSUBW); (0xFAw, PSUBD); (0xFBw, PSUBQ); (0xFCw, PADDB); (0xFDw, PADDW);
-               (0xFEw, PADDD)] b
-    else if p = 0xF3w ∧ b = 0x7Ew then SOME MOVQ
-    else if p = 0w ∧ b = 0x57w then SOME PXOR
-    else NONE
+               (0xFEw, PADDD); (0x14w, PUNPCKLQDQ); (0x15w, PUNPCKHQDQ); (0x54w, PAND);
+               (0x55w, PANDN); (0x56w, POR); (0x57w, PXOR)] b
+    else if p = 0xF3w then ALOOKUP [(0x7Ew, MOVQ); (0x12w, MOVSLDUP); (0x16w, MOVSHDUP)] b
+    else if p = 0xF2w then (if b = 0x12w then SOME MOVDDUP else NONE)
+    else ALOOKUP [(0x14w, PUNPCKLDQ); (0x15w, PUNPCKHDQ); (0x54w, PAND); (0x55w, PANDN);
+                  (0x56w, POR); (0x57w, PXOR)] b
 End
 
 (* The op xmm, xmm/mem forms 66 0F 38 b. *)
@@ -558,7 +583,8 @@ Definition decode_sse_def:
   decode_sse (p:word8) (rex:word8) (a32:bool) [] = Truncated ∧
   decode_sse p rex a32 (b::rest) =
     let bits = (word_bit 2 rex, word_bit 1 rex, word_bit 0 rex, a32);
-        sz = if word_bit 3 rex then S64 else S32
+        sz = if word_bit 3 rex then S64 else S32;
+        ps = (p = 0w ∨ p = 0x66w)
     in
       if IS_SOME (pbinop_opcode p b) then
         (case decode_modrm bits rest of
@@ -570,16 +596,46 @@ Definition decode_sse_def:
              Decoded (PbinopImm (if p = 0x66w then PSHUFD else if p = 0xF2w then PSHUFLW
                                  else PSHUFHW) d src (w2w imm)) (2 + n)
          | other => unmatched other)
-      else if p = 0w ∧ b = 0x10w ∨ (p = 0xF3w ∨ p = 0x66w) ∧ b = 0x6Fw then
+      else if ps ∧ (b = 0x10w ∨ b = 0x28w) ∨ (p = 0xF3w ∨ p = 0x66w) ∧ b = 0x6Fw ∨
+              p = 0xF2w ∧ b = 0xF0w then
         (case decode_modrm bits rest of
-           Decoded (x, RmMem a) n => Decoded (VecLoad (p = 0x66w) x a) (2 + n)
-         | Decoded (x, RmReg y) n => if p = 0w then Rejected else Decoded (VecMov x y) (2 + n)
+           Decoded (x, RmMem a) n => Decoded (VecLoad (b = 0x28w ∨ p = 0x66w ∧ b = 0x6Fw) x a) (2 + n)
+         | Decoded (x, RmReg y) n => if b = 0xF0w then Rejected else Decoded (VecMov x y) (2 + n)
          | other => unmatched other)
-      else if p = 0w ∧ b = 0x11w ∨ (p = 0xF3w ∨ p = 0x66w) ∧ b = 0x7Fw ∨ p = 0x66w ∧ b = 0xE7w then
+      else if ps ∧ (b = 0x11w ∨ b = 0x29w ∨ b = 0x2Bw) ∨ (p = 0xF3w ∨ p = 0x66w) ∧ b = 0x7Fw ∨
+              p = 0x66w ∧ b = 0xE7w then
         (case decode_modrm bits rest of
-           Decoded (x, RmMem a) n => Decoded (VecStore (p = 0x66w) a x) (2 + n)
+           Decoded (x, RmMem a) n =>
+             Decoded (VecStore (b ≠ 0x11w ∧ p ≠ 0xF3w) a x) (2 + n)
          | Decoded (x, RmReg y) n =>
-             if p = 0w ∨ b = 0xE7w then Rejected else Decoded (VecMov y x) (2 + n)
+             if b = 0x2Bw ∨ b = 0xE7w then Rejected else Decoded (VecMov y x) (2 + n)
+         | other => unmatched other)
+      else if (p = 0xF3w ∨ p = 0xF2w) ∧ (b = 0x10w ∨ b = 0x11w) then
+        (let ssz = if p = 0xF3w then S32 else S64; op = if p = 0xF3w then MOVSS else MOVSD in
+           case decode_modrm bits rest of
+             Decoded (x, RmMem a) n =>
+               Decoded (if b = 0x10w then MovdXmm ssz x (RmMem a) else Pextr ssz (RmMem a) x 0w) (2 + n)
+           | Decoded (x, RmReg y) n =>
+               Decoded (if b = 0x10w then Pbinop op x (RmReg y) else Pbinop op y (RmReg x)) (2 + n)
+           | other => unmatched other)
+      else if ps ∧ (b = 0x12w ∨ b = 0x13w ∨ b = 0x16w ∨ b = 0x17w) then
+        (let hi = word_bit 2 b in
+           case decode_modrm bits rest of
+             Decoded (x, RmMem a) n =>
+               Decoded (if word_bit 0 b then Pextr S64 (RmMem a) x (if hi then 1w else 0w)
+                        else Pinsr S64 x (RmMem a) (if hi then 1w else 0w)) (2 + n)
+           | Decoded (x, RmReg y) n =>
+               if p = 0x66w ∨ word_bit 0 b then Rejected
+               else Decoded (Pbinop (if hi then MOVLHPS else MOVHLPS) x (RmReg y)) (2 + n)
+           | other => unmatched other)
+      else if ps ∧ b = 0xC6w then
+        (case modrm_imm bits 1 rest of
+           Decoded (d, src, imm) n =>
+             Decoded (PbinopImm (if p = 0w then SHUFPS else SHUFPD) d src (w2w imm)) (2 + n)
+         | other => unmatched other)
+      else if ps ∧ b = 0x50w then
+        (case decode_reg_modrm bits rest of
+           Decoded (r, RmReg x) n => Decoded (Movmsk (if p = 0w then S32 else S64) r x) (2 + n)
          | other => unmatched other)
       else if p = 0x66w ∧ (b = 0x71w ∨ b = 0x72w ∨ b = 0x73w) then
         (case decode_reg_modrm bits rest of
@@ -611,7 +667,7 @@ Definition decode_sse_def:
       else if p = 0x66w ∧ (b = 0xC5w ∨ b = 0xD7w ∨ b = 0xF7w) then
         (case decode_reg_modrm bits rest of
            Decoded (r, RmReg x) n =>
-             if b = 0xD7w then Decoded (Movmsk r x) (2 + n)
+             if b = 0xD7w then Decoded (Movmsk S8 r x) (2 + n)
              else if b = 0xF7w then Decoded (Maskmov a32 r x) (2 + n)
              else
                (case DROP n rest of
@@ -692,15 +748,16 @@ Definition decode_0f_def:
     in
       if b = 0x38w ∧ (case rest of c::_ => c = 0xF0w ∨ c = 0xF1w ∨ c = 0xF6w | [] => T) then
         decode_0f38 pf rest
-      (* The hint NOPs, except the prefetches (0F 0D and 0F 18 /0..3 with a
-         memory operand), CLDEMOTE (0F 1C /0 with a memory operand and no
-         66, F2 or F3) and RDSSP (F3 0F 1E /1 with a register operand). *)
+      (* The hint NOPs and the SSE prefetches (0F 18 /0..3 with a memory
+         operand, which never fault), except PREFETCHW (0F 0D with a memory
+         operand), CLDEMOTE (0F 1C /0 with a memory operand and no 66, F2 or
+         F3) and RDSSP (F3 0F 1E /1 with a register operand). *)
       else if b = 0x0Dw ∨ 0x18w ≤₊ b ∧ b ≤₊ 0x1Fw then
         (case rest of
            [] => Truncated
          | m::_ =>
              let d = (5 >< 3) m : word3; mem = ((7 >< 6) m ≠ (3w:word2)) in
-               if b = 0x0Dw ∧ mem ∨ b = 0x18w ∧ mem ∧ d <₊ 4w ∨
+               if b = 0x0Dw ∧ mem ∨
                   b = 0x1Cw ∧ mem ∧ d = 0w ∧ ¬pf.opsize ∧ pf.rep = 0w ∨
                   b = 0x1Ew ∧ ¬mem ∧ d = 1w ∧ pf.rep = 0xF3w
                then Rejected
@@ -1105,6 +1162,13 @@ Definition bytes_eq_def:
     (if (w2w (a >>> (8 * n)) : word8) = w2w (b >>> (8 * n)) then 0xFFw << (8 * n) else 0w)
 End
 
+(* The sign bits of the low n w-bit lanes of v: MOVMSKPS and MOVMSKPD;
+   PMOVMSKB has byte_signs. *)
+Definition lane_signs_def:
+  lane_signs w 0 (v:word128) = 0w : word64 ∧
+  lane_signs w (SUC n) v = lane_signs w n v ‖ (if word_bit (w * n + w - 1) v then 1w << n else 0w)
+End
+
 (* Bit i is the top bit of byte i of v, for the low n bytes. *)
 Definition byte_signs_def:
   byte_signs 0 (v:word128) = 0w : word64 ∧
@@ -1195,7 +1259,6 @@ Definition pcmpgtq_lane_def:
   pcmpgtq_lane (a:word64) b = if b < a then -1w else 0w : word64
 End
 
-(* v with dword lane i replaced by x. *)
 (* The full 64-bit product of two dwords, signed or unsigned. *)
 Definition mul32_def:
   mul32 signed (a:word32) (b:word32) : word64 =
@@ -1718,8 +1781,17 @@ Definition insert_lane_def:
     (v && ¬(lane_mask w << (w * i))) ‖ ((x && lane_mask w) << (w * i))
 End
 
+(* MOVSLDUP (k = 0) and MOVSHDUP (k = 1): dword k and k + 2 of v, each
+   twice. *)
+Definition dup_lanes32_def:
+  dup_lanes32 k (v:word128) =
+    let lo = lane 32 k v; hi = lane 32 (k + 2) v in
+      lo ‖ (lo << 32) ‖ (hi << 64) ‖ (hi << 96)
+End
+
 (* The source bytes a Pbinop reads from memory: 16 (aligned) unless the
-   operation uses only the low half or quarter. *)
+   operation uses only the low half or quarter. MOVSS, MOVSD, MOVHLPS and
+   MOVLHPS have only register forms. *)
 Definition pbinop_bytes_def:
   pbinop_bytes op =
     case op of
@@ -1730,6 +1802,7 @@ Definition pbinop_bytes_def:
     | PMOVSXDQ => 8
     | PMOVZXDQ => 8
     | MOVQ => 8
+    | MOVDDUP => 8
     | _ => 16
 End
 
@@ -1822,6 +1895,13 @@ Definition pbinop_result_def:
     | PMOVZXBD => pwiden F S32 (w2w b)
     | PMOVZXDQ => pwiden F S64 (w2w b)
     | MOVQ => w2w (lane64 0 b)
+    | MOVSS => insert_lane 32 0 a b
+    | MOVSD => insert_lane 64 0 a b
+    | MOVHLPS => insert_lane 64 0 a (lane 64 1 b)
+    | MOVLHPS => insert_lane 64 1 a b
+    | MOVDDUP => lane 64 0 b ‖ (lane 64 0 b << 64)
+    | MOVSLDUP => dup_lanes32 0 b
+    | MOVSHDUP => dup_lanes32 1 b
 End
 
 (* The result of op with destination a, source b and immediate imm. *)
@@ -1834,6 +1914,11 @@ Definition pimm_result_def:
     | PALIGNR => palignr a b (w2n imm)
     | PCLMULQDQ => pclmul a b imm
     | AESKEYGENASSIST => aes_keygen_assist b imm
+    | SHUFPS => lane 32 (w2n ((1 >< 0) imm : word2)) a ‖ (lane 32 (w2n ((3 >< 2) imm : word2)) a << 32) ‖
+                (lane 32 (w2n ((5 >< 4) imm : word2)) b << 64) ‖
+                (lane 32 (w2n ((7 >< 6) imm : word2)) b << 96)
+    | SHUFPD => lane 64 (if word_bit 0 imm then 1 else 0) a ‖
+                (lane 64 (if word_bit 1 imm then 1 else 0) b << 64)
 End
 
 Definition size_mask_def:
@@ -3101,8 +3186,11 @@ Definition execute_with_def:
     (case read_operand ops sz s len src of
        NONE => Fault Load
      | SOME v => Next (write_xmm ops x (w2w v) s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (Movmsk r x) len s =
-    Next (write_reg ops r (byte_signs 16 (read_xmm ops s x)) s with rip := s.rip + n2w len) ∧
+  execute_with ops cpu u (Movmsk sz r x) len s =
+    (let v = read_xmm ops s x in
+       Next (write_reg ops r (if sz = S8 then byte_signs 16 v
+                              else lane_signs (8 * size_bytes sz) (16 DIV size_bytes sz) v) s
+             with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (Maskmov a32 x m) len s =
     next_rip len (maskmov ops (read_reg ops s 7w && size_mask (addr_reg_size a32))
                     (read_xmm ops s x) (read_xmm ops s m) s)
