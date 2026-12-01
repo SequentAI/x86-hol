@@ -232,6 +232,21 @@ Proof
   simp[read_aligned_xmm_def, abstract_reads, abstract_address_of, abstract_load128]
 QED
 
+Triviality abstract_read_vec:
+  read_vec functional_storage (abstract_state s) len n src = read_vec finite_storage s len n src
+Proof
+  simp[read_vec_def, abstract_reads, abstract_address_of, abstract_load,
+       abstract_read_aligned_xmm]
+QED
+
+Triviality abstract_maskmov:
+  maskmov functional_storage a v m (abstract_state s) =
+    abstract_result (maskmov finite_storage a v m s)
+Proof
+  simp[maskmov_def, abstract_load128, abstract_store128] >> CASE_TAC >>
+  simp[abstract_result_def]
+QED
+
 Triviality abstract_string_step:
   string_step functional_storage u op sz a32 (abstract_state s) =
     abstract_result (string_step finite_storage u op sz a32 s)
@@ -256,6 +271,7 @@ Proof
   Cases_on `i` >> REWRITE_TAC[execute_with_def] >>
   simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
        abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
+       abstract_read_vec, abstract_maskmov,
        abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
        abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
        abstract_next_rip, abstract_result_def, case_abstract_result,
@@ -383,6 +399,14 @@ Definition cv_read_aligned_xmm_def:
   cv_read_aligned_xmm s len src = read_aligned_xmm finite_storage s len src
 End
 
+Definition cv_read_vec_def:
+  cv_read_vec s len n src = read_vec finite_storage s len n src
+End
+
+Definition cv_maskmov_def:
+  cv_maskmov a v m s = maskmov finite_storage a v m s
+End
+
 Definition cv_read_operand_def:
   cv_read_operand sz s len d = read_operand finite_storage sz s len d
 End
@@ -428,7 +452,8 @@ End
 val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_def,
                cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
-               cv_store128_def, cv_read_aligned_xmm_def, cv_read_operand_def,
+               cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
+               cv_read_operand_def,
                cv_write_operand_def, cv_write_sized_def, cv_push_def, cv_enter_frames_eq,
                cv_string_step_def, cv_execute_def, step_cv_def];
 
@@ -511,19 +536,21 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             sat8_def, sat_quad_def, pack_words_def, byte_lane_def,
                             byte_quad_def, byte_lanes_def, avg16_def, pavgw_def,
                             arithmeticTheory.ABS_DIFF_def, sad8_def, psadbw_def,
-                            minpos_aux_def, phminposuw_def, pbinop_result_def,
-                            insert_lane32_def, pshufd_def, word16_at_def, pshufw_def,
+                            minpos_aux_def, phminposuw_def, lane_mask_def, lane_def,
+                            lane_signed_def, saturate_def, lane_result_def, lanewise_def,
+                            interleave_def, narrow_def, lane_shift_def, shift_lanes_def,
+                            insert_lane_def, pbinop_bytes_def, pshufd_def, word16_at_def, pshufw_def,
                             pshufb_def, pshift_def, psrad_def,
                             ptest_flags_def, crc32c_bit_def, crc32c_bits_def, pshiftdq_def,
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,
                             pblendvb_def, pcmpd_lane_def, pcmpd_def, pwiden_byte_def,
-                            pwiden_pair_def, pwiden_def];
+                            pwiden_pair_def, pwiden_def, pbinop_result_def, pimm_result_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def];
 val () = app translate_specialised [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def];
 val () = translate cv_address_of_def;
 val () = app translate_specialised
-  [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, write_sized_def, read_operand_def,
-   write_operand_def, push_def];
+  [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, maskmov_def, write_sized_def,
+   read_operand_def, write_operand_def, push_def];
 val () = translate cv_enter_frames_def;
 val () = app translate_specialised [string_step_def, execute_with_def, step_with_def];

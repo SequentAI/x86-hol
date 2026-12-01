@@ -144,18 +144,26 @@ BINOPS = ["ADD", "OR", "ADC", "SBB", "AND", "SUB", "XOR", "CMP", "TEST"]
 PBINOPS = ["PXOR", "PADDD", "PADDQ", "PAND", "POR", "PCMPEQB", "PMULLD", "PMINUD", "PMAXUD",
            "PSUBD", "PSUBQ", "PABSD", "PHADDD", "PCMPGTQ", "PMULUDQ", "PMULDQ", "PMINSD",
            "PMAXSD", "PACKUSDW", "PACKSSDW", "PMADDWD", "PMADDUBSW", "PACKUSWB", "PSADBW",
-           "PAVGB", "PAVGW", "PADDUSB", "PSUBUSB", "PHMINPOSUW"]
+           "PAVGB", "PAVGW", "PADDUSB", "PSUBUSB", "PHMINPOSUW", "PADDB", "PADDW", "PSUBB",
+           "PSUBW", "PADDSB", "PADDSW", "PSUBSB", "PSUBSW", "PADDUSW", "PSUBUSW", "PCMPEQW",
+           "PCMPEQD", "PCMPGTB", "PCMPGTW", "PCMPGTD", "PMINUB", "PMAXUB", "PMINSW", "PMAXSW",
+           "PANDN", "PMULLW", "PMULHW", "PMULHUW", "PACKSSWB", "PUNPCKLBW", "PUNPCKLWD",
+           "PUNPCKLDQ", "PUNPCKLQDQ", "PUNPCKHBW", "PUNPCKHWD", "PUNPCKHDQ", "PUNPCKHQDQ",
+           "PSLLW", "PSLLD", "PSLLQ", "PSRLW", "PSRLD", "PSRLQ", "PSRAW", "PSRAD", "PSLLDQ",
+           "PSRLDQ", "PSHUFB", "AESIMC", "PMOVSXBW", "PMOVSXBD", "PMOVSXDQ", "PMOVZXBW",
+           "PMOVZXBD", "PMOVZXDQ", "MOVQ"]
+PIMMS = ["PSHUFD", "PSHUFLW", "PSHUFHW", "PALIGNR", "PCLMULQDQ", "AESKEYGENASSIST"]
 BT_OPS = ["BT", "BTS", "BTR", "BTC"]
 FLAG_OPS = ["CLC", "STC", "CMC", "CLD", "STD"]
 LOOPS = ["LOOP", "LOOPE", "LOOPNE", "JRCXZ"]
 STRING_OPS = ["MOVS", "CMPS", "STOS", "LODS", "SCAS"]
 KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble", "Adx",
-         "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "Pcmpd",
-         "Pshufw", "Pshift", "Pshiftdq", "AesRound", "Movx", "Bt", "BtImm", "BitScan",
+         "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
+         "PshiftImm", "AesRound", "Pcmpd", "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan",
          "Cmpxchg2", "FlagOp", "Loop"}
 
 HOL_FORMS: dict[str, set[str]] = {
-    "MovImm": {"MOV"}, "Mov": {"MOV"}, "Movx T": {"MOVSX", "MOVSXD"}, "Movx F": {"MOVZX"},
+    "MovImm": {"MOV"}, "Mov": {"MOV", "MOVNTI"}, "Movx T": {"MOVSX", "MOVSXD"}, "Movx F": {"MOVZX"},
     "Cbw": {"CBW", "CWDE", "CDQE"}, "Cwd": {"CWD", "CDQ", "CQO"}, "Lea": {"LEA"},
     "Not": {"NOT"}, "Neg": {"NEG"}, "Inc": {"INC"}, "Dec": {"DEC"},
     "Shift SHL": {"SHL"}, "Shift SHR": {"SHR"}, "Shift SAR": {"SAR"},
@@ -177,24 +185,26 @@ HOL_FORMS: dict[str, set[str]] = {
     "Cmpxchg2 F": {"CMPXCHG8B"}, "Cmpxchg2 T": {"CMPXCHG16B"}, "BitScan F": {"BSF"},
     "BitScan T": {"BSR"}, "Xlat": {"XLAT"},
     "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32"},
-    "VecLoad": {"MOVUPS", "MOVDQU", "MOVDQA"}, "VecStore": {"MOVUPS", "MOVDQU"},
-    "VecMov": {"MOVDQA"}, "Pblendvb": {"PBLENDVB"}, "Pcmpd T": {"PCMPGTD"},
-    "Pcmpd F": {"PCMPEQD"},
-    "Pwiden": {"PMOVSXBD", "PMOVZXBD", "PMOVSXDQ", "PMOVZXDQ", "PMOVSXBW", "PMOVZXBW"},
-    "Ptest": {"PTEST"}, "Pshufd": {"PSHUFD"}, "Pshufw T": {"PSHUFHW"},
-    "Pshufw F": {"PSHUFLW"}, "Pshufb": {"PSHUFB"}, "Pshift T": {"PSLLD", "PSLLQ"},
-    "Pshift F": {"PSRLD", "PSRLQ"}, "Psrad": {"PSRAD"}, "Pshiftdq T": {"PSLLDQ"},
-    "Pshiftdq F": {"PSRLDQ"}, "PxorMem": {"PXOR"},
+    "VecLoad": {"MOVUPS", "MOVDQU", "MOVDQA"}, "VecStore": {"MOVUPS", "MOVDQU", "MOVDQA", "MOVNTDQ"},
+    "VecMov": {"MOVDQA", "MOVDQU"}, "Pblendvb": {"PBLENDVB"}, "Ptest": {"PTEST"},
     "AesRound AESENC": {"AESENC"}, "AesRound AESENCLAST": {"AESENCLAST"},
-    "AesRound AESDEC": {"AESDEC"}, "AesRound AESDECLAST": {"AESDECLAST"}, "AesImc": {"AESIMC"},
-    "Pclmul": {"PCLMULQDQ"}, "AesKeygen": {"AESKEYGENASSIST"}, "Palignr": {"PALIGNR"},
-    "Pinsrq": {"PINSRQ"}, "Pextrq": {"PEXTRQ"}, "Punpcklqdq": {"PUNPCKLQDQ"},
-    "Pmovmskb": {"PMOVMSKB"}, "Movd": {"MOVD", "MOVQ"}, "MovqXmm": {"MOVQ"},
-    "Pinsrd": {"PINSRD"}, "Pextrd": {"PEXTRD"}, "MovdXmm": {"MOVD"},
+    "AesRound AESDEC": {"AESDEC"}, "AesRound AESDECLAST": {"AESDECLAST"},
+    "Pinsr": {"PINSRW", "PINSRD", "PINSRQ"}, "Pextr": {"PEXTRW", "PEXTRD", "PEXTRQ", "MOVD", "MOVQ"},
+    "MovdXmm": {"MOVD", "MOVQ"}, "Movmsk": {"PMOVMSKB"}, "Maskmov": {"MASKMOVDQU"},
     # Constructors the decoder had before tier 1, for measuring older commits.
     "MovImm64": {"MOV"}, "Movzx": {"MOVZX"}, "Movsx": {"MOVSX"}, "Movsxd": {"MOVSXD"},
     "Cdqe": {"CDQE"}, "Cqo": {"CQO"}, "Dec64": {"DEC"}, "MovbeLoad": {"MOVBE"},
     "MovbeStore": {"MOVBE"}, "JmpReg": {"JMP"}, "Rotate T": {"ROL"}, "Rotate F": {"ROR"},
+    # and before tier 2.
+    "Pcmpd T": {"PCMPGTD"}, "Pcmpd F": {"PCMPEQD"},
+    "Pwiden": {"PMOVSXBD", "PMOVZXBD", "PMOVSXDQ", "PMOVZXDQ", "PMOVSXBW", "PMOVZXBW"},
+    "Pshufd": {"PSHUFD"}, "Pshufw T": {"PSHUFHW"}, "Pshufw F": {"PSHUFLW"}, "Pshufb": {"PSHUFB"},
+    "Pshift T": {"PSLLD", "PSLLQ"}, "Pshift F": {"PSRLD", "PSRLQ"}, "Psrad": {"PSRAD"},
+    "Pshiftdq T": {"PSLLDQ"}, "Pshiftdq F": {"PSRLDQ"}, "PxorMem": {"PXOR"}, "AesImc": {"AESIMC"},
+    "Pclmul": {"PCLMULQDQ"}, "AesKeygen": {"AESKEYGENASSIST"}, "Palignr": {"PALIGNR"},
+    "Pinsrq": {"PINSRQ"}, "Pextrq": {"PEXTRQ"}, "Punpcklqdq": {"PUNPCKLQDQ"},
+    "Pmovmskb": {"PMOVMSKB"}, "Movd": {"MOVD", "MOVQ"}, "MovqXmm": {"MOVQ"},
+    "Pinsrd": {"PINSRD"}, "Pextrd": {"PEXTRD"},
 }
 for _b in BINOPS:
     HOL_FORMS[f"Binop {_b}"] = HOL_FORMS[f"BinopImm {_b}"] = {_b}
@@ -216,6 +226,9 @@ for _o in STRING_OPS:
             HOL_FORMS[f"StringOp {_o} {_size} {_rep}"] = {f"{_r}{_o}{_w}"}
 for _p in PBINOPS:
     HOL_FORMS[f"Pbinop {_p}"] = {_p} | ({"XORPS"} if _p == "PXOR" else set())
+    HOL_FORMS[f"PshiftImm {_p}"] = {_p}
+for _p in PIMMS:
+    HOL_FORMS[f"PbinopImm {_p}"] = {_p}
 
 
 def hol_key(instruction: str) -> str:

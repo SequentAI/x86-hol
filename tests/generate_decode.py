@@ -21,8 +21,8 @@ import re
 import subprocess
 import tempfile
 
-from cases import (REG8, REG16, REG32, REG64, REJECTED, REJECTED_EARLY, TRUNCATED, UNDECODED,
-                   exec_cases)
+from cases import (DECODED, REG8, REG16, REG32, REG64, REJECTED, REJECTED_EARLY, TRUNCATED,
+                   UNDECODED, exec_cases)
 
 WINDOW = 15
 CONDITIONS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
@@ -41,16 +41,22 @@ SIZES = {"b": "S8", "w": "S16", "l": "S32", "q": "S64"}
 LEGACY_PREFIXES = {0x66, 0x67, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36}
 BITS = {"S8": 8, "S16": 16, "S32": 32, "S64": 64}
 HIGH = ["ah", "ch", "dh", "bh"]
-PBINOPS = {"xorps": "PXOR", "pxor": "PXOR", "paddd": "PADDD", "paddq": "PADDQ", "pand": "PAND",
-           "por": "POR", "pcmpeqb": "PCMPEQB", "pmulld": "PMULLD", "pminud": "PMINUD",
-           "pmaxud": "PMAXUD", "psubd": "PSUBD", "psubq": "PSUBQ", "pabsd": "PABSD",
-           "phaddd": "PHADDD", "pcmpgtq": "PCMPGTQ", "pmuludq": "PMULUDQ", "pmuldq": "PMULDQ",
-           "pminsd": "PMINSD", "pmaxsd": "PMAXSD", "packusdw": "PACKUSDW",
-           "packssdw": "PACKSSDW", "pmaddwd": "PMADDWD", "pmaddubsw": "PMADDUBSW",
-           "packuswb": "PACKUSWB", "psadbw": "PSADBW", "pavgb": "PAVGB", "pavgw": "PAVGW",
-           "paddusb": "PADDUSB", "psubusb": "PSUBUSB", "phminposuw": "PHMINPOSUW"}
-PSHIFTS = {"pslld": ("T", "S32"), "psrld": ("F", "S32"), "psllq": ("T", "S64"),
-           "psrlq": ("F", "S64")}
+# The Pbinop ops by mnemonic; MOVQ, also a Pbinop, is told apart by its
+# encoding.
+PBINOPS = {"xorps": "PXOR", **{n.lower(): n for n in [
+    "PXOR", "PADDD", "PADDQ", "PAND", "POR", "PCMPEQB", "PMULLD", "PMINUD",
+    "PMAXUD", "PSUBD", "PSUBQ", "PABSD", "PHADDD", "PCMPGTQ", "PMULUDQ", "PMULDQ",
+    "PMINSD", "PMAXSD", "PACKUSDW", "PACKSSDW", "PMADDWD", "PMADDUBSW", "PACKUSWB", "PSADBW",
+    "PAVGB", "PAVGW", "PADDUSB", "PSUBUSB", "PHMINPOSUW", "PADDB", "PADDW", "PSUBB",
+    "PSUBW", "PADDSB", "PADDSW", "PSUBSB", "PSUBSW", "PADDUSW", "PSUBUSW", "PCMPEQW",
+    "PCMPEQD", "PCMPGTB", "PCMPGTW", "PCMPGTD", "PMINUB", "PMAXUB", "PMINSW", "PMAXSW",
+    "PANDN", "PMULLW", "PMULHW", "PMULHUW", "PACKSSWB", "PUNPCKLBW", "PUNPCKLWD", "PUNPCKLDQ",
+    "PUNPCKLQDQ", "PUNPCKHBW", "PUNPCKHWD", "PUNPCKHDQ", "PUNPCKHQDQ", "PSLLW", "PSLLD", "PSLLQ",
+    "PSRLW", "PSRLD", "PSRLQ", "PSRAW", "PSRAD", "PSLLDQ", "PSRLDQ", "PSHUFB",
+    "AESIMC", "PMOVSXBW", "PMOVSXBD", "PMOVSXDQ", "PMOVZXBW", "PMOVZXBD", "PMOVZXDQ"]}}
+PIMMS = {"pshufd": "PSHUFD", "pshuflw": "PSHUFLW", "pshufhw": "PSHUFHW", "palignr": "PALIGNR",
+         "pclmulqdq": "PCLMULQDQ", "aeskeygenassist": "AESKEYGENASSIST"}
+LANE_SIZES = {"b": "S8", "w": "S16", "d": "S32", "q": "S64"}
 
 
 @dataclass
@@ -150,6 +156,11 @@ def rm(text: str) -> str:
     return operand(text)[0]
 
 
+def vector_source(text: str) -> str:
+    """The rm term of an XMM register or memory operand."""
+    return f"(RmReg {xmm(text)}w)" if text.startswith("%xmm") else f"(RmMem {memory(text)})"
+
+
 def reg(text: str) -> str:
     return f"{register(text)[0]}w"
 
@@ -192,88 +203,47 @@ def instruction(d: Disassembled) -> str:
     # read as PREFETCHRST2 and PREFETCHIT0.
     if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0"):
         return "Nop"
-    if m == "movdqa" and ops[0].startswith("%xmm"):
+    if m in ("movdqa", "movdqu") and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
         return f"VecMov {xmm(ops[1])}w {xmm(ops[0])}w"
     if m in ("movups", "movdqu", "movdqa") and ops[1].startswith("%xmm"):
-        return f"VecLoad {'T' if m == 'movdqa' else 'F'} {xmm(ops[1])}w {memory(ops[0])}"
-    if m in ("movups", "movdqu"):
-        return f"VecStore {memory(ops[1])} {xmm(ops[0])}w"
-    if m == "pxor" and not ops[0].startswith("%xmm"):
-        return f"PxorMem {xmm(ops[1])}w {memory(ops[0])}"
+        return f"VecLoad {flag(m == 'movdqa')} {xmm(ops[1])}w {memory(ops[0])}"
+    if m in ("movups", "movdqu", "movdqa", "movntdq"):
+        return f"VecStore {flag(m in ('movdqa', 'movntdq'))} {memory(ops[1])} {xmm(ops[0])}w"
+    if m in ("movntil", "movntiq"):
+        number_, size = register(ops[0])
+        return f"Mov {size} (RmMem {memory(ops[1])}) (RmReg {number_}w)"
+    if m in ("movd", "movq") and any(o.startswith("%xmm") for o in ops):
+        size = "S32" if m == "movd" else "S64"
+        n = prefix_length(d.raw)
+        f3_load = 0xF3 in d.raw[:n] and d.raw[n + 1] == 0x7E  # F3 0F 7E: MOVQ xmm, xmm/m64
+        if ops[0].startswith("%xmm") and ops[1].startswith("%xmm") or f3_load:
+            return f"Pbinop MOVQ {xmm(ops[1])}w {vector_source(ops[0])}"
+        if ops[1].startswith("%xmm"):
+            return f"MovdXmm {size} {xmm(ops[1])}w {rm(ops[0])}"
+        return f"Pextr {size} {rm(ops[1])} {xmm(ops[0])}w 0x0w"
+    if m == "pblendvb":
+        if ops[0] != "%xmm0":
+            raise ValueError(f"unexpected pblendvb mask {ops[0]}")
+        return f"Pblendvb {xmm(ops[2])}w {vector_source(ops[1])}"
+    if m in PBINOPS and len(ops) == 2 and ops[0].startswith("$"):
+        return f"PshiftImm {PBINOPS[m]} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
     if m in PBINOPS:
-        return f"Pbinop {PBINOPS[m]} {xmm(ops[1])}w {xmm(ops[0])}w"
+        return f"Pbinop {PBINOPS[m]} {xmm(ops[1])}w {vector_source(ops[0])}"
+    if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
+        return f"AesRound {m.upper()} {xmm(ops[1])}w {vector_source(ops[0])}"
     if m == "ptest":
-        return f"Ptest {xmm(ops[1])}w {xmm(ops[0])}w"
-    if m == "pshufd":
-        return f"Pshufd {xmm(ops[2])}w {xmm(ops[1])}w 0x{number(ops[0]):x}w"
-    if m in ("pshuflw", "pshufhw"):
-        return (f"Pshufw {'T' if m == 'pshufhw' else 'F'} {xmm(ops[2])}w {xmm(ops[1])}w "
-                f"0x{number(ops[0]):x}w")
-    if m == "aesimc":
-        return f"AesImc {xmm(ops[1])}w {xmm(ops[0])}w"
-    if m in ("pblendvb", "pcmpgtd", "pcmpeqd", "pshufb", "aesenc", "aesenclast", "aesdec", "aesdeclast"):
-        if m == "pblendvb":
-            if ops[0] != "%xmm0":
-                raise ValueError(f"unexpected pblendvb mask {ops[0]}")
-            ops = ops[1:]
-        src = f"(RmReg {xmm(ops[0])}w)" if ops[0].startswith("%xmm") else f"(RmMem {memory(ops[0])})"
-        instr = {"pblendvb": "Pblendvb", "pcmpgtd": "Pcmpd T", "pcmpeqd": "Pcmpd F",
-                 "pshufb": "Pshufb"}.get(m, f"AesRound {m.upper()}")
-        return f"{instr} {xmm(ops[1])}w {src}"
-    if m in ("pmovzxbd", "pmovsxbd", "pmovzxdq", "pmovsxdq", "pmovzxbw", "pmovsxbw"):
-        sign_extend = "T" if m.startswith("pmovsx") else "F"
-        size = {"bd": "S32", "bw": "S16", "dq": "S64"}[m[-2:]]
-        return f"Pwiden {sign_extend} {size} {xmm(ops[1])}w {memory(ops[0])}"
-    if m in ("pslldq", "psrldq"):
-        return f"Pshiftdq {'T' if m == 'pslldq' else 'F'} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
-    if m == "pinsrq":
-        src, size = operand(ops[1])
-        if size not in (None, "S64"):
-            raise ValueError(f"unexpected pinsrq source {ops[1]}")
-        return f"Pinsrq {xmm(ops[2])}w {src} 0x{number(ops[0]):x}w"
-    if m == "pextrq":
-        dst, size = operand(ops[2])
-        if size not in (None, "S64"):
-            raise ValueError(f"unexpected pextrq destination {ops[2]}")
-        return f"Pextrq {dst} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
-    if m in ("pinsrd", "pextrd"):
-        scalar = ops[1] if m == "pinsrd" else ops[2]
-        rm, size = operand(scalar)
-        if size not in (None, "S32"):
-            raise ValueError(f"unexpected {m} operand {scalar}")
-        if m == "pinsrd":
-            return f"Pinsrd {xmm(ops[2])}w {rm} 0x{number(ops[0]):x}w"
-        return f"Pextrd {rm} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
-    if m == "movd" and ops[1].startswith("%xmm"):
-        rm, size = operand(ops[0])
-        if size not in (None, "S32"):
-            raise ValueError(f"unexpected movd source {ops[0]}")
-        return f"MovdXmm {xmm(ops[1])}w {rm}"
-    if m == "punpcklqdq":
-        return f"Punpcklqdq {xmm(ops[1])}w {xmm(ops[0])}w"
-    if m in ("pclmulqdq", "aeskeygenassist", "palignr"):
-        instr = {"pclmulqdq": "Pclmul", "aeskeygenassist": "AesKeygen", "palignr": "Palignr"}[m]
-        return f"{instr} {xmm(ops[2])}w {xmm(ops[1])}w 0x{number(ops[0]):x}w"
-    if m == "movq" and ops[1].startswith("%xmm"):
-        reg, size = register(ops[0])
-        if size != "S64":
-            raise ValueError(f"unexpected movq source {ops[0]}")
-        return f"MovqXmm {xmm(ops[1])}w {reg}w"
-    if m in PSHIFTS:
-        left, size = PSHIFTS[m]
-        return f"Pshift {left} {size} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
-    if m == "psrad":
-        return f"Psrad {xmm(ops[1])}w 0x{number(ops[0]):x}w"
+        return f"Ptest {xmm(ops[1])}w {vector_source(ops[0])}"
+    if m in PIMMS:
+        return f"PbinopImm {PIMMS[m]} {xmm(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
+    if m[:-1] in ("pinsr", "pextr") and m[-1] in LANE_SIZES:
+        size = LANE_SIZES[m[-1]]
+        if m.startswith("pinsr"):
+            return f"Pinsr {size} {xmm(ops[2])}w {rm(ops[1])} 0x{number(ops[0]):x}w"
+        return f"Pextr {size} {rm(ops[2])} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
     if m == "pmovmskb":
-        reg, size = register(ops[1])
-        if size != "S32":
-            raise ValueError(f"unexpected pmovmskb destination {ops[1]}")
-        return f"Pmovmskb {reg}w {xmm(ops[0])}w"
-    if m in ("movd", "movq") and ops[0].startswith("%xmm"):
-        reg, size = register(ops[1])
-        if size != {"movd": "S32", "movq": "S64"}[m]:
-            raise ValueError(f"unexpected {m} destination {ops[1]}")
-        return f"Movd {size} {reg}w {xmm(ops[0])}w"
+        return f"Movmsk {reg(ops[1])} {xmm(ops[0])}w"
+    if m == "maskmovdqu":
+        return f"Maskmov {flag(d.addr32)} {xmm(ops[1])}w {xmm(ops[0])}w"
     return integer_instruction(d)
 
 
@@ -494,6 +464,8 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
     for case in exec_cases():
         if case.single:
             singles.setdefault(case.code, case.name)
+    for name, code in DECODED.items():
+        singles.setdefault(code, name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}
     rejected = {f"r{i}": (name, code) for i, (name, code) in enumerate(REJECTED.items())}
     undecoded = {f"u{i}": (name, code) for i, (name, code) in enumerate(UNDECODED.items())}

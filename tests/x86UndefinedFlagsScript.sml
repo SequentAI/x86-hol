@@ -323,69 +323,34 @@ Proof
   rw[execute_with_def, AllCaseEqs()] >> imp_res_tac write_operand_flags
 QED
 
-Theorem shuffle_shift_flags_unchanged:
-  (execute_with ops cpu u (VecMov d x) len s = Next t ∨
-   execute_with ops cpu u (Pshufw high d x imm) len s = Next t ∨
-   execute_with ops cpu u (Pshufb d src) len s = Next t ∨
-   execute_with ops cpu u (Pshift left sz x imm) len s = Next t ∨
-   execute_with ops cpu u (Psrad x imm) len s = Next t) ⇒ t.flags = s.flags
+Triviality next_rip_next:
+  next_rip len r = Next t ⇔ ∃u. r = Next u ∧ t = u with rip := u.rip + n2w len
 Proof
-  rw[execute_with_def, write_xmm_def] >>
-  gvs[AllCaseEqs(), write_xmm_def]
+  Cases_on `r` >> simp[next_rip_def] >> metis_tac[]
 QED
 
-Theorem aes_flags_unchanged:
-  (execute_with ops cpu u (AesRound op d src) len s = Next t ∨
-   execute_with ops cpu u (AesImc d x) len s = Next t ∨
-   execute_with ops cpu u (PxorMem d a) len s = Next t) ⇒ t.flags = s.flags
-Proof
-  rw[execute_with_def, write_xmm_def] >>
-  gvs[AllCaseEqs(), write_xmm_def]
-QED
-
-Theorem clmul_flags_unchanged:
-  (execute_with ops cpu u (Pclmul d x imm) len s = Next t ∨
-   execute_with ops cpu u (Pshiftdq left x imm) len s = Next t ∨
-   execute_with ops cpu u (MovqXmm x r) len s = Next t ∨
-   execute_with ops cpu u (AesKeygen d x imm) len s = Next t ∨
-   execute_with ops cpu u (Palignr d x imm) len s = Next t) ⇒ t.flags = s.flags
-Proof
-  rw[execute_with_def, write_xmm_def] >> simp[]
-QED
-
-Theorem qword_lane_flags_unchanged:
-  (execute_with ops cpu u (Pinsrq x src imm) len s = Next t ∨
-   execute_with ops cpu u (Pextrq dst x imm) len s = Next t ∨
-   execute_with ops cpu u (Punpcklqdq x y) len s = Next t) ⇒ t.flags = s.flags
+(* The vector instructions other than PTEST leave the flags as they were. *)
+Theorem vector_flags_unchanged:
+  (execute_with ops cpu u (VecLoad aligned x a) len s = Next t ∨
+   execute_with ops cpu u (VecStore aligned a x) len s = Next t ∨
+   execute_with ops cpu u (VecMov d x) len s = Next t ∨
+   execute_with ops cpu u (Pbinop op d src) len s = Next t ∨
+   execute_with ops cpu u (PbinopImm iop d src imm) len s = Next t ∨
+   execute_with ops cpu u (PshiftImm op x imm) len s = Next t ∨
+   execute_with ops cpu u (Pblendvb d src) len s = Next t ∨
+   execute_with ops cpu u (AesRound aop d src) len s = Next t ∨
+   execute_with ops cpu u (Pinsr sz x src imm) len s = Next t ∨
+   execute_with ops cpu u (Pextr sz dst x imm) len s = Next t ∨
+   execute_with ops cpu u (MovdXmm sz x src) len s = Next t ∨
+   execute_with ops cpu u (Movmsk r x) len s = Next t ∨
+   execute_with ops cpu u (Maskmov a32 x m) len s = Next t) ⇒ t.flags = s.flags
 Proof
   rw[execute_with_def, LET_THM] >>
-  gvs[AllCaseEqs(), write_xmm_def, next_rip_def] >>
-  Cases_on `dst` >>
-  gvs[write_operand_def, write_sized_def, write_reg_def, store_def, next_rip_def] >>
-  Cases_on `access_ok ops Write (size_bytes S64) s (address_of ops s len a)` >>
-  gvs[next_rip_def, write_bytes_fields]
-QED
-
-Theorem dword_lane_flags_unchanged:
-  (execute_with ops cpu u (Pinsrd x src imm) len s = Next t ∨
-   execute_with ops cpu u (Pextrd dst x imm) len s = Next t ∨
-   execute_with ops cpu u (MovdXmm x src) len s = Next t) ⇒ t.flags = s.flags
-Proof
-  rw[execute_with_def, LET_THM] >>
-  gvs[AllCaseEqs(), write_xmm_def, next_rip_def] >>
-  Cases_on `dst` >>
-  gvs[write_operand_def, write_sized_def, write_reg_def, store_def, next_rip_def] >>
-  Cases_on `access_ok ops Write (size_bytes S32) s (address_of ops s len a)` >>
-  gvs[next_rip_def, write_bytes_fields]
-QED
-
-Theorem blend_compare_widen_flags_unchanged:
-  (execute_with ops cpu u (Pblendvb d src) len s = Next t ∨
-   execute_with ops cpu u (Pcmpd gt d src) len s = Next t ∨
-   execute_with ops cpu u (Pwiden signed sz d a) len s = Next t) ⇒ t.flags = s.flags
-Proof
-  rw[execute_with_def] >>
-  gvs[AllCaseEqs(), write_xmm_def]
+  gvs[AllCaseEqs(), next_rip_next, maskmov_def, write_xmm_def, write_reg_def] >>
+  TRY (Cases_on `dst`) >>
+  gvs[write_operand_def, store_def, store128_def, write_sized_def, write_reg_def, next_rip_next,
+      AllCaseEqs(), write_bytes_fields] >>
+  rw[] >> gvs[write_bytes_fields]
 QED
 
 (* Each instruction depends on u through the flags it leaves undefined
@@ -519,19 +484,14 @@ Proof
   simp[execute_with_def] >> CASE_TAC >> strip_tac >> gvs[write_reg_def]
 QED
 
-Theorem pbinop_flags_unchanged:
-  execute_with ops cpu u (Pbinop op d x) len s = Next t ⇒ t.flags = s.flags
-Proof
-  rw[execute_with_def] >> simp[write_xmm_def]
-QED
-
 Theorem ptest_flags_defined:
-  execute_with ops cpu u (Ptest d x) len s = Next t ⇒
-  t.flags = <| CF := (¬read_xmm ops s d && read_xmm ops s x = 0w);
-               PF := F; AF := F; ZF := (read_xmm ops s d && read_xmm ops s x = 0w);
-               SF := F; OF := F |>
+  execute_with ops cpu u (Ptest d src) len s = Next t ⇒
+  ∃v. read_aligned_xmm ops s len src = Next v ∧
+      t.flags = <| CF := (¬read_xmm ops s d && v = 0w);
+                   PF := F; AF := F; ZF := (read_xmm ops s d && v = 0w);
+                   SF := F; OF := F |>
 Proof
-  rw[execute_with_def] >> simp[ptest_flags_def]
+  rw[execute_with_def, AllCaseEqs()] >> gvs[ptest_flags_def]
 QED
 
 Theorem rotate_ignores_undefined_cf:
