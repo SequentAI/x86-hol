@@ -152,7 +152,10 @@ PBINOPS = ["PXOR", "PADDD", "PADDQ", "PAND", "POR", "PCMPEQB", "PMULLD", "PMINUD
            "PSLLW", "PSLLD", "PSLLQ", "PSRLW", "PSRLD", "PSRLQ", "PSRAW", "PSRAD", "PSLLDQ",
            "PSRLDQ", "PSHUFB", "AESIMC", "PMOVSXBW", "PMOVSXBD", "PMOVSXDQ", "PMOVZXBW",
            "PMOVZXBD", "PMOVZXDQ", "MOVQ", "MOVSS", "MOVSD", "MOVHLPS", "MOVLHPS", "MOVDDUP",
-           "MOVSLDUP", "MOVSHDUP"]
+           "MOVSLDUP", "MOVSHDUP", "PABSB", "PABSW", "PSIGNB", "PSIGNW", "PSIGND", "PMULHRSW",
+           "PHADDW", "PHADDSW", "PHSUBW", "PHSUBD", "PHSUBSW", "PCMPEQQ", "PMINSB", "PMAXSB",
+           "PMINUW", "PMAXUW", "PMOVSXBQ", "PMOVSXWD", "PMOVSXWQ", "PMOVZXBQ", "PMOVZXWD",
+           "PMOVZXWQ"]
 # XED's classes of a Pbinop op other than its own name: the PS and PD forms
 # of the bitwise ops and unpacks, and MOVSD's.
 PBINOP_CLASSES = {"PXOR": {"PXOR", "XORPS", "XORPD"}, "PAND": {"PAND", "ANDPS", "ANDPD"},
@@ -161,7 +164,7 @@ PBINOP_CLASSES = {"PXOR": {"PXOR", "XORPS", "XORPD"}, "PAND": {"PAND", "ANDPS", 
                   "PUNPCKLQDQ": {"PUNPCKLQDQ", "UNPCKLPD"}, "PUNPCKHQDQ": {"PUNPCKHQDQ", "UNPCKHPD"},
                   "MOVSD": {"MOVSD_XMM"}}
 PIMMS = ["PSHUFD", "PSHUFLW", "PSHUFHW", "PALIGNR", "PCLMULQDQ", "AESKEYGENASSIST", "SHUFPS",
-         "SHUFPD"]
+         "SHUFPD", "BLENDPS", "BLENDPD", "PBLENDW", "MPSADBW", "INSERTPS"]
 BT_OPS = ["BT", "BTS", "BTR", "BTC"]
 FLAG_OPS = ["CLC", "STC", "CMC", "CLD", "STD"]
 LOOPS = ["LOOP", "LOOPE", "LOOPNE", "JRCXZ"]
@@ -170,6 +173,9 @@ KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble"
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
          "PshiftImm", "AesRound", "Pcmpd", "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan",
          "Cmpxchg2", "FlagOp", "Loop"}
+
+# Constructors keyed by a lane size where they have one.
+SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb"}
 
 HOL_FORMS: dict[str, set[str]] = {
     "MovImm": {"MOV"}, "Mov": {"MOV", "MOVNTI"}, "Movx T": {"MOVSX", "MOVSXD"}, "Movx F": {"MOVZX"},
@@ -195,21 +201,28 @@ HOL_FORMS: dict[str, set[str]] = {
     "BitScan T": {"BSR"}, "Xlat": {"XLAT"},
     "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32", "PREFETCHNTA", "PREFETCHT0", "PREFETCHT1",
             "PREFETCHT2"},
-    "VecLoad": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "LDDQU"},
+    "VecLoad": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "LDDQU", "MOVNTDQA"},
     "VecStore": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "MOVNTPS", "MOVNTPD",
                  "MOVNTDQ"},
-    "VecMov": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQA", "MOVDQU"}, "Pblendvb": {"PBLENDVB"}, "Ptest": {"PTEST"},
+    "VecMov": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQA", "MOVDQU"}, "Ptest": {"PTEST"},
     "AesRound AESENC": {"AESENC"}, "AesRound AESENCLAST": {"AESENCLAST"},
     "AesRound AESDEC": {"AESDEC"}, "AesRound AESDECLAST": {"AESDECLAST"},
-    "Pinsr": {"PINSRW", "PINSRD", "PINSRQ", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
-    "Pextr": {"PEXTRW", "PEXTRD", "PEXTRQ", "MOVD", "MOVQ", "MOVSS", "MOVSD_XMM", "MOVLPS",
-              "MOVLPD", "MOVHPS", "MOVHPD"},
-    "MovdXmm": {"MOVD", "MOVQ", "MOVSS", "MOVSD_XMM"}, "Movmsk": {"PMOVMSKB", "MOVMSKPS", "MOVMSKPD"}, "Maskmov": {"MASKMOVDQU"},
+    # Keyed by their lane size.
+    "Pinsr S8": {"PINSRB"}, "Pinsr S16": {"PINSRW"}, "Pinsr S32": {"PINSRD"},
+    "Pinsr S64": {"PINSRQ", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
+    "Pextr S8": {"PEXTRB"}, "Pextr S16": {"PEXTRW", "PEXTRW_SSE4"},
+    "Pextr S32": {"PEXTRD", "MOVD", "MOVSS", "EXTRACTPS"},
+    "Pextr S64": {"PEXTRQ", "MOVQ", "MOVSD_XMM", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
+    "MovdXmm S32": {"MOVD", "MOVSS"}, "MovdXmm S64": {"MOVQ", "MOVSD_XMM"},
+    "Movmsk S8": {"PMOVMSKB"}, "Movmsk S32": {"MOVMSKPS"}, "Movmsk S64": {"MOVMSKPD"},
+    "Pblendvb S8": {"PBLENDVB"}, "Pblendvb S32": {"BLENDVPS"}, "Pblendvb S64": {"BLENDVPD"}, "Maskmov": {"MASKMOVDQU"},
     # Constructors the decoder had before tier 1, for measuring older commits.
     "MovImm64": {"MOV"}, "Movzx": {"MOVZX"}, "Movsx": {"MOVSX"}, "Movsxd": {"MOVSXD"},
     "Cdqe": {"CDQE"}, "Cqo": {"CQO"}, "Dec64": {"DEC"}, "MovbeLoad": {"MOVBE"},
     "MovbeStore": {"MOVBE"}, "JmpReg": {"JMP"}, "Rotate T": {"ROL"}, "Rotate F": {"ROR"},
-    # and before tier 2.
+    # and before tier 2, and before their lane sizes.
+    "Pinsr": {"PINSRW", "PINSRD", "PINSRQ"}, "Pextr": {"PEXTRW", "PEXTRD", "PEXTRQ", "MOVD", "MOVQ"},
+    "MovdXmm": {"MOVD", "MOVQ"}, "Movmsk": {"PMOVMSKB"}, "Pblendvb": {"PBLENDVB"},
     "Pcmpd T": {"PCMPGTD"}, "Pcmpd F": {"PCMPEQD"},
     "Pwiden": {"PMOVSXBD", "PMOVZXBD", "PMOVSXDQ", "PMOVZXDQ", "PMOVSXBW", "PMOVZXBW"},
     "Pshufd": {"PSHUFD"}, "Pshufw T": {"PSHUFHW"}, "Pshufw F": {"PSHUFLW"}, "Pshufb": {"PSHUFB"},
@@ -251,7 +264,9 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:4])
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
-    return " ".join(words[:2]) if words[0] in KEYED else words[0]
+    if words[0] in KEYED or words[0] in SIZED and words[1] in ("S8", "S16", "S32", "S64"):
+        return " ".join(words[:2])
+    return words[0]
 
 
 # ---------------------------------------------------------------------------
