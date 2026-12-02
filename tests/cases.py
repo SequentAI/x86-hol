@@ -20,6 +20,7 @@ SENTINEL = CODE_BASE + 0x1F0
 STACK_END = STACK_BASE + 0x1000
 DATA_SIZE = 256
 STACK_WINDOW = 128  # bytes below STACK_END the harnesses report
+MXCSR_RESET = 0x1F80
 FLAG_BITS = (0, 2, 4, 6, 7, 11)  # CF PF AF ZF SF OF
 FLAG_MASK = sum(1 << b for b in FLAG_BITS)
 # Outcomes compare DF too; cases start with DF clear.
@@ -700,6 +701,7 @@ class ExecCase:
     expected_reg: tuple[int, int] | None = None  # register number, value
     expected_xmm: tuple[int, int] | None = None  # register number, value
     expected_data: tuple[int, bytes] | None = None  # DATA_BASE offset, bytes
+    mxcsr: int = MXCSR_RESET
 
 
 class CaseBuilder:

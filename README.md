@@ -7,11 +7,18 @@ SIMD and cryptographic instructions, and rejects unsupported encodings.
 
 `x86Isa` defines instruction decoding and execution over a storage
 interface. Its state includes general-purpose and XMM registers, the
-instruction pointer, six boolean status flags, the direction flag, and byte-addressed memory
-with read, write and execute permissions. Each step takes its undefined
+instruction pointer, six boolean status flags, the direction flag, MXCSR,
+and byte-addressed memory with read, write and execute permissions.
+Each step takes its undefined
 flag values from an indexed stream. A REP string instruction does one
 iteration per step, decrementing RCX and leaving the instruction pointer
 on itself until it finishes.
+
+The SSE floating-point subset includes LDMXCSR/STMXCSR, scalar and
+packed comparisons, and scalar and packed minimum and maximum. The
+model applies denormals-are-zero and preserves sticky exception flags.
+Floating-point computation returns `Fault Unsupported` when any MXCSR
+exception mask is clear.
 
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, and 16-bit BSWAP. A proof
@@ -54,9 +61,11 @@ CI uses the `llvm-tools` component of Rust 1.99.1.
 ```sh
 python3 tests/generate_decode.py --check
 python3 tests/generate_exec.py --check
+python3 tests/generate_exec.py --fp --check
 ```
 
-Omit `--check` to regenerate the case theories.
+Omit `--check` to regenerate the case theories. `--fp` requires native
+x86-64 execution and checks the separate `x86FpCases` theory.
 
 ## Coverage
 

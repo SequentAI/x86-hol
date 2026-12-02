@@ -3,8 +3,10 @@
    (instruction set reference). The decoder recognizes the supported forms.
    Other encodings are rejected. *)
 Theory x86Isa
-Ancestors words list alist arithmetic x86Aes
-Libs wordsLib
+Ancestors words list alist arithmetic x86Aes x86Fp binary_ieee machine_ieee
+Libs wordsLib numLib
+
+val () = numLib.temp_prefer_num ();
 
 Datatype:
   perm = <| read : bool; write : bool; execute : bool |>
@@ -22,6 +24,7 @@ Datatype:
     rip : word64;
     flags : eflags;
     df : bool;
+    mxcsr : word32;
     mem : 'm;
     perms : 'p
   |>
@@ -176,6 +179,14 @@ Datatype:
   rm = RmReg word4 | RmHigh word2 | RmMem address
 End
 
+Datatype:
+  fp_format = PS | PD | SS | SD
+End
+
+Datatype:
+  fp_op = FpMin | FpMax | FpCmp word8
+End
+
 (* Instructions take the destination first. A size is the operand size:
    S8 for byte forms, S16 with a 66 prefix, S64 with REX.W, S32 otherwise
    (S64 by default for stack and branch operands). Immediates are held
@@ -250,6 +261,10 @@ Datatype:
   | StringOp strop size rep bool        (* A4..A7, AA..AF *)
   | Nop                                 (* 90, F3 90, the hint NOPs 0F 0D, 0F 18..1F /r and
                                            the prefetches 0F 18 /0..3 *)
+  | Ldmxcsr address
+  | Stmxcsr address
+  | FpBinary fp_format fp_op word4 rm
+  | Comis bool bool word4 rm
   | VecLoad bool word4 address          (* (66) 0F 10, F3 0F 6F /r: MOVUPS, MOVUPD, MOVDQU
                                            xmm, m128; F2 0F F0 /r: LDDQU; (66) 0F 28,
                                            66 0F 6F, 66 0F 38 2A /r: MOVAPS, MOVAPD, MOVDQA,
@@ -614,11 +629,24 @@ Definition decode_sse_def:
   decode_sse p rex a32 (b::rest) =
     let bits = (word_bit 2 rex, word_bit 1 rex, word_bit 0 rex, a32);
         sz = if word_bit 3 rex then S64 else S32;
-        ps = (p = 0w ∨ p = 0x66w)
+        ps = (p = 0w ∨ p = 0x66w);
+        fp = if p = 0w then PS else if p = 0x66w then PD else if p = 0xF3w then SS else SD
     in
       if IS_SOME (pbinop_opcode p b) then
         (case decode_modrm bits rest of
            Decoded (d, src) n => Decoded (Pbinop (THE (pbinop_opcode p b)) d src) (2 + n)
+         | other => unmatched other)
+      else if b = 0xC2w then
+        (case modrm_imm bits 1 rest of
+           Decoded (d, src, imm) n => Decoded (FpBinary fp (FpCmp (w2w imm)) d src) (2 + n)
+         | other => unmatched other)
+      else if b = 0x5Dw ∨ b = 0x5Fw then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n => Decoded (FpBinary fp (if b = 0x5Dw then FpMin else FpMax) d src) (2 + n)
+         | other => unmatched other)
+      else if ps ∧ (b = 0x2Ew ∨ b = 0x2Fw) then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n => Decoded (Comis (p = 0x66w) (word_bit 0 b) d src) (2 + n)
          | other => unmatched other)
       else if b = 0x70w ∧ p ≠ 0w then
         (case modrm_imm bits 1 rest of
@@ -811,6 +839,15 @@ Definition decode_0f_def:
                else case modrm_imm bits 0 rest of
                       Decoded _ n => Decoded Nop (2 + n)
                     | other => unmatched other)
+      else if b = 0xAEw ∧ ¬pf.opsize ∧ pf.rep = 0w then
+        (case reg_field rest of
+           NONE => Truncated
+         | SOME d =>
+             if d ≠ 2w ∧ d ≠ 3w then Rejected
+             else case decode_modrm bits rest of
+                    Decoded (_, RmMem a) n =>
+                      Decoded (if d = 2w then Ldmxcsr a else Stmxcsr a) (2 + n)
+                  | other => unmatched other)
       else if b && 0xF0w = 0x40w then
         (case modrm_imm bits 0 rest of
            Decoded (reg, rm, _) n => Decoded (Cmov (w2w b) sz reg rm) (2 + n)
@@ -2932,6 +2969,72 @@ Definition bt_result_def:
       case op of BT => a | BTS => a ‖ m | BTR => a && ¬m | BTC => a ⊕ m
 End
 
+Definition fp_daz_def:
+  fp_daz (mxcsr:word32) subnormal (x:'a word) =
+    if word_bit 6 mxcsr ∧ subnormal then x && INT_MINw else x
+End
+
+Definition fp_order_def:
+  fp_order signalling a b =
+    let order = float_compare a b;
+        flags = if order = UN then
+                  if signalling ∨ float_is_signalling a ∨ float_is_signalling b
+                  then 1w else 0w
+                else if float_is_subnormal a ∨ float_is_subnormal b then 2w else 0w
+    in (order, flags:word32)
+End
+
+Definition fp_operands_def:
+  fp_operands wide mxcsr signalling (x:word64) (y:word64) =
+    if wide then
+      let a = fp_daz mxcsr (float_is_subnormal (fp64_to_float x)) x;
+          b = fp_daz mxcsr (float_is_subnormal (fp64_to_float y)) y;
+          (order, flags) = fp_order signalling (fp64_to_float a) (fp64_to_float b)
+      in (order, flags, a, b)
+    else
+      let a = fp_daz mxcsr (float_is_subnormal (fp32_to_float (w2w x))) (w2w x);
+          b = fp_daz mxcsr (float_is_subnormal (fp32_to_float (w2w y))) (w2w y);
+          (order, flags) = fp_order signalling (fp32_to_float a) (fp32_to_float b)
+      in (order, flags, w2w a, w2w b)
+End
+
+Definition fp_relation_def:
+  fp_relation (imm:word8) order ⇔
+    if imm = 0w then order = EQ
+    else if imm = 1w then order = LT
+    else if imm = 2w then order = LT ∨ order = EQ
+    else if imm = 3w then order = UN
+    else if imm = 4w then order ≠ EQ
+    else if imm = 5w then order ≠ LT
+    else if imm = 6w then order ≠ LT ∧ order ≠ EQ
+    else order ≠ UN
+End
+
+Definition fp_lane_def:
+  fp_lane wide op mxcsr x y =
+    let signalling = (case op of FpCmp imm => imm = 1w ∨ imm = 2w ∨ imm = 5w ∨ imm = 6w
+                               | _ => T);
+        (order, flags, a, b) = fp_operands wide mxcsr signalling x y;
+        result = case op of
+                   FpMin => if order = LT then a else b
+                 | FpMax => if order = GT then a else b
+                 | FpCmp imm => if fp_relation imm order then -1w else 0w
+    in (result, flags)
+End
+
+Definition fp_lanes_def:
+  fp_lanes 0 wide op mxcsr a b = (a, 0w) ∧
+  fp_lanes (SUC n) wide op mxcsr a b =
+    let bits = if wide then 64 else 32;
+        (result, flags) = fp_lanes n wide op mxcsr a b;
+        (v, raised) = fp_lane wide op mxcsr (w2w (lane bits n a)) (w2w (lane bits n b))
+    in (insert_lane bits n result (w2w v), flags ‖ raised)
+End
+
+Definition fp_masked_def:
+  fp_masked (mxcsr:word32) ⇔ mxcsr && 0x1F80w = 0x1F80w
+End
+
 (* One instruction of len bytes at s.rip. Operand addresses are computed in
    s, before RIP moves past the instruction. Results the SDM leaves
    undefined are selected by the run's x86_cpu parameter. *)
@@ -3380,6 +3483,37 @@ Definition execute_with_def:
                in
                  Next (if stop then t with rip := s.rip + n2w len else t)) ∧
   execute_with ops cpu u Nop len s = Next (s with rip := s.rip + n2w len) ∧
+  execute_with ops cpu u (Ldmxcsr a) len s =
+    (case load ops 4 (address_of ops s len a) s of
+       NONE => Fault Load
+     | SOME v =>
+         if v >>> 16 ≠ 0w then Fault Unsupported
+         else Next (s with <| mxcsr := w2w v; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (Stmxcsr a) len s =
+    next_rip len (store ops 4 (address_of ops s len a) (w2w (s.mxcsr && 0xFFFFw)) s) ∧
+  execute_with ops cpu u (FpBinary fmt op d src) len s =
+    (if ¬fp_masked s.mxcsr ∨ (case op of FpCmp imm => 7w <₊ imm | _ => F)
+     then Fault Unsupported
+     else
+       let wide = (fmt = PD ∨ fmt = SD); scalar = (fmt = SS ∨ fmt = SD);
+           bytes = if wide then 8 else 4 in
+       case read_vec ops s len (if scalar then bytes else 16) src of
+         Fault k => Fault k
+       | Next v =>
+           let (r, flags) = fp_lanes (if scalar then 1 else 16 DIV bytes) wide op s.mxcsr
+                                     (read_xmm ops s d) v in
+           Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ flags; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (Comis wide signalling d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       case read_vec ops s len (if wide then 8 else 4) src of
+         Fault k => Fault k
+       | Next v =>
+           let (order, raised, _, _) =
+                 fp_operands wide s.mxcsr signalling (w2w (read_xmm ops s d)) (w2w v);
+               flags = <| CF := (order = LT ∨ order = UN); PF := (order = UN); AF := F;
+                          ZF := (order = EQ ∨ order = UN); SF := F; OF := F |> in
+           Next (s with <| flags := flags; mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (VecLoad aligned x a) len s =
     (let addr = address_of ops s len a in
        if aligned ∧ addr && 15w ≠ 0w then Fault Alignment

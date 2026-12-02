@@ -23,6 +23,7 @@ import tempfile
 
 from cases import (DECODED, REG8, REG16, REG32, REG64, REJECTED, REJECTED_EARLY, TRUNCATED,
                    UNDECODED, exec_cases)
+from fp_cases import fp_cases
 
 WINDOW = 15
 CONDITIONS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
@@ -71,6 +72,8 @@ VECTOR_MOVES = ("movups", "movupd", "movaps", "movapd", "movdqu", "movdqa", "ldd
                 "movntpd", "movntdq", "movntdqa")
 ALIGNED_MOVES = ("movaps", "movapd", "movdqa", "movntps", "movntpd", "movntdq", "movntdqa")
 BLENDV = {"pblendvb": "S8", "blendvps": "S32", "blendvpd": "S64"}
+FP_FORMATS = ("ps", "pd", "ss", "sd")
+CMP_PREDICATES = ("eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord")
 LANE_SIZES = {"b": "S8", "w": "S16", "d": "S32", "q": "S64"}
 
 
@@ -256,6 +259,20 @@ def instruction(d: Disassembled) -> str:
         lsz = "NONE" if "pcmpi" in m else "(SOME S64)" if m.endswith("q") else "(SOME S32)"
         index = "T" if m.rstrip("q").endswith("i") else "F"
         return f"Pcmpstr {lsz} {index} {xmm(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
+    if m in ("ldmxcsr", "stmxcsr"):
+        return f"{m.capitalize()} {memory(ops[0])}"
+    if m[:-1] in ("comis", "ucomis") and m[-1] in ("s", "d"):
+        return f"Comis {flag(m.endswith('d'))} {flag(m.startswith('c'))} {xmm(ops[1])}w {vector_source(ops[0])}"
+    if m[-2:] in FP_FORMATS:
+        fmt = m[-2:].upper()
+        if m[:-2] in ("min", "max"):
+            return f"FpBinary {fmt} Fp{m[:-2].capitalize()} {xmm(ops[1])}w {vector_source(ops[0])}"
+        if m.startswith("cmp"):
+            if len(ops) == 3:
+                imm, src, dst = number(ops[0]), ops[1], ops[2]
+            else:
+                imm, src, dst = CMP_PREDICATES.index(m[3:-2]), ops[0], ops[1]
+            return f"FpBinary {fmt} (FpCmp 0x{imm:x}w) {xmm(dst)}w {vector_source(src)}"
     if m == "extractps":
         return f"Pextr S32 {rm(ops[2])} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
     if m in PBINOPS and len(ops) == 2 and ops[0].startswith("$"):
@@ -500,6 +517,9 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
             singles.setdefault(case.code, case.name)
     for name, code in DECODED.items():
         singles.setdefault(code, name)
+    for case in fp_cases():
+        if case.single:
+            singles.setdefault(case.code, case.name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}
     rejected = {f"r{i}": (name, code) for i, (name, code) in enumerate(REJECTED.items())}
     undecoded = {f"u{i}": (name, code) for i, (name, code) in enumerate(UNDECODED.items())}

@@ -1,3 +1,4 @@
 Theory x86Hol
 Ancestors x86Isa x86IsaCv x86Aes x86Fp
           x86DecodeCases x86DecodeTest x86ExecCases x86ExecTest x86UndefinedFlags
+          x86FpCases x86FpTest

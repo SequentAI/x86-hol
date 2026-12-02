@@ -8,7 +8,8 @@ TCG engine; `pip install unicorn==2.1.4`) on any host. Both must give the
 same file; CI checks the committed one against native hardware. Flags are
 recorded only where the architecture defines them. Where a case stops, at
 an int3 or a fault, its data window and the watched bytes at the top of the
-stack page are recorded too.
+stack page are recorded too. --fp records MXCSR in x86FpCasesScript.sml using the native
+backend.
 """
 import argparse
 from dataclasses import dataclass
@@ -17,8 +18,9 @@ import struct
 import subprocess
 import tempfile
 
-from cases import (CODE_BASE, DATA_BASE, DATA_SIZE, ENTRY, M32, OUTCOME_MASK, STACK_BASE,
+from cases import (CODE_BASE, DATA_BASE, DATA_SIZE, ENTRY, M32, MXCSR_RESET, OUTCOME_MASK, STACK_BASE,
                    STACK_TOP, STACK_WINDOW, ExecCase, exec_cases)
+from fp_cases import fp_cases
 
 PAGE = 4096
 TIMEOUT = 60  # seconds for all native cases; each takes microseconds
@@ -36,6 +38,7 @@ class Outcome:
     regs: tuple[int, ...] = ()
     xmm: tuple[int, ...] = ()
     flags: int = 0
+    mxcsr: int = MXCSR_RESET
 
 
 # The VEX 0F38 forms whose SDM result the unicorn backend records, by
@@ -101,8 +104,9 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
             payload += struct.pack("<QQII", case.flags, case.entry, prot(case.data_prot),
                                    prot(case.stack_prot))
             payload += b"".join(x.to_bytes(16, "little") for x in case.xmm)
+            payload += struct.pack("<II", case.mxcsr, 0)
         try:
-            output = subprocess.run([str(binary)], input=bytes(payload), capture_output=True,
+            output = subprocess.run([str(binary)], input=bytes(payload), stdout=subprocess.PIPE,
                                     check=True, timeout=TIMEOUT).stdout.decode()
         except subprocess.TimeoutExpired as error:
             stalled = cases[(error.stdout or b"").decode().count("\n")]
@@ -111,12 +115,13 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
     for line in output.splitlines():
         words = line.split()
         data, stack = bytes.fromhex(words[-2]), bytes.fromhex(words[-1])
+        mxcsr = int(words[-3], 16)
         if words[0] == "fault":
-            outcomes.append(Outcome(words[1], data, stack))
+            outcomes.append(Outcome(words[1], data, stack, mxcsr=mxcsr))
         else:
-            values = [int(w, 16) for w in words[1:-2]]
+            values = [int(w, 16) for w in words[1:-3]]
             outcomes.append(Outcome(None, data, stack, values[0], tuple(values[1:17]),
-                                    tuple(values[18:34]), values[17]))
+                                    tuple(values[18:34]), values[17], mxcsr))
     if len(outcomes) != len(cases):
         raise SystemExit(f"harness reported {len(outcomes)} outcomes for {len(cases)} cases")
     return outcomes
@@ -380,26 +385,44 @@ def render(cases: list[ExecCase], outcomes: list[Outcome]) -> str:
              "   of the stack page. *)",
              "Type exec_case = ``:word8 list # exec_input # outcome # word8 list # word8 list``",
              ""]
-    for number, (case, outcome) in enumerate(zip(cases, outcomes)):
-        if outcome.fault:
-            result = "Faulted " + FAULTS[outcome.fault]
-        else:
-            mask = OUTCOME_MASK & ~case.undefined
-            result = (f"Reached 0x{outcome.rip:x}w\n       {words(outcome.regs, 16)}\n"
-                      f"       {words(outcome.xmm)}\n"
-                      f"       0x{outcome.flags & mask:x}w 0x{mask:x}w")
+    for number, (case, outcome) in enumerate(zip(cases, outcomes, strict=True)):
         lines += [f"(* {case.name} *)", f"Definition exec_case_{number}_def:",
-                  f"  exec_case_{number} : exec_case =",
-                  f"    ({words(case.code, 2)},",
-                  f"     (0x{case.entry:x}w, {words(case.regs, 16)},",
-                  f"      {words(case.xmm)},",
-                  f"      0x{case.flags:x}w, {words(case.data, 2)},",
-                  f"      0x{case.ret_addr:x}w, {perm(case.data_prot)}, {perm(case.stack_prot)}),",
-                  f"     {result},",
-                  f"     {words(outcome.data[:len(case.data)], 2)},",
-                  f"     {words(outcome.stack[STACK_WINDOW - case.stack_watch:], 2)})",
+                  f"  exec_case_{number} : exec_case =", *render_case(case, outcome),
                   "End", ""]
     lines += ["Definition exec_case_count_def:", f"  exec_case_count = {len(cases)}n", "End", ""]
+    return "\n".join(lines)
+
+
+def render_case(case: ExecCase, outcome: Outcome) -> list[str]:
+    if outcome.fault:
+        result = "Faulted " + FAULTS[outcome.fault]
+    else:
+        mask = OUTCOME_MASK & ~case.undefined
+        result = (f"Reached 0x{outcome.rip:x}w\n       {words(outcome.regs, 16)}\n"
+                  f"       {words(outcome.xmm)}\n"
+                  f"       0x{outcome.flags & mask:x}w 0x{mask:x}w")
+    return [f"    ({words(case.code, 2)},",
+            f"     (0x{case.entry:x}w, {words(case.regs, 16)},",
+            f"      {words(case.xmm)},",
+            f"      0x{case.flags:x}w, {words(case.data, 2)},",
+            f"      0x{case.ret_addr:x}w, {perm(case.data_prot)}, {perm(case.stack_prot)}),",
+            f"     {result},",
+            f"     {words(outcome.data[:len(case.data)], 2)},",
+            f"     {words(outcome.stack[STACK_WINDOW - case.stack_watch:], 2)})"]
+
+
+def render_fp(cases: list[ExecCase], outcomes: list[Outcome]) -> str:
+    lines = ["(* Generated by generate_exec.py --fp from fp_cases.py on x86-64. *)",
+             "Theory x86FpCases", "Ancestors x86ExecCases", "",
+             "Type fp_case = ``:word32 # word32 # exec_case``", ""]
+    for number, (case, outcome) in enumerate(zip(cases, outcomes, strict=True)):
+        lines += [f"(* {case.name} *)", f"Definition fp_case_{number}_def:",
+                  f"  fp_case_{number} : fp_case =",
+                  f"    (0x{case.mxcsr:x}w, 0x{outcome.mxcsr:x}w,"]
+        lines += [" " + line for row in render_case(case, outcome) for line in row.splitlines()]
+        lines[-1] += ")"
+        lines += ["End", ""]
+    lines += ["Definition fp_case_count_def:", f"  fp_case_count = {len(cases)}n", "End", ""]
     return "\n".join(lines)
 
 
@@ -407,11 +430,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=["native", "unicorn"], default="native")
     parser.add_argument("--cc", default="cc", help="C compiler for the native harness")
+    parser.add_argument("--fp", action="store_true", help="generate native floating-point cases")
     parser.add_argument("--check", action="store_true",
                         help="fail if the committed theory differs instead of writing it")
     args = parser.parse_args()
+    if args.fp and args.backend != "native":
+        parser.error("--fp requires the native backend")
     directory = Path(__file__).resolve().parent
-    cases = exec_cases()
+    cases = fp_cases() if args.fp else exec_cases()
     outcomes = run_native(cases, args.cc) if args.backend == "native" else run_unicorn(cases)
     for case, outcome in zip(cases, outcomes, strict=True):
         if case.expected_reg is not None:
@@ -426,16 +452,16 @@ def main() -> None:
             offset, expected = case.expected_data
             if outcome.fault is not None or outcome.data[offset:offset + len(expected)] != expected:
                 raise SystemExit(f"{case.name}: {args.backend} did not write {expected.hex()}")
-    output = directory / "x86ExecCasesScript.sml"
-    rebuilt = render(cases, outcomes)
+    output = directory / ("x86FpCasesScript.sml" if args.fp else "x86ExecCasesScript.sml")
+    rebuilt = render_fp(cases, outcomes) if args.fp else render(cases, outcomes)
     if args.check:
-        if output.read_text() != rebuilt:
+        if output.read_bytes() != rebuilt.encode():
             committed = output.read_text().splitlines()
             for number, (old, new) in enumerate(zip(committed, rebuilt.splitlines()), 1):
                 if old != new:
                     print(f"line {number}:\n  committed: {old}\n  {args.backend}: {new}")
-            raise SystemExit(f"{args.backend} outcomes differ from x86ExecCasesScript.sml")
-        print(f"{len(cases)} execution cases match on {args.backend}")
+            raise SystemExit(f"{args.backend} outcomes differ from {output.name}")
+        print(f"{len(cases)} execution cases in {output.name} match on {args.backend}")
     else:
         output.write_text(rebuilt)
 
