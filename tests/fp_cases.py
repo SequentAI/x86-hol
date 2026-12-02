@@ -70,6 +70,9 @@ def fp_cases() -> list[ExecCase]:
                 upper | qnan, neg_sub, mxcsr=MXCSR_RESET | 0x40)
             add(f"{mnemonic} with denormal and normal", register_code,
                 upper | neg_sub, one)
+            if not scalar:
+                add(f"{mnemonic} compares upper lanes from m128", f"{prefix} 0f {opcode} 00",
+                    upper, data=(one << (128 - bits)).to_bytes(16, "little"))
 
         if scalar:
             comis_prefix = "" if bits == 32 else "66"
