@@ -19,7 +19,7 @@ static const bits128 snan = {0x7f800022};
     uint32_t mxcsr;                                                            \
     uint64_t flags;                                                            \
     __asm__ volatile ("ldmxcsr %[in]; movups %[a], %%xmm0;"                     \
-                      "movups %[b], %%xmm1;" insn ";"                          \
+                      "movups %[b], %%xmm1; pushq $0xad7; popfq;" insn ";"                          \
                       "movups %%xmm0, %[out]; stmxcsr %[csr];"                 \
                       "ldmxcsr %[reset]; pushfq; popq %[flags]"                 \
                       : [out] "=m" (out), [csr] "=m" (mxcsr),                   \

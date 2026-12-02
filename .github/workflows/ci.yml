@@ -42,6 +42,7 @@ jobs:
           persist-credentials: false
 
       - name: Probe SSE floating point
+        if: github.event_name == 'pull_request'
         run: |
           cc -std=gnu11 -O2 -Wall -Wextra -Werror -mno-red-zone tests/probe_fp.c -o /tmp/probe-fp
           /tmp/probe-fp
@@ -59,9 +60,11 @@ jobs:
         run: python3 tests/generate_exec.py --check
 
       - name: Record native floating-point cases
+        if: github.event_name == 'pull_request'
         run: python3 tests/generate_exec.py --fp
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
         with:
           name: x86-fp-cases
           path: tests/x86FpCasesScript.sml
