@@ -24,7 +24,7 @@ Definition fp_magnitude_lt_def:
     else a.Exponent <₊ b.Exponent
 End
 
-Triviality fp_magnitude_lt_real:
+Theorem fp_magnitude_lt_real:
   abs (float_to_real a) < abs (float_to_real b) ⇔ fp_magnitude_lt a b
 Proof
   Cases_on `a.Exponent = b.Exponent`
