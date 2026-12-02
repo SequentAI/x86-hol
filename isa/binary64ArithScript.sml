@@ -30,10 +30,10 @@ End
 
 Triviality float_round_change_zero_sign:
   float_round_with_flags m s r : flags # (52,11) float =
-    let p : flags # (52,11) float = float_round_with_flags m t r in
-      (FST p, if float_is_zero (SND p) then
-          if s then float_minus_zero (:52 # 11) else float_plus_zero (:52 # 11)
-        else SND p)
+    (FST (float_round_with_flags m t r : flags # (52,11) float),
+     if float_is_zero (SND (float_round_with_flags m t r : flags # (52,11) float)) then
+       if s then float_minus_zero (:52 # 11) else float_plus_zero (:52 # 11)
+     else SND (float_round_with_flags m t r))
 Proof
   SIMP_TAC bool_ss [float_round_with_flags_def, float_round_def, LET_THM,
                     pairTheory.FST, pairTheory.SND] >>
@@ -198,12 +198,13 @@ Proof
          metis_tac[f64_magnitude_endpoints, f64_magnitude_strict_mono, LESS_IMP_LESS_OR_EQ]) >>
      REWRITE_TAC[f64_units_def, GSYM (cj 2 f64_magnitude_endpoints)] >>
      irule f64_magnitude_strict_mono >> simp[]) >>
-  mp_tac (Q.INST [`n` |-> `f64_units w`] f64_sqrt_round_correct) >>
-  ASM_SIMP_TAC bool_ss [LET_THM] >>
   qabbrev_tac `target = f64_units w * 2 ** 1074` >>
   qabbrev_tac `lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000` >>
   qabbrev_tac `x = sqrt (&(f64_units w) / 2r pow 1074)` >>
   qabbrev_tac `f = fp64_to_float (n2w (f64_sqrt_code m target lo))` >>
+  mp_tac (Q.INST [`n` |-> `f64_units w`, `target` |-> `target`,
+    `lo` |-> `lo`, `x` |-> `x`, `f` |-> `f`] f64_sqrt_round_correct) >>
+  impl_tac >- ASM_SIMP_TAC bool_ss [Abbr `f`, Abbr `x`, Abbr `lo`, Abbr `target`] >>
   strip_tac >>
   `0 ≤ x` by simp[Abbr `x`, SQRT_POS_LE] >>
   `¬((float_round m F x : (52,11 + 1) float).Exponent ≤₊ 1024w)` by
@@ -260,16 +261,16 @@ Proof
 QED
 
 Triviality integer_ratio_split:
-  0 < d ⇒
-  let q = n DIV d; r = n MOD d; t = &r / &d in
+  0 < d ∧ q = n DIV d ∧ r = n MOD d ∧ t = &r / &d ⇒
     &n / &d = &q + t ∧ 0 ≤ t ∧ t < 1 ∧ (t = 0 ⇔ r = 0) ∧
     (t = 1r / 2 ⇔ d = 2 * r) ∧
     (1r / 2 < t ⇔ d < 2 * r)
 Proof
   strip_tac >>
+  map_every (fn term => qpat_x_assum term SUBST_ALL_TAC)
+    [`t = &r / &d`, `r = n MOD d`, `q = n DIV d`] >>
   `0 < (&d:real)` by simp[] >>
   `n MOD d < d ∧ n = n DIV d * d + n MOD d` by metis_tac[DIVISION] >>
-  SIMP_TAC bool_ss [LET_THM] >>
   conj_tac
   >- (CONV_TAC (LAND_CONV (ONCE_REWRITE_CONV [ASSUME ``n = n DIV d * d + n MOD d``])) >>
       ASM_SIMP_TAC bool_ss [GSYM REAL_OF_NUM_ADD, GSYM REAL_OF_NUM_MUL, REAL_DIV_ADD] >>
@@ -283,15 +284,12 @@ Proof
 QED
 
 Triviality integer_ratio_round:
-  0 ≤ t ∧ t < 1 ⇒
-  let z = if neg then -(&q + t) else &q + t;
-      up = if m = roundTiesToEven then 1r / 2 < t ∨ (t = 1r / 2 ∧ ODD q)
-           else round_away m neg ∧ t ≠ 0;
-      i = &(q + if up then 1 else 0) : int;
-      rounded = if neg then -i else i;
-      f = INT_FLOOR z;
-      df = abs (z - real_of_int f)
-  in
+  0 ≤ t ∧ t < 1 ∧ z = (if neg then -(&q + t) else &q + t) ∧
+  (up ⇔ if m = roundTiesToEven then 1r / 2 < t ∨ (t = 1r / 2 ∧ ODD q)
+        else round_away m neg ∧ t ≠ 0) ∧
+  k = q + (if up then 1 else 0) ∧
+  rounded = (if neg then -&k else &k : int) ∧
+  f = INT_FLOOR z ∧ df = abs (z - real_of_int f) ⇒
     (case m of
        roundTiesToEven => if df < 1r / 2 ∨ (df = 1r / 2 ∧ EVEN (Num (ABS f)))
                           then f else INT_CEILING z
@@ -301,9 +299,12 @@ Triviality integer_ratio_round:
     (z ≠ real_of_int rounded ⇔ t ≠ 0)
 Proof
   strip_tac >>
+  map_every (fn term => qpat_x_assum term SUBST_ALL_TAC)
+    [`df = abs _`, `f = INT_FLOOR _`, `rounded = _`, `k = q + _`,
+     `up ⇔ _`, `z = if neg then _ else _`] >>
   Cases_on `(t:real) = 0`
   >- (Cases_on `neg` >> Cases_on `m` >>
-      simp[LET_THM, INT_CEILING_INT_FLOOR, INT_FLOOR_EQNS, round_away_def]) >>
+      simp[INT_CEILING_INT_FLOOR, INT_FLOOR_EQNS, round_away_def]) >>
   `INT_FLOOR (&q + t) = &q` by
     (SIMP_TAC bool_ss [INT_FLOOR, real_of_int_add, real_of_int_num] >>
      map_every (fn term => qpat_x_assum term mp_tac) [`0 ≤ (t:real)`, `(t:real) < 1`] >>
@@ -328,7 +329,7 @@ Proof
   `1 - t < 1r / 2 ⇔ 1r / 2 < t` by REAL_ARITH_TAC >>
   `1 - t = 1r / 2 ⇔ t = 1r / 2` by REAL_ARITH_TAC >>
   Cases_on `neg` >> Cases_on `m` >>
-  ASM_SIMP_TAC bool_ss [LET_THM, INT_CEILING_NEG, INT_FLOOR_NEG, round_away_def,
+  ASM_SIMP_TAC bool_ss [INT_CEILING_NEG, INT_FLOOR_NEG, round_away_def,
     COND_CLAUSES, TypeBase.case_def_of ``:rounding``, TypeBase.distinct_of ``:rounding``,
     real_of_int_num, real_of_int_neg,
     INT_ABS_NEG, INT_ABS_NUM, NUM_OF_INT, EVEN, GSYM EVEN_ODD, REAL_NEG_EQ, INT_EQ_NEG,
@@ -349,14 +350,23 @@ Proof
       qabbrev_tac `d = (2:num) ** 1074` >>
       qabbrev_tac `n = f64_units w` >>
       `0 < (d:num)` by simp[Abbr `d`] >>
-      mp_tac (Q.INST [`d` |-> `d`, `n` |-> `n`] integer_ratio_split) >>
-      ASM_SIMP_TAC bool_ss [LET_THM] >>
       qabbrev_tac `q = n DIV d` >>
       qabbrev_tac `r = n MOD d` >>
       qabbrev_tac `t = &r / &d : real` >>
+      mp_tac (Q.INST [`d` |-> `d`, `n` |-> `n`, `q` |-> `q`,
+        `r` |-> `r`, `t` |-> `t`] integer_ratio_split) >>
+      impl_tac >- ASM_SIMP_TAC bool_ss [Abbr `q`, Abbr `r`, Abbr `t`] >>
       strip_tac >>
       RULE_ASSUM_TAC (REWRITE_RULE[REAL_OF_NUM_POW]) >>
-      mp_tac (Q.INST [`q` |-> `q`, `t` |-> `t`, `neg` |-> `f64_sign w`] integer_ratio_round) >>
+      qabbrev_tac `z = if f64_sign w then -(&q + t) else &q + t : real` >>
+      qabbrev_tac `up = if m = roundTiesToEven then 1r / 2 < t ∨ (t = 1r / 2 ∧ ODD q)
+                        else round_away m (f64_sign w) ∧ t ≠ 0` >>
+      qabbrev_tac `k = q + if up then 1 else 0` >>
+      mp_tac (Q.INST [`q` |-> `q`, `t` |-> `t`, `neg` |-> `f64_sign w`,
+        `z` |-> `z`, `up` |-> `up`, `k` |-> `k`,
+        `rounded` |-> `if f64_sign w then -&k else &k : int`,
+        `f` |-> `INT_FLOOR z`, `df` |-> `abs (z - real_of_int (INT_FLOOR z))`] integer_ratio_round) >>
+      ASM_SIMP_TAC bool_ss [Abbr `z`, Abbr `up`, Abbr `k`] >>
       ASM_SIMP_TAC bool_ss [LET_THM, GSYM (Abbr `n`), GSYM (Abbr `d`),
         f64_to_int_def, f64_int_magnitude_def, float_to_int_def, f64_signed_units_def,
         f64_decode_sign, pairTheory.pair_case_thm, real_of_int_neg, real_of_int_num,

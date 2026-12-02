@@ -1035,17 +1035,16 @@ Definition f64_sqrt_code_def:
 End
 
 Triviality f64_sqrt_bracket_bounds:
-  0 < n ∧ n < 2 ** 2098 ⇒
-  let target = n * 2 ** 1074;
-      lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000 in
+  0 < n ∧ n < 2 ** 2098 ∧ target = n * 2 ** 1074 ∧
+  lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000 ⇒
     f64_magnitude lo * f64_magnitude lo ≤ target ∧
     target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ∧
     lo + 1 ≤ 0x6000000000000000
 Proof
   strip_tac >>
-  ASM_SIMP_TAC bool_ss [LET_THM] >>
-  qabbrev_tac `target = n * 2 ** 1074` >>
-  qabbrev_tac `lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000` >>
+  map_every (fn term => qpat_x_assum term
+    (assume_tac o CONV_RULE (REWR_CONV (GSYM markerTheory.Abbrev_def))))
+    [`target = n * 2 ** 1074`, `lo = f64_sqrt_bracket _ _ _ _`] >>
   `target < (2 ** 2098) * 2 ** 1074` by simp[Abbr `target`] >>
   `target < f64_magnitude 0x6000000000000000 *
             f64_magnitude 0x6000000000000000` by
@@ -1085,16 +1084,18 @@ QED
 
 Triviality f64_sqrt_real_bracket:
   f64_magnitude lo * f64_magnitude lo ≤ target ∧
-  target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ⇒
-  let x = sqrt (&target) / 2r pow 1074;
-      v = λj. &(f64_magnitude j) / 2r pow 1074 in
+  target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ∧
+  x = sqrt (&target) / 2r pow 1074 ∧
+  v = (λj. &(f64_magnitude j) / 2r pow 1074) ⇒
     v lo ≤ x ∧ x < v (lo + 1) ∧ (x = v lo ⇔ f64_magnitude lo * f64_magnitude lo = target)
 Proof
   strip_tac >>
+  map_every (fn term => qpat_x_assum term SUBST_ALL_TAC)
+    [`x = sqrt _ / _`, `v = λj. _`] >>
   `0 < 2r pow 1074` by simp[] >>
   `∀x y. x / 2r pow 1074 = y / 2r pow 1074 ⇔ x = y` by
     ASM_SIMP_TAC bool_ss [real_div, REAL_EQ_RMUL, REAL_INV_EQ_0, REAL_LT_IMP_NE] >>
-  ASM_SIMP_TAC bool_ss [LET_THM, REAL_LE_RDIV_CANCEL, GSYM REAL_NOT_LE] >>
+  ASM_SIMP_TAC bool_ss [REAL_LE_RDIV_CANCEL, GSYM REAL_NOT_LE] >>
   `(&(f64_magnitude lo):real) pow 2 ≤ &target ∧
     (&target:real) < &(f64_magnitude (lo + 1)) pow 2` by ASM_SIMP_TAC bool_ss [POW_2, REAL_OF_NUM_MUL, REAL_LE, REAL_LT] >>
   conj_tac
@@ -1187,18 +1188,18 @@ Proof
 QED
 
 Theorem f64_sqrt_round_correct:
-  0 < n ∧ n < 2 ** 2098 ⇒
-  let target = n * 2 ** 1074;
-      lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000;
-      k = f64_sqrt_code m target lo;
-      x = sqrt (&n / 2r pow 1074);
-      f = fp64_to_float (n2w k) in
+  0 < n ∧ n < 2 ** 2098 ∧ target = n * 2 ** 1074 ∧
+  lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000 ∧
+  f = fp64_to_float (n2w (f64_sqrt_code m target lo)) ∧
+  x = sqrt (&n / 2r pow 1074) ⇒
     f = float_round m F x ∧ float_is_finite f ∧
     (float_to_real f = x ⇔ f64_magnitude lo * f64_magnitude lo = target) ∧
     x ≤ largest (:52 # 11) ∧ 2r pow 52 / 2r pow 1074 ≤ x
 Proof
   strip_tac >>
-  SIMP_TAC bool_ss [LET_THM] >>
+  map_every (fn term => qpat_x_assum term SUBST_ALL_TAC)
+    [`x = sqrt _`, `f = fp64_to_float _`, `lo = f64_sqrt_bracket _ _ _ _`,
+     `target = n * 2 ** 1074`] >>
   qabbrev_tac `target = n * 2 ** 1074` >>
   qabbrev_tac `lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000` >>
   qabbrev_tac `k = f64_sqrt_code m target lo` >>
@@ -1211,11 +1212,12 @@ Proof
   `f64_magnitude lo * f64_magnitude lo ≤ target ∧
    target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ∧
    lo + 1 ≤ 0x6000000000000000` by
-    (drule_all f64_sqrt_bracket_bounds >>
-     SIMP_TAC bool_ss [LET_THM, GSYM (Abbr `target`), GSYM (Abbr `lo`)]) >>
+    (mp_tac (Q.INST [`n` |-> `n`, `target` |-> `target`, `lo` |-> `lo`]
+       f64_sqrt_bracket_bounds) >>
+     ASM_SIMP_TAC bool_ss [Abbr `target`, Abbr `lo`]) >>
   `v lo ≤ x ∧ x < v (lo + 1) ∧ (x = v lo ⇔ f64_magnitude lo * f64_magnitude lo = target)` by
-    (drule_all f64_sqrt_real_bracket >>
-     ASM_SIMP_TAC bool_ss [LET_THM, Abbr `v`, Abbr `x`, Abbr `p`]) >>
+    (irule f64_sqrt_real_bracket >>
+     ASM_SIMP_TAC bool_ss [Abbr `v`, Abbr `x`, Abbr `p`]) >>
   `v (lo + 1) ≤ largest (:52 # 11)` by
     (ASM_SIMP_TAC bool_ss [f64_largest_units, Abbr `v`, GSYM (Abbr `p`),
       REAL_LE_RDIV_CANCEL, REAL_LE] >>

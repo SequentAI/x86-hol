@@ -32,14 +32,6 @@ Overload wide_edge[local] =
                    Exponent := ((if upper then 1025w else 1024w):(11 + 1) word);
                    Significand := ((if upper then 0w else UINT_MAXw):52 word)|>``
 
-Triviality wide_edge_bits:
-  float_is_finite (wide_edge s hi) ∧
-  (wide_edge s hi).Exponent ≤₊ 1024w ⇔ ¬hi
-Proof
-  Cases_on `s` >> Cases_on `hi` >>
-  simp[float_is_finite_Exponent, word_T_def, UINT_MAX_def, dimword_def]
-QED
-
 Triviality wide_edge_info:
   float_is_finite (wide_edge s hi) ∧
   (word_lsb (wide_edge s hi).Significand ⇔ ¬hi)
