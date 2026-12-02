@@ -1,4 +1,5 @@
 import struct
+from collections.abc import Callable
 
 from cases import DATA_BASE, FLAG_MASK, MXCSR_RESET, RAX, RCX, RSP, STACK_TOP, ExecCase
 
@@ -95,6 +96,11 @@ def fp_cases() -> list[ExecCase]:
             add(f"min{suffix} unreadable m128 faults", f"{prefix} 0f 5d 00",
                 data=bytes(16), data_prot="")
 
+    add_binary64_cases(add)
+    return cases
+
+
+def add_binary64_cases(add: Callable[..., None]) -> None:
     def f64(value: float) -> int:
         return int.from_bytes(struct.pack("<d", value), "little")
 
@@ -132,6 +138,8 @@ def fp_cases() -> list[ExecCase]:
         ("mulsd exact tiny", "59", sign | minimum_normal, f64(0.5), 0),
         ("mulsd exact tiny with FTZ", "59", sign | minimum_normal, f64(0.5), 0x8000),
         ("mulsd inexact tiny with FTZ", "59", minimum_normal, f64(0.5) - 1, 0x8000),
+        ("mulsd FTZ near minimum normal upward", "59", minimum_normal, f64(1) - 1, 0xC000),
+        ("mulsd FTZ near minimum normal downward", "59", minimum_normal, f64(1) - 1, 0xA000),
         ("mulsd exact subnormal input", "59", 1, f64(2), 0),
         ("divsd denormal by zero", "5e", 1, sign, 0),
         ("divsd denormal by zero with DAZ", "5e", 1, sign, 0x40),
@@ -147,6 +155,7 @@ def fp_cases() -> list[ExecCase]:
 
     add("addsd reads unaligned m64", "f2 0f 58 00", high | f64(1),
         data=bytes(1) + f64(2).to_bytes(8, "little"), offset=1)
+    add("addsd reads m64 at page end", "f2 0f 58 00", high | f64(1), offset=0x1000 - 8)
     add("sqrtsd unreadable m64 faults", "f2 0f 51 00", data=bytes(8), data_prot="")
     add("cvtsi2sd negative r32", "f2 0f 2a c1", high, rcx=0xFFFFFFFF)
     add("cvtsi2sd negative m64", "f2 48 0f 2a 00", high,
@@ -171,5 +180,4 @@ def fp_cases() -> list[ExecCase]:
         high | (0x80000000 << 32) | 0x7FFFFFFF)
     add("cvtdq2pd reads unaligned m64", "f3 0f e6 00", high,
         data=bytes(1) + (0x80000000FFFFFFFF).to_bytes(8, "little"), offset=1)
-
-    return cases
+    add("cvtdq2pd reads m64 at page end", "f3 0f e6 00", high, offset=0x1000 - 8)
