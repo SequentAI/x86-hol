@@ -3490,7 +3490,7 @@ Definition execute_with_def:
          if v >>> 16 ≠ 0w then Fault Unsupported
          else Next (s with <| mxcsr := w2w v; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (Stmxcsr a) len s =
-    next_rip len (store ops 4 (address_of ops s len a) (w2w s.mxcsr) s) ∧
+    next_rip len (store ops 4 (address_of ops s len a) (w2w (s.mxcsr && 0xFFFFw)) s) ∧
   execute_with ops cpu u (FpBinary fmt op d src) len s =
     (if ¬fp_masked s.mxcsr ∨ (case op of FpCmp imm => 7w <₊ imm | _ => F)
      then Fault Unsupported
