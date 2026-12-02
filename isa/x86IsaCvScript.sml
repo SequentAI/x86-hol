@@ -1,7 +1,7 @@
 (* An executable instance of x86Isa over sparse maps, translated for cv_eval,
    with a kernel-checked refinement of the function-valued step. *)
 Theory x86IsaCv
-Ancestors x86Isa x86Aes RoundOp Mult tables words cv_std sptree
+Ancestors x86Isa x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
 Libs cv_transLib wordsLib
 
 Type finite_state = ``:(word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
@@ -70,6 +70,7 @@ Definition abstract_state_def:
        rip := s.rip;
        flags := s.flags;
        df := s.df;
+       mxcsr := s.mxcsr;
        mem := lookup_word 0w s.mem;
        perms := lookup_word no_access s.perms |>
 End
@@ -264,11 +265,37 @@ Proof
   Cases_on `r` >> simp[abstract_result_def]
 QED
 
+Triviality abstract_mxcsr:
+  (abstract_state s).mxcsr = s.mxcsr ∧
+  (abstract_state s with mxcsr := m) = abstract_state (s with mxcsr := m)
+Proof
+  simp[abstract_state_def]
+QED
+
+Triviality abstract_execute_fp:
+  (∀a. execute_with functional_storage cpu u (Ldmxcsr a) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (Ldmxcsr a) len s)) ∧
+  (∀a. execute_with functional_storage cpu u (Stmxcsr a) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (Stmxcsr a) len s)) ∧
+  (∀fmt op d src. execute_with functional_storage cpu u (FpBinary fmt op d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (FpBinary fmt op d src) len s)) ∧
+  (∀wide signalling d src.
+       execute_with functional_storage cpu u (Comis wide signalling d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (Comis wide signalling d src) len s))
+Proof
+  simp[execute_with_def, abstract_load, abstract_store, abstract_address_of,
+       abstract_reads, abstract_read_vec, abstract_mxcsr, abstract_next_rip] >>
+  rpt conj_tac >> rpt gen_tac >>
+  rpt (CASE_TAC >> simp[abstract_result_def]) >>
+  rpt (pairarg_tac >> gvs[]) >>
+  gvs[abstract_result_def, abstract_updates, abstract_reads, abstract_mxcsr]
+QED
+
 Triviality abstract_execute:
   execute_with functional_storage cpu u i len (abstract_state s) =
     abstract_result (execute_with finite_storage cpu u i len s)
 Proof
-  Cases_on `i` >> REWRITE_TAC[execute_with_def] >>
+  Cases_on `i` >> REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
   simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
        abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
        abstract_read_vec, abstract_maskmov,
@@ -551,6 +578,15 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,
                             pblendvb_def, pcmpd_lane_def, pcmpd_def, pwiden_byte_def,
                             pwiden_pair_def, pwiden_def, pbinop_result_def, pimm_result_def];
+val () = cv_auto_trans
+  (SIMP_RULE (srw_ss())
+     [fp_daz_def, fp_order_def, fp_compare_bits, fp_magnitude_lt_def,
+      fp_real_lt_def, fp_is_nan_bits, fp_is_infinite_bits, fp_is_zero_bits,
+      fp_is_subnormal_bits, fp_is_signalling_bits, fp32_to_float_def,
+      fp64_to_float_def, float_component_equality, word_L_def, word_T_def,
+      INT_MIN_def, UINT_MAX_def, LET_THM] fp_operands_def);
+
+val () = app cv_auto_trans [fp_relation_def, fp_lane_def, fp_lanes_def, fp_masked_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def];
 val () = app translate_specialised [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def];

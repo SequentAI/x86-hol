@@ -28,7 +28,7 @@ operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
 invalid); UNREACHABLE names each with its reason, and the report flags any
 other unreached tier-1 iform and any of these the sweep reaches.
 
-Tier-2 forms the model leaves out (IEEE-754 floating point, MXCSR, MMX
+Tier-2 forms the model leaves out (IEEE-754 arithmetic and conversion, MMX
 registers) are named by class in LEFT_OUT with the reason. The tool exits
 non-zero when a tier-2 iform is not covered and not named there, or named
 there and covered.
@@ -109,17 +109,15 @@ EXCLUDED_CLASSES = {c: why for why, names in EXCLUDED.items() for c in names.spl
 # Classes of tier 2 the model leaves out, with the reason.
 LEFT_OUT = {
     "IEEE-754 arithmetic": "ADDPS ADDSS ADDPD ADDSD SUBPS SUBSS SUBPD SUBSD MULPS MULSS MULPD "
-                           "MULSD DIVPS DIVSS DIVPD DIVSD SQRTPS SQRTSS SQRTPD SQRTSD MAXPS "
-                           "MAXSS MAXPD MAXSD MINPS MINSS MINPD MINSD RCPPS RCPSS RSQRTPS "
+                           "MULSD DIVPS DIVSS DIVPD DIVSD SQRTPS SQRTSS SQRTPD SQRTSD "
+                           "RCPPS RCPSS RSQRTPS "
                            "RSQRTSS ADDSUBPS ADDSUBPD HADDPS HADDPD HSUBPS HSUBPD DPPS DPPD "
                            "ROUNDPS ROUNDSS ROUNDPD ROUNDSD",
-    "IEEE-754 comparison": "CMPPS CMPSS CMPPD CMPSD_XMM COMISS COMISD UCOMISS UCOMISD",
     "IEEE-754 conversion": "CVTDQ2PD CVTDQ2PS CVTPD2DQ CVTPD2PS CVTPS2DQ CVTPS2PD CVTSD2SI "
                            "CVTSD2SS CVTSI2SD CVTSI2SS CVTSS2SD CVTSS2SI CVTTPD2DQ CVTTPS2DQ "
                            "CVTTSD2SI CVTTSS2SI",
     "MMX register operand": "MOVDQ2Q MOVQ2DQ CVTPI2PS CVTPS2PI CVTTPS2PI CVTPI2PD CVTPD2PI "
                             "CVTTPD2PI",
-    "MXCSR": "LDMXCSR STMXCSR",
 }
 LEFT_OUT_CLASSES = {c: why for why, names in LEFT_OUT.items() for c in names.split()}
 # Opcode digits the SDM leaves undocumented that CPUs run as SHL and TEST.
@@ -227,6 +225,13 @@ HOL_FORMS: dict[str, set[str]] = {
     "VecStore": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "MOVNTPS", "MOVNTPD",
                  "MOVNTDQ"},
     "VecMov": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQA", "MOVDQU"}, "Ptest": {"PTEST"},
+    "Ldmxcsr": {"LDMXCSR"}, "Stmxcsr": {"STMXCSR"},
+    **{f"FpBinary {fmt} FpMin": {f"MIN{fmt}"} for fmt in ("PS", "PD", "SS", "SD")},
+    **{f"FpBinary {fmt} FpMax": {f"MAX{fmt}"} for fmt in ("PS", "PD", "SS", "SD")},
+    "FpBinary PS FpCmp": {"CMPPS"}, "FpBinary PD FpCmp": {"CMPPD"},
+    "FpBinary SS FpCmp": {"CMPSS"}, "FpBinary SD FpCmp": {"CMPSD_XMM"},
+    "Comis F T": {"COMISS"}, "Comis T T": {"COMISD"},
+    "Comis F F": {"UCOMISS"}, "Comis T F": {"UCOMISD"},
     "Pcmpstr S32 T": {"PCMPESTRI"}, "Pcmpstr S64 T": {"PCMPESTRI64"},
     "Pcmpstr S32 F": {"PCMPESTRM"}, "Pcmpstr S64 F": {"PCMPESTRM64"},
     "Pcmpstr NONE T": {"PCMPISTRI", "PCMPISTRI64"}, "Pcmpstr NONE F": {"PCMPISTRM"},
@@ -289,6 +294,8 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:4])
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
+    if words[0] in ("FpBinary", "Comis"):
+        return " ".join((words[0], words[1], words[2].lstrip("(")))
     if words[0] == "Pcmpstr":  # the length registers (NONE: implicit), then the index form
         explicit = words[1] != "NONE"
         return f"Pcmpstr {words[2].rstrip(')') if explicit else 'NONE'} {words[3 if explicit else 2]}"

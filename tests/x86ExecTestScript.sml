@@ -56,8 +56,8 @@ Definition test_perms_def:
 End
 
 Definition test_state_def:
-  test_state code ((entry, regs, xmm, flags, data, ret, data_perm, stack_perm) : exec_input) =
-    x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) entry (word_flags flags) F
+  test_state code ((entry, regs, xmm, flag_bits, data, ret, data_perm, stack_perm) : exec_input) =
+    x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) entry (word_flags flag_bits) F 0x1F80w
       (test_mem code data ret) (test_perms data_perm stack_perm) : finite_state
 End
 
@@ -87,21 +87,27 @@ Definition windows_agree_def:
     read_mem (0x301000 - LENGTH stack) (LENGTH stack) t.mem = stack
 End
 
-Definition agrees_def:
-  agrees cpu ((code, input, outcome, data, stack) : exec_case) ⇔
+Definition agrees_mxcsr_def:
+  agrees_mxcsr cpu mxcsr expected ((code, input, outcome, data, stack) : exec_case) ⇔
+    let s = test_state code input with mxcsr := mxcsr in
     case outcome of
-      Reached rip regs xmm flags mask =>
-        (case run_to cpu rip fuel (word_flags flags) (test_state code input) of
+      Reached rip regs xmm flag_bits mask =>
+        (case run_to cpu rip fuel (word_flags flag_bits) s of
            (NONE, t) => read_regs 16 0 t.regs = regs ∧ read_xmms 16 0 t.xmm = xmm ∧
-                        flags_word t.flags t.df && mask = flags ∧
-                        windows_agree data stack t
+                        flags_word t.flags t.df && mask = flag_bits ∧
+                        t.mxcsr = expected ∧ windows_agree data stack t
          | (SOME _, _) => F)
     | Faulted k =>
-        (case run_to cpu 0w fuel (word_flags 0w) (test_state code input) of
-           (SOME k', t) => k' = k ∧ windows_agree data stack t
+        (case run_to cpu 0w fuel (word_flags 0w) s of
+           (SOME k', t) => k' = k ∧ t.mxcsr = expected ∧ windows_agree data stack t
          | (NONE, _) => F)
 End
 
+Definition agrees_def:
+  agrees cpu c ⇔ agrees_mxcsr cpu 0x1F80w 0x1F80w c
+End
+
+val () = cv_auto_trans agrees_mxcsr_def;
 val () = cv_auto_trans agrees_def;
 
 (* The case's name if the model disagrees with it. *)
