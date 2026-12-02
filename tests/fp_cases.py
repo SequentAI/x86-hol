@@ -1,4 +1,6 @@
-from cases import DATA_BASE, FLAG_MASK, MXCSR_RESET, RAX, RSP, STACK_TOP, ExecCase
+import struct
+
+from cases import DATA_BASE, FLAG_MASK, MXCSR_RESET, RAX, RCX, RSP, STACK_TOP, ExecCase
 
 
 def fp_cases() -> list[ExecCase]:
@@ -6,9 +8,9 @@ def fp_cases() -> list[ExecCase]:
 
     def add(name: str, code: str, a: int = 0, b: int = 0, *,
             mxcsr: int = MXCSR_RESET, data: bytes = b"", offset: int = 0,
-            data_prot: str = "rw", single: bool = True) -> None:
+            data_prot: str = "rw", single: bool = True, rcx: int = 0) -> None:
         regs = [0] * 16
-        regs[RAX], regs[RSP] = DATA_BASE + offset, STACK_TOP
+        regs[RAX], regs[RCX], regs[RSP] = DATA_BASE + offset, rcx, STACK_TOP
         xmm = [a, b] + [0] * 14
         cases.append(ExecCase(name, bytes.fromhex(code), regs, FLAG_MASK, data=data,
                               xmm=xmm, mxcsr=mxcsr, data_prot=data_prot, single=single))
@@ -92,5 +94,82 @@ def fp_cases() -> list[ExecCase]:
                 data=bytes(17), offset=1)
             add(f"min{suffix} unreadable m128 faults", f"{prefix} 0f 5d 00",
                 data=bytes(16), data_prot="")
+
+    def f64(value: float) -> int:
+        return int.from_bytes(struct.pack("<d", value), "little")
+
+    high = 0x123456789ABCDEF0 << 64
+    sign = 1 << 63
+    inf = 0x7FF0000000000000
+    qnan, snan = inf | 0x8000000000034, inf | 0x45
+    minimum_normal = 1 << 52
+    maximum_finite = inf - 1
+    half_ulp = f64(2 ** -53)
+    for rc, mode in enumerate(("nearest", "downward", "upward", "toward zero")):
+        csr = MXCSR_RESET | (rc << 13)
+        for label, opcode, a, b in (
+            ("addsd positive tie", "58", f64(1), half_ulp),
+            ("addsd negative tie", "58", f64(-1), sign | half_ulp),
+            ("subsd cancels", "5c", f64(1), f64(1)),
+            ("mulsd overflow", "59", maximum_finite, f64(2)),
+            ("mulsd negative overflow", "59", sign | maximum_finite, f64(2)),
+            ("mulsd tiny inexact", "59", minimum_normal, f64(0.5) - 1),
+            ("divsd recurring fraction", "5e", f64(-1), f64(3)),
+            ("sqrtsd irrational", "51", qnan, f64(2)),
+        ):
+            add(f"{label} {mode}", f"f2 0f {opcode} c1", high | a, b, mxcsr=csr)
+        add(f"cvtsi2sd r64 inexact {mode}", "f2 48 0f 2a c1", high, mxcsr=csr, rcx=(1 << 53) + 1)
+        add(f"cvtsd2si r64 tie {mode}", "f2 48 0f 2d c1", b=f64(-2.5), mxcsr=csr)
+        add(f"cvtpd2dq two ties {mode}", "f2 0f e6 c1", high, f64(-1.5) << 64 | f64(2.5), mxcsr=csr)
+
+    for label, opcode, a, b, control_bits in (
+        ("addsd two NaNs", "58", qnan, sign | snan, 0),
+        ("subsd quiet NaN keeps sign", "5c", f64(1), sign | qnan, 0),
+        ("addsd NaN suppresses DE", "58", snan, 1, 0),
+        ("addsd negative zero and DAZ", "58", sign, sign | 1, 0x40),
+        ("subsd equal infinities", "5c", inf, inf, 0),
+        ("mulsd zero times infinity", "59", 0, inf, 0),
+        ("mulsd exact tiny", "59", sign | minimum_normal, f64(0.5), 0),
+        ("mulsd exact tiny with FTZ", "59", sign | minimum_normal, f64(0.5), 0x8000),
+        ("mulsd inexact tiny with FTZ", "59", minimum_normal, f64(0.5) - 1, 0x8000),
+        ("mulsd exact subnormal input", "59", 1, f64(2), 0),
+        ("divsd denormal by zero", "5e", 1, sign, 0),
+        ("divsd denormal by zero with DAZ", "5e", 1, sign, 0x40),
+        ("divsd infinity by infinity", "5e", inf, inf, 0),
+        ("divsd finite by infinity", "5e", f64(2), sign | inf, 0),
+        ("sqrtsd negative qnan", "51", 0, sign | qnan, 0),
+        ("sqrtsd negative zero", "51", 0, sign, 0),
+        ("sqrtsd negative", "51", 0, f64(-4), 0),
+        ("sqrtsd negative subnormal", "51", 0, sign | 1, 0),
+        ("sqrtsd exact despite sticky flags", "51", 0, f64(4), 0x3F),
+    ):
+        add(label, f"f2 0f {opcode} c1", high | a, b, mxcsr=MXCSR_RESET | control_bits)
+
+    add("addsd reads unaligned m64", "f2 0f 58 00", high | f64(1),
+        data=bytes(1) + f64(2).to_bytes(8, "little"), offset=1)
+    add("sqrtsd unreadable m64 faults", "f2 0f 51 00", data=bytes(8), data_prot="")
+    add("cvtsi2sd negative r32", "f2 0f 2a c1", high, rcx=0xFFFFFFFF)
+    add("cvtsi2sd negative m64", "f2 48 0f 2a 00", high,
+        data=(-0x20000000000001).to_bytes(8, "little", signed=True))
+    add("cvtsd2si negative r32 zero-extends", "f2 0f 2d c1", b=f64(-2))
+    add("cvtsd2si valid int32 minimum", "f2 0f 2d c1", b=f64(-(1 << 31)))
+    add("cvtsd2si int32 overflow after rounding", "f2 0f 2d c1", b=f64((1 << 31) - 0.5))
+    add("cvttsd2si int64 minimum", "f2 48 0f 2c c1", b=f64(-(1 << 63)))
+    add("cvttsd2si int64 overflow", "f2 48 0f 2c c1", b=f64(1 << 63))
+    add("cvttsd2si negative truncation ignores RC", "f2 0f 2c c1", b=f64(-1.75),
+        mxcsr=MXCSR_RESET | 0x2000)
+    add("cvtsd2si converts subnormal upward", "f2 0f 2d c1", b=1, mxcsr=MXCSR_RESET | 0x4000)
+    add("cvttsd2si truncates subnormal", "f2 0f 2c c1", b=1)
+    add("cvtsd2si DAZ clears subnormal before rounding", "f2 0f 2d c1", b=1,
+        mxcsr=MXCSR_RESET | 0x4040)
+    add("cvtpd2dq invalid and inexact across lanes", "f2 0f e6 c1",
+        high, qnan << 64 | f64(-1.25))
+    add("cvttpd2dq truncates aligned m128 and clears high half", "66 0f e6 00", high,
+        data=(f64(-2.75) << 64 | f64(1.75)).to_bytes(16, "little"), mxcsr=MXCSR_RESET | 0x4000)
+    add("cvtpd2dq unaligned m128 faults", "f2 0f e6 00", data=bytes(17), offset=1)
+    add("cvtdq2pd takes low two signed dwords", "f3 0f e6 c1", high,
+        high | (0x80000000 << 32) | 0x7FFFFFFF)
+    add("cvtdq2pd reads unaligned m64", "f3 0f e6 00", high,
+        data=bytes(1) + (0x80000000FFFFFFFF).to_bytes(8, "little"), offset=1)
 
     return cases

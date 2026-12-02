@@ -108,14 +108,14 @@ EXCLUDED = {
 EXCLUDED_CLASSES = {c: why for why, names in EXCLUDED.items() for c in names.split()}
 # Classes of tier 2 the model leaves out, with the reason.
 LEFT_OUT = {
-    "IEEE-754 arithmetic": "ADDPS ADDSS ADDPD ADDSD SUBPS SUBSS SUBPD SUBSD MULPS MULSS MULPD "
-                           "MULSD DIVPS DIVSS DIVPD DIVSD SQRTPS SQRTSS SQRTPD SQRTSD "
+    "IEEE-754 arithmetic": "ADDPS ADDSS ADDPD SUBPS SUBSS SUBPD MULPS MULSS MULPD "
+                           "DIVPS DIVSS DIVPD SQRTPS SQRTSS SQRTPD "
                            "RCPPS RCPSS RSQRTPS "
                            "RSQRTSS ADDSUBPS ADDSUBPD HADDPS HADDPD HSUBPS HSUBPD DPPS DPPD "
                            "ROUNDPS ROUNDSS ROUNDPD ROUNDSD",
-    "IEEE-754 conversion": "CVTDQ2PD CVTDQ2PS CVTPD2DQ CVTPD2PS CVTPS2DQ CVTPS2PD CVTSD2SI "
-                           "CVTSD2SS CVTSI2SD CVTSI2SS CVTSS2SD CVTSS2SI CVTTPD2DQ CVTTPS2DQ "
-                           "CVTTSD2SI CVTTSS2SI",
+    "IEEE-754 conversion": "CVTDQ2PS CVTPD2PS CVTPS2DQ CVTPS2PD "
+                           "CVTSD2SS CVTSI2SS CVTSS2SD CVTSS2SI CVTTPS2DQ "
+                           "CVTTSS2SI",
     "MMX register operand": "MOVDQ2Q MOVQ2DQ CVTPI2PS CVTPS2PI CVTTPS2PI CVTPI2PD CVTPD2PI "
                             "CVTTPD2PI",
 }
@@ -230,6 +230,9 @@ HOL_FORMS: dict[str, set[str]] = {
     **{f"FpBinary {fmt} FpMax": {f"MAX{fmt}"} for fmt in ("PS", "PD", "SS", "SD")},
     "FpBinary PS FpCmp": {"CMPPS"}, "FpBinary PD FpCmp": {"CMPPD"},
     "FpBinary SS FpCmp": {"CMPSS"}, "FpBinary SD FpCmp": {"CMPSD_XMM"},
+    **{f"ScalarSD {op}": {op.upper()} for op in ("AddSD", "SubSD", "MulSD", "DivSD", "SqrtSD")},
+    "CvtSI2SD": {"CVTSI2SD"}, "CvtSD2SI F": {"CVTSD2SI"}, "CvtSD2SI T": {"CVTTSD2SI"},
+    "CvtDQ2PD": {"CVTDQ2PD"}, "CvtPD2DQ T": {"CVTTPD2DQ"}, "CvtPD2DQ F": {"CVTPD2DQ"},
     "Comis F T": {"COMISS"}, "Comis T T": {"COMISD"},
     "Comis F F": {"UCOMISS"}, "Comis T F": {"UCOMISD"},
     "Pcmpstr S32 T": {"PCMPESTRI"}, "Pcmpstr S64 T": {"PCMPESTRI64"},
@@ -294,6 +297,8 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:4])
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
+    if words[0] in ("ScalarSD", "CvtSD2SI", "CvtPD2DQ"):
+        return " ".join(words[:2])
     if words[0] in ("FpBinary", "Comis"):
         return " ".join((words[0], words[1], words[2].lstrip("(")))
     if words[0] == "Pcmpstr":  # the length registers (NONE: implicit), then the index form

@@ -3,7 +3,8 @@
    (instruction set reference). The decoder recognizes the supported forms.
    Other encodings are rejected. *)
 Theory x86Isa
-Ancestors words list alist arithmetic x86Aes x86Fp binary_ieee machine_ieee
+Ancestors words list alist arithmetic integer x86Aes x86Fp binary_ieee machine_ieee
+          binary64 binary64Flags binary64Arith
 Libs wordsLib numLib
 
 val () = numLib.temp_prefer_num ();
@@ -187,6 +188,10 @@ Datatype:
   fp_op = FpMin | FpMax | FpCmp word8
 End
 
+Datatype:
+  sd_op = AddSD | SubSD | MulSD | DivSD | SqrtSD
+End
+
 (* Instructions take the destination first. A size is the operand size:
    S8 for byte forms, S16 with a 66 prefix, S64 with REX.W, S32 otherwise
    (S64 by default for stack and branch operands). Immediates are held
@@ -265,6 +270,11 @@ Datatype:
   | Stmxcsr address
   | FpBinary fp_format fp_op word4 rm
   | Comis bool bool word4 rm
+  | ScalarSD sd_op word4 rm
+  | CvtSI2SD size word4 rm
+  | CvtSD2SI bool size word4 rm
+  | CvtPD2DQ bool word4 rm
+  | CvtDQ2PD word4 rm
   | VecLoad bool word4 address          (* (66) 0F 10, F3 0F 6F /r: MOVUPS, MOVUPD, MOVDQU
                                            xmm, m128; F2 0F F0 /r: LDDQU; (66) 0F 28,
                                            66 0F 6F, 66 0F 38 2A /r: MOVAPS, MOVAPD, MOVDQA,
@@ -622,7 +632,8 @@ End
    REX byte and the address size, with the bytes from b on and the number
    of bytes from the 0F on. REX.R and REX.B select XMM8..XMM15 and
    R8..R15; REX.W selects the 64-bit general-purpose operand of MOVD,
-   PINSRD and PEXTRD (MOVQ, PINSRQ, PEXTRQ) and MOVNTI, and is ignored by
+   PINSRD and PEXTRD (MOVQ, PINSRQ, PEXTRQ), MOVNTI, and scalar floating-
+   point conversions to and from integers, and is ignored by
    the other forms. *)
 Definition decode_sse_def:
   decode_sse (p:word8) (rex:word8) (a32:bool) [] = Truncated ∧
@@ -630,11 +641,25 @@ Definition decode_sse_def:
     let bits = (word_bit 2 rex, word_bit 1 rex, word_bit 0 rex, a32);
         sz = if word_bit 3 rex then S64 else S32;
         ps = (p = 0w ∨ p = 0x66w);
+        sd = ALOOKUP [(0x58w, AddSD); (0x5Cw, SubSD); (0x59w, MulSD);
+                     (0x5Ew, DivSD); (0x51w, SqrtSD)] b;
         fp = if p = 0w then PS else if p = 0x66w then PD else if p = 0xF3w then SS else SD
     in
       if IS_SOME (pbinop_opcode p b) then
         (case decode_modrm bits rest of
            Decoded (d, src) n => Decoded (Pbinop (THE (pbinop_opcode p b)) d src) (2 + n)
+         | other => unmatched other)
+      else if p = 0xF2w ∧ (IS_SOME sd ∨ b = 0x2Aw ∨ b = 0x2Cw ∨ b = 0x2Dw) then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n =>
+             Decoded (case sd of SOME op => ScalarSD op d src
+                       | NONE => if b = 0x2Aw then CvtSI2SD sz d src
+                                 else CvtSD2SI (b = 0x2Cw) sz d src) (2 + n)
+         | other => unmatched other)
+      else if b = 0xE6w ∧ p ≠ 0w then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n =>
+             Decoded (if p = 0xF3w then CvtDQ2PD d src else CvtPD2DQ (p = 0x66w) d src) (2 + n)
          | other => unmatched other)
       else if b = 0xC2w then
         (case modrm_imm bits 1 rest of
@@ -3035,6 +3060,92 @@ Definition fp_masked_def:
   fp_masked (mxcsr:word32) ⇔ mxcsr && 0x1F80w = 0x1F80w
 End
 
+Definition fp_rounding_def:
+  fp_rounding (mxcsr:word32) =
+    if word_bit 14 mxcsr then
+      if word_bit 13 mxcsr then roundTowardZero else roundTowardPositive
+    else if word_bit 13 mxcsr then roundTowardNegative else roundTiesToEven
+End
+
+Definition sd_daz_def:
+  sd_daz mxcsr w =
+    fp_daz mxcsr (f64_is_subnormal w) w
+End
+
+Definition sd_arithmetic_def:
+  sd_arithmetic op m a b =
+    let ai = f64_is_inf a; bi = f64_is_inf b;
+        az = f64_is_zero a; bz = f64_is_zero b;
+        negative = (f64_sign a ≠ f64_sign b);
+        signed_inf = f64_with_sign negative f64_inf;
+        invalid = (clear_flags with InvalidOp := T, 0xFFF8000000000000w)
+    in
+      case op of
+        SqrtSD =>
+          if bz then (clear_flags, b)
+          else if f64_sign b then invalid
+          else if bi then (clear_flags, b)
+          else f64_sqrt_positive m b
+      | MulSD =>
+          if ai ∧ bz ∨ az ∧ bi then invalid
+          else if ai ∨ bi then (clear_flags, signed_inf)
+          else f64_mul_finite m a b
+      | DivSD =>
+          if ai ∧ bi ∨ az ∧ bz then invalid
+          else if ai then (clear_flags, signed_inf)
+          else if bi then (clear_flags, f64_with_sign negative 0w)
+          else if bz then (clear_flags with DivideByZero := T, signed_inf)
+          else f64_div_finite m a b
+      | _ =>
+          let b = if op = SubSD then b ⊕ 0x8000000000000000w else b in
+            if ai ∧ bi ∧ f64_sign a ≠ f64_sign b then invalid
+            else if ai then (clear_flags, a)
+            else if bi then (clear_flags, b)
+            else f64_add_finite m a b
+End
+
+Definition fp_exception_bits_def:
+  fp_exception_bits (ieee:flags) denormal flush : word32 =
+    (if ieee.InvalidOp then 1w else 0w) ‖
+    (if denormal then 2w else 0w) ‖
+    (if ieee.DivideByZero then 4w else 0w) ‖
+    (if ieee.Overflow then 8w else 0w) ‖
+    (if ieee.Underflow_AfterRounding ∨ flush then 16w else 0w) ‖
+    (if ieee.Precision ∨ flush then 32w else 0w)
+End
+
+Definition sd_lane_def:
+  sd_lane op mxcsr a b =
+    let a = if op = SqrtSD then 0w else sd_daz mxcsr a;
+        b = sd_daz mxcsr b
+    in
+      if f64_is_nan a ∨ f64_is_nan b then
+        ((if f64_is_nan a then a else b) ‖ 0x0008000000000000w,
+         if f64_is_signalling a ∨ f64_is_signalling b
+         then 1w else 0w)
+      else
+        let (ieee, w) = sd_arithmetic op (fp_rounding mxcsr) a b;
+            de = (¬ieee.InvalidOp ∧ ¬ieee.DivideByZero ∧
+                  (f64_is_subnormal a ∨ f64_is_subnormal b));
+            flush = (word_bit 15 mxcsr ∧ (ieee.Underflow_AfterRounding ∨
+                     ¬ieee.Precision ∧ f64_is_subnormal w))
+        in (if flush then w && 0x8000000000000000w else w,
+            fp_exception_bits ieee de flush)
+End
+
+Definition sd_to_signed_def:
+  sd_to_signed (truncate:bool) (bits:num) mxcsr src =
+    let m = if truncate then roundTowardZero else fp_rounding mxcsr;
+        limit = (&(2 ** (bits - 1)) : int);
+        indefinite = (n2w (2 ** (bits - 1)) : word64, 1w : word32)
+    in
+      case f64_to_int m (sd_daz mxcsr src) of
+        NONE => indefinite
+      | SOME (i, inexact) =>
+          if i < -limit ∨ limit ≤ i then indefinite
+          else (i2w i, if inexact then 32w else 0w)
+End
+
 (* One instruction of len bytes at s.rip. Operand addresses are computed in
    s, before RIP moves past the instruction. Results the SDM leaves
    undefined are selected by the run's x86_cpu parameter. *)
@@ -3514,6 +3625,52 @@ Definition execute_with_def:
                flags = <| CF := (order = LT ∨ order = UN); PF := (order = UN); AF := F;
                           ZF := (order = EQ ∨ order = UN); SF := F; OF := F |> in
            Next (s with <| flags := flags; mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (ScalarSD op d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len 8 src of
+       Fault k => Fault k
+     | Next v =>
+         let dst = read_xmm ops s d;
+             (r, raised) = sd_lane op s.mxcsr (w2w dst) (w2w v) in
+         Next (write_xmm ops d (insert_lane 64 0 dst (w2w r)) s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtSI2SD sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v =>
+         let (ieee, r) = f64_from_int (fp_rounding s.mxcsr) (w2i (sign_extend sz v));
+             dst = read_xmm ops s d in
+         Next (write_xmm ops d (insert_lane 64 0 dst (w2w r)) s with
+               <| mxcsr := s.mxcsr ‖ fp_exception_bits ieee F F;
+                  rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtSD2SI truncate sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len 8 src of
+       Fault k => Fault k
+     | Next v =>
+         let (r, raised) = sd_to_signed truncate (8 * size_bytes sz) s.mxcsr (w2w v) in
+         Next (write_sized ops sz d r s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtPD2DQ truncate d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_aligned_xmm ops s len src of
+       Fault k => Fault k
+     | Next v =>
+         let (lo, flo) = sd_to_signed truncate 32 s.mxcsr (w2w v);
+             (hi, fhi) = sd_to_signed truncate 32 s.mxcsr (w2w (v >>> 64));
+             r : word64 = (w2w hi : word32) @@ (w2w lo : word32) in
+         Next (write_xmm ops d (w2w r) s with
+               <| mxcsr := s.mxcsr ‖ flo ‖ fhi; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtDQ2PD d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len 8 src of
+       Fault k => Fault k
+     | Next v =>
+         let m = fp_rounding s.mxcsr;
+             lo = SND (f64_from_int m (w2i (lane32 0 v)));
+             hi = SND (f64_from_int m (w2i (lane32 1 v))) in
+         Next (write_xmm ops d (hi @@ lo) s with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VecLoad aligned x a) len s =
     (let addr = address_of ops s len a in
        if aligned ∧ addr && 15w ≠ 0w then Fault Alignment
