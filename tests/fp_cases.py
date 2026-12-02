@@ -37,14 +37,18 @@ def fp_cases() -> list[ExecCase]:
         # Scalar forms must preserve the upper lanes. Packed forms also test
         # a denormal and an invalid operand in different lanes.
         left = upper | qnan if scalar else qnan | (1 << bits)
-        right = upper | 1 if scalar else 1 | (one << bits)
+        right = 1 if scalar else 1 | (one << bits)
         normal_left = upper | neg_zero if scalar else neg_zero | (one << bits)
-        normal_right = upper if scalar else (neg_zero | (one - 1)) << bits
+        normal_right = 0 if scalar else (neg_zero | (one - 1)) << bits
         for imm in range(8):
             add(f"cmp{suffix} predicate {imm} with NaN", f"{prefix} 0f c2 c1 {imm:02x}",
                 left, right, mxcsr=MXCSR_RESET | 0x20)
             add(f"cmp{suffix} predicate {imm} on ordered operands", f"{prefix} 0f c2 c1 {imm:02x}",
                 normal_left, normal_right)
+            if scalar:
+                for desc, a, b in (("less", neg_zero | one, one), ("greater", one, neg_zero | one)):
+                    add(f"cmp{suffix} predicate {imm} with destination {desc}",
+                        f"{prefix} 0f c2 c1 {imm:02x}", upper | a, b)
         src = (neg_sub | (snan << bits)) if not scalar else neg_sub
         add(f"cmp{suffix} memory source with DAZ", f"{prefix} 0f c2 00 04",
             normal_left, mxcsr=MXCSR_RESET | 0x40,

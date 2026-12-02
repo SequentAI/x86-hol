@@ -455,7 +455,7 @@ def main() -> None:
     output = directory / ("x86FpCasesScript.sml" if args.fp else "x86ExecCasesScript.sml")
     rebuilt = render_fp(cases, outcomes) if args.fp else render(cases, outcomes)
     if args.check:
-        if output.read_text() != rebuilt:
+        if output.read_bytes() != rebuilt.encode():
             committed = output.read_text().splitlines()
             for number, (old, new) in enumerate(zip(committed, rebuilt.splitlines()), 1):
                 if old != new:
