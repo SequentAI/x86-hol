@@ -325,6 +325,21 @@ local
       SIMP_RULE bool_ss [REAL_MUL_LID] (Q.INST [`s` |-> `F`, `hi` |-> hi] wide_edge_real))
       [`F`, `T`])
 in
+Theorem f64_normal_no_underflow:
+  2r pow 52 / 2r pow 1074 ≤ x ⇒
+  ¬((float_round m F x : (52,11 + 1) float).Exponent ≤₊ 1024w)
+Proof
+  strip_tac >>
+  `0 ≤ 2r pow 52 / 2r pow 1074` by simp[REAL_LE_DIV] >>
+  `0 ≤ x` by metis_tac[REAL_LE_TRANS] >>
+  mp_tac (Q.INST [`negative` |-> `F`] wide_round_edge) >>
+  ASM_SIMP_TAC bool_ss [positive_edges, COND_CLAUSES] >>
+  Cases_on `m = roundTiesToEven` >> Cases_on `round_away m F` >>
+  ASM_SIMP_TAC bool_ss [] >> strip_tac >>
+  qpat_x_assum `2r pow 52 / 2r pow 1074 ≤ x` mp_tac >>
+  CONV_TAC RealField.REAL_RAT_REDUCE_CONV >> REAL_ARITH_TAC
+QED
+
 Theorem f64_tiny_correct:
   0 < d ⇒
   (f64_tiny m s n d ⇔

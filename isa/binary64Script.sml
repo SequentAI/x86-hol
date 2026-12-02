@@ -96,6 +96,17 @@ Definition f64_round_def:
     if f64_is_nan result then f64_nan else f64_with_sign negative result
 End
 
+Definition f64_sqrt_bracket_def:
+  f64_sqrt_bracket 0 target lo hi = lo ∧
+  f64_sqrt_bracket (SUC steps) target lo hi =
+    if hi ≤ lo + 1 then lo else
+    let middle = (lo + hi) DIV 2 in
+    let magnitude = f64_magnitude middle in
+    if magnitude * magnitude ≤ target then
+      f64_sqrt_bracket steps target middle hi
+    else f64_sqrt_bracket steps target lo middle
+End
+
 (* Halving the interval needs at most the supplied logarithmic fuel. *)
 Theorem f64_bracket_correct:
   !steps n d lo hi.
@@ -128,6 +139,42 @@ Proof
   simp[] >> strip_tac >> gvs[] >> decide_tac
 QED
 
+(* Squared magnitudes obey the same halving invariant as rational search. *)
+Theorem f64_sqrt_bracket_correct:
+  !steps target lo hi k.
+    lo < hi /\ hi - lo <= 2 ** steps /\
+    f64_magnitude lo * f64_magnitude lo <= target /\
+    target < f64_magnitude hi * f64_magnitude hi /\
+    k = f64_sqrt_bracket steps target lo hi ==>
+    lo <= k /\ k < hi /\
+    f64_magnitude k * f64_magnitude k <= target /\
+    target < f64_magnitude (k + 1) * f64_magnitude (k + 1)
+Proof
+  Induct_on `steps`
+  >- (rpt strip_tac >>
+      `hi = lo + 1` by (gvs[] >> decide_tac) >>
+      gvs[f64_sqrt_bracket_def]) >>
+  rpt gen_tac >> strip_tac >> gvs[] >>
+  Cases_on `hi <= lo + 1`
+  >- (`hi = lo + 1` by decide_tac >> gvs[f64_sqrt_bracket_def]) >>
+  `lo < (hi + lo) DIV 2 /\ (hi + lo) DIV 2 < hi /\
+   (hi + lo) DIV 2 - lo <= 2 ** steps /\
+   hi - (hi + lo) DIV 2 <= 2 ** steps` by
+    (qpat_x_assum `!target lo hi. _` kall_tac >>
+     qpat_x_assum `(f64_magnitude lo) ** 2 <= target` kall_tac >>
+     qpat_x_assum `target < (f64_magnitude hi) ** 2` kall_tac >>
+     gvs[arithmeticTheory.EXP] >> intLib.COOPER_TAC) >>
+  simp[f64_sqrt_bracket_def] >>
+  IF_CASES_TAC
+  >- (first_x_assum (qspecl_then
+        [`target`, `(hi + lo) DIV 2`, `hi`] mp_tac) >>
+      simp[] >> strip_tac >> gvs[] >> decide_tac) >>
+  first_x_assum (qspecl_then
+    [`target`, `lo`, `(hi + lo) DIV 2`] mp_tac) >>
+  simp[] >> strip_tac >> gvs[] >> decide_tac
+QED
+
+(* The magnitude grid, including its artificial infinity endpoint. *)
 Theorem f64_magnitude_adjacent[local]:
   !c. f64_magnitude c < f64_magnitude (SUC c)
 Proof
@@ -536,6 +583,194 @@ Proof
   metis_tac[f64_signed_code_round_certificate]
 QED
 
+Theorem f64_sqrt_midpoint_certificate[local]:
+  lo + 1 < 0x7ff0000000000000 /\
+  f64_magnitude lo * f64_magnitude lo <= target /\
+  target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) /\
+  sqrt (&target) / 2r pow 1074 < threshold (:52 # 11) /\
+  k = (if 4 * target <
+           (f64_magnitude lo + f64_magnitude (lo + 1)) *
+           (f64_magnitude lo + f64_magnitude (lo + 1)) \/
+           (4 * target =
+             (f64_magnitude lo + f64_magnitude (lo + 1)) *
+             (f64_magnitude lo + f64_magnitude (lo + 1)) /\ EVEN lo)
+       then lo else lo + 1) ==>
+  fp64_to_float (n2w k) =
+    float_round roundTiesToEven F (sqrt (&target) / 2r pow 1074)
+Proof
+  strip_tac >>
+  qpat_x_assum `k = if _ then _ else _` (mk_asm "selection") >>
+  qabbrev_tac `p = 2r pow 1074` >>
+  qabbrev_tac `x = sqrt (&target) / p` >>
+  qabbrev_tac `v = \c. &(f64_magnitude c) / p` >>
+  `0 < p /\ 0 <= x /\ (!c. 0 <= v c)` by
+    simp[Abbr `p`, Abbr `x`, Abbr `v`, SQRT_POS_LE, REAL_LE_DIV] >>
+  `v lo <= x /\ x < v (lo + 1)` by suspend "bracket" >>
+  `k < 0x7ff0000000000000 /\
+   abs (v k - x) <= abs (v lo - x) /\
+   abs (v k - x) <= abs (v (lo + 1) - x) /\
+   (abs (v lo - x) = abs (v (lo + 1) - x) ==> EVEN k)`
+    by suspend "midpoint" >>
+  `(!j. j < 0x7ff0000000000000 ==>
+        abs (v k - x) <= abs (v j - x)) /\
+   (!j. j < 0x7ff0000000000000 /\
+        abs (v j - x) <= abs (v k - x) /\
+        (EVEN k ==> EVEN j) ==> j = k)` by
+    (ho_match_mp_tac round_nearest_grid_point >>
+     conj_tac >- simp[Abbr `v`, REAL_LT_RDIV, f64_magnitude_strict_mono] >>
+     simp[] >> asm "selection" mp_tac >>
+     IF_CASES_TAC >> strip_tac >> simp[]) >>
+  qpat_x_assum `!j. _ ==> j = k` (mk_asm "unique") >>
+  qpat_x_assum `!j. j < _ ==> abs (v k - x) <= _` (mk_asm "minimal") >>
+  `v 0 = 0` by simp[NoAsms, Abbr `v`, f64_magnitude_endpoints] >>
+  `abs (v k - x) <= x` by
+    (asm "minimal" (qspec_then `0` mp_tac) >>
+     simp[] >> metis_tac[ABS_REFL]) >>
+  `!s c. c < 0x7ff0000000000000 ==>
+     float_is_finite (fp64_to_float (f64_with_sign s (n2w c))) /\
+     float_to_real (fp64_to_float (f64_with_sign s (n2w c))) =
+       (if s then -(v c) else v c)` by
+    simp[Abbr `v`, Abbr `p`, f64_decode_finite_value] >>
+  `f64_with_sign F (n2w k) = (n2w k:word64)` by
+    (qpat_x_assum `k < _` mp_tac >>
+     simp[NoAsms, f64_with_sign_def, f64_code_def, dimword_def]) >>
+  sym_tac >> irule float_round_nearest_even_certificate >>
+  conj_tac >- suspend "unique" >>
+  conj_tac >- suspend "zero" >>
+  conj_tac >- metis_tac[ABS_REFL] >>
+  suspend "closest"
+QED
+
+Resume f64_sqrt_midpoint_certificate[bracket]:
+  `sqrt (&(f64_magnitude lo) pow 2) <= sqrt (&target)` by
+    (irule SQRT_MONO_LE >> gvs[POW_2, REAL_OF_NUM_MUL]) >>
+  `sqrt (&target) < sqrt (&(f64_magnitude (lo + 1)) pow 2)` by
+    (irule SQRT_MONO_LT >> gvs[POW_2, REAL_OF_NUM_MUL]) >>
+  fs[POW_2_SQRT] >>
+  ASM_SIMP_TAC bool_ss [Abbr `v`, Abbr `x`, REAL_LE_RDIV_CANCEL, REAL_LT_RDIV]
+QED
+Resume f64_sqrt_midpoint_certificate[midpoint]:
+  `!a b:real. 0 <= a /\ 0 <= b ==>
+     (a < b <=> a * a < b * b)` by
+    (rpt gen_tac >> strip_tac >> eq_tac
+     >- (strip_tac >> irule REAL_LT_MUL2 >> simp[]) >>
+     strip_tac >> spose_not_then assume_tac >>
+     `b <= a` by realLib.REAL_ASM_ARITH_TAC >>
+     `b * b <= a * a` by (irule REAL_LE_MUL2 >> simp[]) >>
+     realLib.REAL_ASM_ARITH_TAC) >>
+  qabbrev_tac `m = f64_magnitude lo + f64_magnitude (lo + 1)` >>
+  `0 <= sqrt (&target) /\ 0 <= (&m:real)` by simp[SQRT_POS_LE] >>
+  `sqrt (&target) * sqrt (&target) = &target` by
+    metis_tac[SQRT_POW_2, POW_2, REAL_POS] >>
+  `(2 * sqrt (&target)) * (2 * sqrt (&target)) = &(4 * target)` by
+    (qpat_x_assum `sqrt _ * sqrt _ = _` mp_tac >> simp[]) >>
+  `(2 * sqrt (&target) < &m <=> 4 * target < m * m) /\
+   (2 * sqrt (&target) = &m <=> 4 * target = m * m)` by
+    suspend "squared_comparison" >>
+  `(2 * x < v lo + v (lo + 1) <=> 4 * target < m * m) /\
+   (2 * x = v lo + v (lo + 1) <=> 4 * target = m * m)` by
+    suspend "scaled_midpoint" >>
+  `abs (v lo - x) = x - v lo /\
+   abs (v (lo + 1) - x) = v (lo + 1) - x` by
+    (map_every (fn q => qpat_x_assum q mp_tac)
+       [`v lo <= x`, `x < v (lo + 1)`] >>
+     realLib.REAL_ARITH_TAC) >>
+  Cases_on `4 * target < m * m`
+  >- (asm "selection" mp_tac >> simp[] >> disch_then SUBST1_TAC >>
+      `2 * x < v lo + v (lo + 1)` by metis_tac[] >>
+      simp[] >> qpat_x_assum `2 * x < v lo + v (lo + 1)` mp_tac >>
+      realLib.REAL_ARITH_TAC) >>
+  Cases_on `4 * target = m * m`
+  >- (`2 * x = v lo + v (lo + 1)` by metis_tac[] >>
+      asm "selection" mp_tac >> Cases_on `EVEN lo` >> simp[] >>
+      disch_then SUBST1_TAC >> simp[EVEN_ADD] >>
+      qpat_x_assum `2 * x = v lo + v (lo + 1)` mp_tac >>
+      realLib.REAL_ARITH_TAC) >>
+  `v lo + v (lo + 1) < 2 * x` by metis_tac[REAL_LT_TOTAL] >>
+  asm "selection" mp_tac >> simp[] >> disch_then SUBST1_TAC >>
+  simp[] >> qpat_x_assum `v lo + v (lo + 1) < 2 * x` mp_tac >>
+  realLib.REAL_ARITH_TAC
+QED
+Resume f64_sqrt_midpoint_certificate[squared_comparison]:
+  `0 <= 2 * sqrt (&target)` by simp[REAL_LE_MUL] >>
+  `2 * sqrt (&target) < &m <=>
+     (2 * sqrt (&target)) * (2 * sqrt (&target)) < &m * &m` by
+    metis_tac[] >>
+  `&m < 2 * sqrt (&target) <=>
+     &m * &m < (2 * sqrt (&target)) * (2 * sqrt (&target))` by
+    metis_tac[] >>
+  `2 * sqrt (&target) = &m <=>
+     (2 * sqrt (&target)) * (2 * sqrt (&target)) = &m * &m` by
+    metis_tac[REAL_LT_TOTAL, REAL_LT_REFL] >>
+  qpat_x_assum `!a b. _` kall_tac >>
+  ASM_SIMP_TAC bool_ss [REAL_OF_NUM_MUL, REAL_LT, REAL_INJ]
+QED
+Resume f64_sqrt_midpoint_certificate[scaled_midpoint]:
+  qpat_x_assum `!a b. _` kall_tac >>
+  `2 * x = (2 * sqrt (&target)) / p` by
+    simp[NoAsms, Abbr `x`, realTheory.real_div, REAL_MUL_ASSOC] >>
+  `v lo + v (lo + 1) = &m / p` by
+    simp[NoAsms, Abbr `v`, Abbr `m`, REAL_DIV_ADD, REAL_OF_NUM_ADD] >>
+  `p <> 0` by metis_tac[REAL_LT_IMP_NE] >>
+  ASM_SIMP_TAC bool_ss [REAL_LT_RDIV, REAL_EQ_RDIV_EQ, REAL_DIV_RMUL]
+QED
+Resume f64_sqrt_midpoint_certificate[unique]:
+  gen_tac >> strip_tac >>
+  qpat_x_assum `is_closest _ _ _` mp_tac >>
+  pure_rewrite_tac[binary_ieeeTheory.is_closest_def, pred_setTheory.IN_APP] >>
+  strip_tac >> drule f64_finite_code_cases >> strip_tac >> gvs[] >>
+  rename1 `c < 0x7ff0000000000000` >>
+  `k <= 0x7ff0000000000000 /\ c <= 0x7ff0000000000000` by simp[] >>
+  `EVEN k ==> EVEN c` by metis_tac[f64_decode_even] >>
+  `abs ((if s then -(v c) else v c) - x) <= abs (v k - x)` by
+    (qpat_x_assum `!b. float_is_finite b ==> _`
+       (qspec_then `fp64_to_float (f64_with_sign F (n2w k))` mp_tac) >>
+     simp[]) >>
+  `0 <= v c` by simp[] >>
+  `abs (v c - x) <= abs (v k - x)` by
+    (Cases_on `s` >> simp[] >>
+     map_every (fn q => qpat_x_assum q mp_tac)
+       [`abs _ <= abs _`, `abs (v k - x) <= x`, `0 <= x`, `0 <= v c`] >>
+     realLib.REAL_ARITH_TAC) >>
+  `c = k` by (asm "unique" irule >> simp[]) >>
+  `float_to_real (fp64_to_float (n2w k)) = v k` by metis_tac[] >>
+  qpat_x_assum `c = k` SUBST_ALL_TAC >> Cases_on `s` >> simp[] >>
+  qpat_x_assum `abs ((if _ then _ else _) - _) <= _` mp_tac >>
+  pure_rewrite_tac[COND_CLAUSES] >>
+  map_every (fn q => qpat_x_assum q mp_tac)
+    [`abs (v k - x) <= x`, `0 <= x`, `0 <= v k`] >>
+  realLib.REAL_ARITH_TAC
+QED
+Resume f64_sqrt_midpoint_certificate[zero]:
+  strip_tac >>
+  `v k = 0` by
+    (gvs[binary_ieeeTheory.float_is_zero_to_real] >> metis_tac[]) >>
+  `f64_magnitude k = 0` by
+    (qpat_x_assum `v k = 0` mp_tac >>
+     simp[Abbr `v`, realTheory.REAL_DIV_ZERO] >>
+     metis_tac[realTheory.REAL_LT_IMP_NE]) >>
+  `k = 0` by
+    (Cases_on `k = 0` >- simp[] >>
+     `0 < k /\ k <= 0x7ff0000000000000` by simp[] >>
+     drule_all f64_magnitude_strict_mono >> simp[f64_magnitude_endpoints]) >>
+  metis_tac[f64_decode_specials]
+QED
+Resume f64_sqrt_midpoint_certificate[closest]:
+  simp[binary_ieeeTheory.is_closest_def, pred_setTheory.IN_APP] >>
+  conj_tac >- metis_tac[] >>
+  qx_gen_tac `a` >> strip_tac >>
+  drule f64_finite_code_cases >> strip_tac >> gvs[] >>
+  rename1 `c < 0x7ff0000000000000` >>
+  `abs (v k - x) <= abs (v c - x)` by (asm "minimal" irule >> simp[]) >>
+  `float_to_real (fp64_to_float (n2w k)) = v k` by metis_tac[] >>
+  `0 <= v c` by simp[] >>
+  Cases_on `s` >> simp[] >>
+  map_every (fn q => qpat_x_assum q mp_tac)
+    [`abs (v k - x) <= abs (v c - x)`, `abs (v k - x) <= x`,
+     `0 <= x`, `0 <= v c`] >> realLib.REAL_ARITH_TAC
+QED
+Finalise f64_sqrt_midpoint_certificate
+
 Theorem f64_word_fields[local]:
   !w:word64.
     (fp64_to_float w).Exponent = n2w (f64_exp w) /\
@@ -789,11 +1024,271 @@ Proof
   drule f64_finite_code_cases >> strip_tac >> gvs[] >> metis_tac[]
 QED
 
+Definition f64_sqrt_code_def:
+  f64_sqrt_code m target lo =
+    let l = f64_magnitude lo;
+        midpoint = l + f64_magnitude (lo + 1)
+    in if m = roundTiesToEven then
+         if 4 * target < midpoint * midpoint ∨
+            (4 * target = midpoint * midpoint ∧ EVEN lo) then lo else lo + 1
+       else if m = roundTowardPositive ∧ l * l < target then lo + 1 else lo
+End
+
+Triviality f64_sqrt_bracket_bounds:
+  0 < n ∧ n < 2 ** 2098 ⇒
+  let target = n * 2 ** 1074;
+      lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000 in
+    f64_magnitude lo * f64_magnitude lo ≤ target ∧
+    target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ∧
+    lo + 1 ≤ 0x6000000000000000
+Proof
+  strip_tac >>
+  ASM_SIMP_TAC bool_ss [LET_THM] >>
+  qabbrev_tac `target = n * 2 ** 1074` >>
+  qabbrev_tac `lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000` >>
+  `target < (2 ** 2098) * 2 ** 1074` by simp[Abbr `target`] >>
+  `target < f64_magnitude 0x6000000000000000 *
+            f64_magnitude 0x6000000000000000` by
+    (qpat_x_assum `target < _` mp_tac >> EVAL_TAC >> decide_tac) >>
+  `0 ≤ lo ∧ lo < 0x7ff0000000000000 ∧
+   f64_magnitude lo * f64_magnitude lo ≤ target ∧
+   target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1)` by
+    (irule f64_sqrt_bracket_correct >>
+     simp[cj 1 f64_magnitude_endpoints, cj 2 f64_magnitude_endpoints] >>
+     reverse conj_tac
+     >- (qexists_tac `63` >> simp[Abbr `lo`]) >>
+     qpat_x_assum `target < (2 ** 2098) * _` mp_tac >>
+     EVAL_TAC >> decide_tac) >>
+  ASM_SIMP_TAC bool_ss [] >>
+  spose_not_then assume_tac >>
+  `f64_magnitude 0x6000000000000000 ≤ f64_magnitude lo` by
+    (Cases_on `lo = 0x6000000000000000` >> fs[] >>
+     irule LESS_IMP_LESS_OR_EQ >> irule f64_magnitude_strict_mono >>
+     decide_tac) >>
+  `f64_magnitude 0x6000000000000000 * f64_magnitude 0x6000000000000000 ≤
+   f64_magnitude lo * f64_magnitude lo` by
+    (irule LESS_MONO_MULT2 >> simp[]) >>
+  decide_tac
+QED
+
+Triviality f64_sqrt_scaled:
+  sqrt (&(n * 2 ** 1074)) / 2r pow 1074 = sqrt (&n / 2r pow 1074)
+Proof
+  sym_tac >> irule SQRT_POS_UNIQ >>
+  simp[REAL_LE_DIV, SQRT_POS_LE, REAL_POW_DIV, SQRT_POW_2] >>
+  REWRITE_TAC[POW_2, GSYM REAL_OF_NUM_MUL, GSYM REAL_OF_NUM_POW] >>
+  qabbrev_tac `p = 2r pow 1074` >>
+  `0 < p` by simp[Abbr `p`] >>
+  qpat_x_assum `0 < p` mp_tac >>
+  RealField.REAL_FIELD_TAC
+QED
+
+Triviality f64_sqrt_real_bracket:
+  f64_magnitude lo * f64_magnitude lo ≤ target ∧
+  target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ⇒
+  let x = sqrt (&target) / 2r pow 1074;
+      v = λj. &(f64_magnitude j) / 2r pow 1074 in
+    v lo ≤ x ∧ x < v (lo + 1) ∧ (x = v lo ⇔ f64_magnitude lo * f64_magnitude lo = target)
+Proof
+  strip_tac >>
+  `0 < 2r pow 1074` by simp[] >>
+  `∀x y. x / 2r pow 1074 = y / 2r pow 1074 ⇔ x = y` by
+    ASM_SIMP_TAC bool_ss [real_div, REAL_EQ_RMUL, REAL_INV_EQ_0, REAL_LT_IMP_NE] >>
+  ASM_SIMP_TAC bool_ss [LET_THM, REAL_LE_RDIV_CANCEL, GSYM REAL_NOT_LE] >>
+  `(&(f64_magnitude lo):real) pow 2 ≤ &target ∧
+    (&target:real) < &(f64_magnitude (lo + 1)) pow 2` by ASM_SIMP_TAC bool_ss [POW_2, REAL_OF_NUM_MUL, REAL_LE, REAL_LT] >>
+  conj_tac
+  >- (`sqrt (&(f64_magnitude lo) pow 2) ≤ sqrt (&target)` by
+        (irule SQRT_MONO_LE >> simp[]) >>
+      fs[POW_2_SQRT]) >>
+  conj_tac
+  >- (`sqrt (&target) < sqrt (&(f64_magnitude (lo + 1)) pow 2)` by
+        (irule SQRT_MONO_LT >> simp[]) >>
+      fs[POW_2_SQRT, REAL_NOT_LE]) >>
+  eq_tac >> strip_tac
+  >- (`sqrt (&target) pow 2 = &(f64_magnitude lo) pow 2` by simp[] >>
+      fs[SQRT_POW_2, POW_2]) >>
+  qpat_x_assum `f64_magnitude lo * _ = target` (SUBST1_TAC o SYM) >>
+  SIMP_TAC bool_ss [GSYM REAL_OF_NUM_MUL, GSYM POW_2, POW_2_SQRT, REAL_POS]
+QED
+
+Triviality f64_sqrt_directed_round:
+  m ≠ roundTiesToEven ∧ 0 ≤ x ∧ x ≤ largest (:52 # 11) ∧ lo + 1 < 0x7ff0000000000000 ∧
+  &(f64_magnitude lo) / 2r pow 1074 ≤ x ∧ x < &(f64_magnitude (lo + 1)) / 2r pow 1074 ∧
+  k = (if m = roundTowardPositive ∧ &(f64_magnitude lo) / 2r pow 1074 < x
+       then lo + 1 else lo) ⇒
+  fp64_to_float (f64_with_sign F (n2w k)) = float_round m F x
+Proof
+  strip_tac >>
+  qabbrev_tac `p = 2r pow 1074` >>
+  qabbrev_tac `v = λj. &(f64_magnitude j) / p` >>
+  `v lo ≤ x ∧ x < v (lo + 1) ∧
+   k = (if m = roundTowardPositive ∧ v lo < x then lo + 1 else lo)` by
+     ASM_SIMP_TAC bool_ss [Abbr `v`, Abbr `p`] >>
+  `0 < p` by simp[Abbr `p`] >>
+  `∀i j. i ≤ j ∧ j < 0x7ff0000000000000 ⇒ v i ≤ v j` by
+    (rpt strip_tac >> ASM_SIMP_TAC bool_ss [Abbr `v`, REAL_LE_RDIV_CANCEL, REAL_LE] >>
+     Cases_on `i = j` >> simp[] >>
+     metis_tac[f64_magnitude_strict_mono, LESS_OR_EQ]) >>
+  `k < 0x7ff0000000000000` by (Cases_on `m = roundTowardPositive ∧ v lo < x` >> gvs[]) >>
+  `float_is_finite (fp64_to_float (f64_with_sign F (n2w k))) ∧
+   float_to_real (fp64_to_float (f64_with_sign F (n2w k))) = v k` by
+    (drule f64_decode_finite_value >> simp[Abbr `v`, Abbr `p`]) >>
+  `∀j t. j < 0x7ff0000000000000 ⇒
+    abs (float_to_real (fp64_to_float (f64_with_sign t (n2w j)))) = v j` by
+    (rpt strip_tac >> drule f64_decode_finite_value >>
+     disch_then (qspec_then `t` strip_assume_tac) >>
+     `float_to_real (fp64_to_float (f64_with_sign t (n2w j))) =
+        (if t then -v j else v j)` by
+       ASM_SIMP_TAC bool_ss [Abbr `v`, Abbr `p`] >>
+     `0 ≤ v j` by ASM_SIMP_TAC bool_ss [Abbr `v`, REAL_LE_DIV, REAL_POS, REAL_LT_IMP_LE] >>
+     Cases_on `t` >> ASM_SIMP_TAC bool_ss [ABS_NEG, iffRL ABS_REFL]) >>
+  sym_tac >> irule (SIMP_RULE bool_ss [COND_CLAUSES]
+    (Q.INST [`negative` |-> `F`] float_round_directed_certificate)) >>
+  ASM_SIMP_TAC bool_ss [round_away_def, COND_CLAUSES] >>
+  conj_tac
+  >- (strip_tac >>
+      `f64_is_zero (f64_with_sign F (n2w k))` by metis_tac[f64_decode_classification] >>
+      `k < 9223372036854775808 ∧ k < dimword(:64)` by
+        (rewrite_tac[EVAL ``dimword(:64)``] >> decide_tac) >>
+      `k = 0` by
+        fs[f64_is_zero_def, f64_with_sign_def, f64_code_def, dimword_def, LESS_MOD] >>
+      `(if m = roundTowardPositive ∧ v lo < x then lo + 1 else lo) = 0` by metis_tac[] >>
+      ASM_SIMP_TAC bool_ss [f64_decode_specials]) >>
+  `0 ≤ v k` by ASM_SIMP_TAC bool_ss [Abbr `v`, REAL_LE_DIV, REAL_POS, REAL_LT_IMP_LE] >>
+  `0 ≤ v (if m = roundTowardPositive ∧ v lo < x then lo + 1 else lo)` by metis_tac[] >>
+  ASM_REWRITE_TAC[] >>
+  Cases_on `m = roundTowardPositive`
+  >- (Cases_on `v lo < x` >> ASM_SIMP_TAC bool_ss [REAL_LT_IMP_LE] >>
+      rpt strip_tac
+      >- (drule f64_finite_code_cases >> strip_tac >>
+          rename1 `j < 0x7ff0000000000000` >>
+          `abs (float_to_real z) = v j` by metis_tac[] >>
+          `lo + 1 ≤ j` by
+            (spose_not_then assume_tac >>
+             `v j ≤ v lo` by
+               (qpat_x_assum `∀i j. i ≤ j ∧ j < _ ⇒ v i ≤ v j` irule >> decide_tac) >>
+             metis_tac[REAL_LE_TRANS, REAL_NOT_LE]) >>
+          ASM_REWRITE_TAC[] >>
+          qpat_x_assum `∀i j. i ≤ j ∧ j < _ ⇒ v i ≤ v j` irule >> simp[])
+      >- metis_tac[REAL_NOT_LT] >>
+      metis_tac[REAL_LE_TRANS]) >>
+  ASM_REWRITE_TAC[] >>
+  rpt strip_tac >> drule f64_finite_code_cases >> strip_tac >>
+  rename1 `j < 0x7ff0000000000000` >>
+  `abs (float_to_real z) = v j` by metis_tac[] >>
+  `j ≤ lo` by
+    (spose_not_then assume_tac >>
+     `v (lo + 1) ≤ v j` by
+       (qpat_x_assum `∀i j. i ≤ j ∧ j < _ ⇒ v i ≤ v j` irule >> decide_tac) >>
+     metis_tac[REAL_LET_TRANS, REAL_NOT_LE]) >>
+  ASM_REWRITE_TAC[] >>
+  qpat_x_assum `∀i j. i ≤ j ∧ j < _ ⇒ v i ≤ v j` irule >> decide_tac
+QED
+
+Theorem f64_sqrt_round_correct:
+  0 < n ∧ n < 2 ** 2098 ⇒
+  let target = n * 2 ** 1074;
+      lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000;
+      k = f64_sqrt_code m target lo;
+      x = sqrt (&n / 2r pow 1074);
+      f = fp64_to_float (n2w k) in
+    f = float_round m F x ∧ float_is_finite f ∧
+    (float_to_real f = x ⇔ f64_magnitude lo * f64_magnitude lo = target) ∧
+    x ≤ largest (:52 # 11) ∧ 2r pow 52 / 2r pow 1074 ≤ x
+Proof
+  strip_tac >>
+  SIMP_TAC bool_ss [LET_THM] >>
+  qabbrev_tac `target = n * 2 ** 1074` >>
+  qabbrev_tac `lo = f64_sqrt_bracket 63 target 0 0x7ff0000000000000` >>
+  qabbrev_tac `k = f64_sqrt_code m target lo` >>
+  qabbrev_tac `p = 2r pow 1074` >>
+  qabbrev_tac `x = sqrt (&target) / p` >>
+  qabbrev_tac `v = λj. &(f64_magnitude j) / p` >>
+  `sqrt (&n / p) = x` by metis_tac[f64_sqrt_scaled, Abbr `p`, Abbr `target`, Abbr `x`] >>
+  ASM_REWRITE_TAC[] >>
+  `0 < p ∧ 0 ≤ x` by simp[Abbr `p`, Abbr `x`, SQRT_POS_LE, REAL_LE_DIV] >>
+  `f64_magnitude lo * f64_magnitude lo ≤ target ∧
+   target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ∧
+   lo + 1 ≤ 0x6000000000000000` by
+    (drule_all f64_sqrt_bracket_bounds >>
+     SIMP_TAC bool_ss [LET_THM, GSYM (Abbr `target`), GSYM (Abbr `lo`)]) >>
+  `v lo ≤ x ∧ x < v (lo + 1) ∧ (x = v lo ⇔ f64_magnitude lo * f64_magnitude lo = target)` by
+    (drule_all f64_sqrt_real_bracket >>
+     ASM_SIMP_TAC bool_ss [LET_THM, Abbr `v`, Abbr `x`, Abbr `p`]) >>
+  `v (lo + 1) ≤ largest (:52 # 11)` by
+    (ASM_SIMP_TAC bool_ss [f64_largest_units, Abbr `v`, GSYM (Abbr `p`),
+      REAL_LE_RDIV_CANCEL, REAL_LE] >>
+     irule LESS_IMP_LESS_OR_EQ >> irule f64_magnitude_strict_mono >> decide_tac) >>
+  `x ≤ largest (:52 # 11) ∧ x < threshold (:52 # 11)` by
+    metis_tac[REAL_LT_IMP_LE, REAL_LTE_TRANS, REAL_LET_TRANS, largest_lt_threshold] >>
+  `(2r pow 52) pow 2 ≤ &target` by
+    (ASM_SIMP_TAC bool_ss [Abbr `target`, REAL_OF_NUM_POW, REAL_LE] >>
+     EVAL_TAC >> decide_tac) >>
+  `2r pow 52 / p ≤ x` by
+    (ASM_SIMP_TAC bool_ss [Abbr `x`, REAL_LE_RDIV_CANCEL] >>
+     irule (SIMP_RULE bool_ss [POW_2_SQRT, POW_POS, REAL_POS]
+       (Q.SPECL [`(2r pow 52) pow 2`, `&target`] SQRT_MONO_LE)) >>
+     ASM_SIMP_TAC bool_ss [POW_POS, REAL_POS]) >>
+  `lo + 1 < 0x7ff0000000000000` by decide_tac >>
+  `k < 0x7ff0000000000000` by (rw[Abbr `k`, f64_sqrt_code_def] >> decide_tac) >>
+  `f64_with_sign F (n2w k) = (n2w k : word64)` by
+    (`k < 9223372036854775808 ∧ k < dimword(:64)` by
+       (rewrite_tac[EVAL ``dimword(:64)``] >> decide_tac) >>
+     simp[f64_with_sign_def, f64_code_def, dimword_def, LESS_MOD]) >>
+  `float_is_finite (fp64_to_float (n2w k)) ∧ float_to_real (fp64_to_float (n2w k)) = v k` by
+    (drule f64_decode_finite_value >>
+     disch_then (qspec_then `F` mp_tac) >>
+     ASM_SIMP_TAC bool_ss [Abbr `v`, Abbr `p`]) >>
+  `fp64_to_float (n2w k) = float_round m F x` by
+    (Cases_on `m = roundTiesToEven`
+     >- (mp_tac (Q.INST [`k` |-> `k`, `lo` |-> `lo`, `target` |-> `target`]
+           f64_sqrt_midpoint_certificate) >>
+         ASM_SIMP_TAC bool_ss [Abbr `k`, f64_sqrt_code_def, LET_THM,
+           GSYM (Abbr `p`), GSYM (Abbr `x`)]) >>
+     `f64_magnitude lo * f64_magnitude lo < target ⇔ v lo < (x:real)` by
+       (Cases_on `f64_magnitude lo * f64_magnitude lo = target`
+        >- (`(x:real) = v lo` by metis_tac[] >> simp[REAL_LT_REFL]) >>
+        `f64_magnitude lo * f64_magnitude lo < target` by decide_tac >>
+        `(x:real) ≠ v lo` by metis_tac[] >>
+        ASM_REWRITE_TAC[] >>
+        qpat_x_assum `v lo ≤ (x:real)` mp_tac >>
+        qpat_x_assum `(x:real) ≠ v lo` mp_tac >> REAL_ARITH_TAC) >>
+     mp_tac (Q.INST [`k` |-> `k`, `lo` |-> `lo`, `m` |-> `m`, `x` |-> `x`]
+       f64_sqrt_directed_round) >>
+     ASM_SIMP_TAC bool_ss [GSYM (Abbr `p`), GSYM (Abbr `v`),
+       Abbr `k`, f64_sqrt_code_def, LET_THM] >>
+     RULE_ASSUM_TAC (CONV_RULE (DEPTH_CONV BETA_CONV)) >> simp[]) >>
+  `(float_to_real (fp64_to_float (n2w k)) = x ⇔ f64_magnitude lo * f64_magnitude lo = target)` suffices_by
+    metis_tac[Abbr `p`] >>
+  eq_tac
+  >- (strip_tac >>
+      `k = lo ∨ k = lo + 1` by (simp[Abbr `k`, f64_sqrt_code_def] >> metis_tac[]) >>
+      metis_tac[REAL_LT_IMP_NE]) >>
+  strip_tac >>
+  `f64_magnitude lo < f64_magnitude (lo + 1)` by
+    (irule f64_magnitude_strict_mono >> decide_tac) >>
+  `(2 * f64_magnitude lo) * (2 * f64_magnitude lo) <
+    (f64_magnitude lo + f64_magnitude (lo + 1)) *
+    (f64_magnitude lo + f64_magnitude (lo + 1))` by
+    (irule LESS_EQ_LESS_TRANS >>
+     qexists_tac `(f64_magnitude lo + f64_magnitude (lo + 1)) * (2 * f64_magnitude lo)` >>
+     conj_tac >- (simp[LT_MULT_LCANCEL] >> decide_tac) >>
+     irule LESS_MONO_MULT >> decide_tac) >>
+  `4 * target < (f64_magnitude lo + f64_magnitude (lo + 1)) *
+    (f64_magnitude lo + f64_magnitude (lo + 1))` by
+    (qpat_x_assum `f64_magnitude lo * f64_magnitude lo = target` (SUBST1_TAC o SYM) >>
+     qpat_x_assum `(2 * f64_magnitude lo) * _ < _` mp_tac >>
+     SIMP_TAC bool_ss [AC MULT_ASSOC MULT_COMM, EVAL ``2n * 2``]) >>
+  `k = lo` by (simp[Abbr `k`, f64_sqrt_code_def] >> decide_tac) >>
+  metis_tac[]
+QED
+
 val _ = List.app cv_auto_trans
   [f64_sign_def, f64_code_def, f64_exp_def, f64_frac_def,
    f64_nan_def, f64_inf_def, f64_is_nan_def, f64_is_inf_def,
    f64_is_zero_def, f64_is_finite_def, f64_with_sign_def,
    f64_magnitude_def, f64_units_def, f64_signed_units_def,
    f64_bracket_def, f64_round_magnitude_def, f64_round_def,
-   round_away_def,
-   f64_round_directed_def, f64_round_mode_def];
+   round_away_def, f64_sqrt_bracket_def,
+   f64_round_directed_def, f64_round_mode_def, f64_sqrt_code_def];
