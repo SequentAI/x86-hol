@@ -204,3 +204,15 @@ Proof
   simp[closest_def, closest_such_def] >>
   SELECT_ELIM_TAC >> metis_tac[is_closest_exists]
 QED
+
+Theorem positive_scale_order:
+  0 < (d:real) ∧ 0 < p ⇒
+  (a / p ≤ b / (d * p) ⇔ a * d ≤ b) ∧
+  (b / (d * p) ≤ a / p ⇔ b ≤ a * d)
+Proof
+  strip_tac >>
+  `a / p = (a * d) / (d * p)` by
+    (map_every (fn q => qpat_x_assum q mp_tac) [`0 < p`, `0 < d`] >>
+     RealField.REAL_FIELD_TAC) >>
+  asm_simp_tac bool_ss [REAL_LE_RDIV_CANCEL, REAL_LT_MUL]
+QED

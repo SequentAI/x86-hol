@@ -296,18 +296,6 @@ Proof
   REAL_ASM_ARITH_TAC
 QED
 
-Triviality scale_order:
-  0 < (d:real) ∧ 0 < p ⇒
-  (a / p ≤ b / (d * p) ⇔ a * d ≤ b) ∧
-  (b / (d * p) ≤ a / p ⇔ b ≤ a * d)
-Proof
-  strip_tac >>
-  `a / p = (a * d) / (d * p)` by
-    (map_every (fn q => qpat_x_assum q mp_tac) [`0 < p`, `0 < d`] >>
-     RealField.REAL_FIELD_TAC) >>
-  asm_simp_tac bool_ss [REAL_LE_RDIV_CANCEL, REAL_LT_MUL]
-QED
-
 Triviality scaled_midpoint:
   0 < (d:real) ∧ 0 < p ⇒
   (2 * (n / (d * p)) < lo / (2 * p) + hi / p ⇔ 4 * n < (lo + 2 * hi) * d)
@@ -317,7 +305,7 @@ Proof
    lo / (2 * p) + hi / p = (lo + 2 * hi) / (2 * p)` by
     (map_every (fn q => qpat_x_assum q mp_tac) [`0 < p`, `0 < d`] >>
      RealField.REAL_FIELD_TAC) >>
-  ASM_SIMP_TAC bool_ss [GSYM REAL_NOT_LE, scale_order, REAL_LT_MUL, REAL_ARITH ``0r < 2``]
+  ASM_SIMP_TAC bool_ss [GSYM REAL_NOT_LE, positive_scale_order, REAL_LT_MUL, REAL_ARITH ``0r < 2``]
 QED
 
 Triviality scaled_half:
@@ -328,7 +316,7 @@ Proof
   `n / (d * p) = (2 * n) / (d * (2 * p))` by
     (map_every (fn q => qpat_x_assum q mp_tac) [`0 < p`, `0 < d`] >>
      RealField.REAL_FIELD_TAC) >>
-  ASM_SIMP_TAC bool_ss [scale_order, REAL_LT_MUL, REAL_ARITH ``0r < 2``]
+  ASM_SIMP_TAC bool_ss [positive_scale_order, REAL_LT_MUL, REAL_ARITH ``0r < 2``]
 QED
 
 local
@@ -351,9 +339,9 @@ Proof
   SIMP_TAC bool_ss [f64_tiny_def, positive_edges] >>
   fold_abbrevs [`Abbrev (p = _)`] >>
   Cases_on `m = roundTiesToEven` >> Cases_on `round_away m s` >>
-  ASM_SIMP_TAC bool_ss [scaled_midpoint, scaled_half, scale_order, REAL_LT_MUL,
+  ASM_SIMP_TAC bool_ss [scaled_midpoint, scaled_half, positive_scale_order, REAL_LT_MUL,
                        REAL_ARITH ``0r < 2``] >>
-  ASM_SIMP_TAC bool_ss [GSYM REAL_NOT_LE, scale_order] >>
+  ASM_SIMP_TAC bool_ss [GSYM REAL_NOT_LE, positive_scale_order] >>
   CONV_TAC RealField.REAL_RAT_REDUCE_CONV >>
   simp[REAL_OF_NUM_MUL, REAL_LE, REAL_LT]
 QED
@@ -418,7 +406,7 @@ Proof
    (x < 2r / 2r pow (INT_MAX (:11)) ⇔ n < 2 ** 52 * d)` by
     (qabbrev_tac `p = 2r pow 1074` >>
      `0 < p ∧ 0 < (&d:real)` by simp[Abbr `p`] >>
-     ASM_SIMP_TAC bool_ss [Abbr `x`, GSYM REAL_NOT_LE, scale_order,
+     ASM_SIMP_TAC bool_ss [Abbr `x`, GSYM REAL_NOT_LE, positive_scale_order,
                            REAL_OF_NUM_MUL, REAL_LE] >> decide_tac) >>
   `(n2w (INT_MIN (:11)) : (11 + 1) word) = 1024w` by EVAL_TAC >>
   `float_is_infinite (float_round m s r : (52,11) float) = f64_is_inf (f64_round_mode m s n d)` by
