@@ -210,6 +210,24 @@ def address_size_32(d: Disassembled) -> bool:
             or 0xA0 <= opcode <= 0xA3 and not d.mnemonic.startswith("movabs"))
 
 
+def binary64_instruction(m: str, ops: list[str]) -> str | None:
+    if m in ("addsd", "subsd", "mulsd", "divsd", "sqrtsd"):
+        return f"ScalarSD {m[:-2].capitalize()}SD {xmm(ops[1])}w {vector_source(ops[0])}"
+    if m.rstrip("lq") == "cvtsi2sd":
+        src, size = operand(ops[0])
+        if size is None:
+            size = "S64" if m.endswith("q") else "S32"
+        return f"CvtSI2SD {size} {xmm(ops[1])}w {src}"
+    if m.rstrip("lq") in ("cvtsd2si", "cvttsd2si"):
+        dst, size = register(ops[1])
+        return f"CvtSD2SI {flag(m.startswith('cvtt'))} {size} {dst}w {vector_source(ops[0])}"
+    if m in ("cvtpd2dq", "cvttpd2dq"):
+        return f"CvtPD2DQ {flag(m.startswith('cvtt'))} {xmm(ops[1])}w {vector_source(ops[0])}"
+    if m == "cvtdq2pd":
+        return f"CvtDQ2PD {xmm(ops[1])}w {vector_source(ops[0])}"
+    return None
+
+
 def instruction(d: Disassembled) -> str:
     """The model's instruction for llvm-objdump's mnemonic and operands."""
     if address_size_32(d):
@@ -263,20 +281,9 @@ def instruction(d: Disassembled) -> str:
         return f"{m.capitalize()} {memory(ops[0])}"
     if m[:-1] in ("comis", "ucomis") and m[-1] in ("s", "d"):
         return f"Comis {flag(m.endswith('d'))} {flag(m.startswith('c'))} {xmm(ops[1])}w {vector_source(ops[0])}"
-    if m in ("addsd", "subsd", "mulsd", "divsd", "sqrtsd"):
-        return f"ScalarSD {m[:-2].capitalize()}SD {xmm(ops[1])}w {vector_source(ops[0])}"
-    if m.rstrip("lq") == "cvtsi2sd":
-        src, size = operand(ops[0])
-        if size is None:
-            size = "S64" if m.endswith("q") else "S32"
-        return f"CvtSI2SD {size} {xmm(ops[1])}w {src}"
-    if m.rstrip("lq") in ("cvtsd2si", "cvttsd2si"):
-        dst, size = register(ops[1])
-        return f"CvtSD2SI {flag(m.startswith('cvtt'))} {size} {dst}w {vector_source(ops[0])}"
-    if m in ("cvtpd2dq", "cvttpd2dq"):
-        return f"CvtPD2DQ {flag(m.startswith('cvtt'))} {xmm(ops[1])}w {vector_source(ops[0])}"
-    if m == "cvtdq2pd":
-        return f"CvtDQ2PD {xmm(ops[1])}w {vector_source(ops[0])}"
+    binary64 = binary64_instruction(m, ops)
+    if binary64 is not None:
+        return binary64
     if m[-2:] in FP_FORMATS:
         fmt = m[-2:].upper()
         if m[:-2] in ("min", "max"):

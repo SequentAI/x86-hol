@@ -1,4 +1,5 @@
 import struct
+from collections.abc import Callable
 
 from cases import DATA_BASE, FLAG_MASK, MXCSR_RESET, RAX, RCX, RSP, STACK_TOP, ExecCase
 
@@ -95,6 +96,11 @@ def fp_cases() -> list[ExecCase]:
             add(f"min{suffix} unreadable m128 faults", f"{prefix} 0f 5d 00",
                 data=bytes(16), data_prot="")
 
+    add_binary64_cases(add)
+    return cases
+
+
+def add_binary64_cases(add: Callable[..., None]) -> None:
     def f64(value: float) -> int:
         return int.from_bytes(struct.pack("<d", value), "little")
 
@@ -171,5 +177,3 @@ def fp_cases() -> list[ExecCase]:
         high | (0x80000000 << 32) | 0x7FFFFFFF)
     add("cvtdq2pd reads unaligned m64", "f3 0f e6 00", high,
         data=bytes(1) + (0x80000000FFFFFFFF).to_bytes(8, "little"), offset=1)
-
-    return cases
