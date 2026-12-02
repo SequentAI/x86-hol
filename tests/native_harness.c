@@ -5,12 +5,13 @@
    at fixed addresses, loads all sixteen registers, XMM0..XMM15 and the flags,
    jumps to the entry point, and stops at the first int3 (the code page is
    filled with 0xCC) or fault. Prints one line per case:
-     reached <rip> <rax> ... <r15> <flags> <xmm0> ... <xmm15> <data> <stack>
-     fault fetch|load|store|divide|alignment <data> <stack>
+     reached <rip> <rax> ... <r15> <flags> <xmm0> ... <xmm15> <mxcsr> <data> <stack>
+     fault fetch|load|store|divide|alignment <mxcsr> <data> <stack>
    in hex, where rip is the int3's address, flags keeps CF PF AF ZF SF DF OF,
    data is the DATA_SIZE bytes at DATA_BASE and stack the STACK_WINDOW bytes
    at the top of the stack page, where the case stopped. */
 #define _GNU_SOURCE
+#include <cpuid.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -39,14 +40,16 @@ struct test_case {
   uint32_t data_prot;
   uint32_t stack_prot;
   uint8_t xmm[16][16];
+  uint32_t mxcsr;
+  uint32_t padding;
 };
 
-/* Register context handed to enter(): regs[0..15], rflags, rip, xmm[0..15]. */
 struct context {
   uint64_t regs[16];
   uint64_t rflags;
   uint64_t rip;
   uint8_t xmm[16][16];
+  uint32_t mxcsr;
 };
 
 void enter(struct context *context);
@@ -56,6 +59,7 @@ __asm__(
     ".text\n"
     ".globl enter\n"
     "enter:\n"
+    "  ldmxcsr 400(%rdi)\n"
     "  pushq 128(%rdi)\n"
     "  popfq\n"
     "  movq 136(%rdi), %rax\n"
@@ -101,12 +105,14 @@ static mcontext_t caught_context;
 /* XMM0..XMM15 as the signal frame saved them; copied here because the frame
    is gone after siglongjmp. */
 static struct _libc_xmmreg caught_xmm[16];
+static uint32_t caught_mxcsr;
 
 static void on_signal(int signal, siginfo_t *info, void *context) {
   caught_signal = signal;
   caught_info = *info;
   caught_context = ((ucontext_t *)context)->uc_mcontext;
   memcpy(caught_xmm, caught_context.fpregs->_xmm, sizeof caught_xmm);
+  caught_mxcsr = caught_context.fpregs->mxcsr;
   siglongjmp(resume, 1);
 }
 
@@ -128,6 +134,9 @@ static void load_page(uintptr_t base, const uint8_t *bytes, int prot) {
 }
 
 int main(void) {
+  unsigned eax, ebx, ecx, edx;
+  __cpuid(0, eax, ebx, ecx, edx);
+  fprintf(stderr, "CPU vendor %.4s%.4s%.4s\n", (char *)&ebx, (char *)&edx, (char *)&ecx);
   /* A line per case, so a run that stalls shows the case it stalled on. */
   setvbuf(stdout, NULL, _IOLBF, 0);
   /* Each page is followed by an inaccessible one, as in the model's test
@@ -163,7 +172,10 @@ int main(void) {
     memcpy(context.xmm, test.xmm, sizeof context.xmm);
     context.rflags = 0x202 | (test.rflags & FLAG_MASK);
     context.rip = test.rip;
+    context.mxcsr = test.mxcsr;
     if (sigsetjmp(resume, 1) == 0) enter(&context);
+    const uint32_t reset = 0x1f80;
+    __asm__ volatile ("ldmxcsr %0" : : "m" (reset));
     uint64_t rip = (uint64_t)caught_context.gregs[REG_RIP];
     if (caught_signal == SIGTRAP) {
       printf("reached %llx", (unsigned long long)(rip - 1));
@@ -187,6 +199,7 @@ int main(void) {
       fprintf(stderr, "unexpected signal %d at %llx\n", caught_signal, (unsigned long long)rip);
       return 1;
     }
+    printf(" %x", caught_mxcsr);
     print_bytes(DATA_BASE, DATA_SIZE);
     print_bytes(STACK_BASE + PAGE - STACK_WINDOW, STACK_WINDOW);
     putchar('\n');
