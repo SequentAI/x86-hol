@@ -57,3 +57,13 @@ jobs:
 
       - name: Check instruction execution on x86-64 hardware
         run: python3 tests/generate_exec.py --check
+
+      - name: Record native floating-point cases
+        run: python3 tests/generate_exec.py --fp
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x86-fp-cases
+          path: tests/x86FpCasesScript.sml
+          if-no-files-found: error
+          retention-days: 7
