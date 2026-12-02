@@ -41,6 +41,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Probe SSE floating point
+        run: |
+          cc -std=gnu11 -O2 -Wall -Wextra -Werror -mno-red-zone tests/probe_fp.c -o /tmp/probe-fp
+          /tmp/probe-fp
+
       - name: Install Zig and llvm-objdump
         run: |
           pipx install ziglang==0.17.0
