@@ -95,9 +95,10 @@ int main(void)
     PROBE("ucomiss SNaN/sub", "ucomiss " SRC, snan, sub, reset);
     PROBE("ucomiss zero/sub", "ucomiss " SRC, zero, sub, reset);
     PROBE("minss sub/SNaN", "minss " SRC, sub, snan, reset);
-    PROBE("cmp imm 0x00", "cmpps $0x00, " SRC, one, one, reset);
-    PROBE("cmp imm 0x08", "cmpps $0x08, " SRC, one, one, reset);
-    PROBE("cmp imm 0x10", "cmpps $0x10, " SRC, one, one, reset);
+    PROBE("cmp imm 0x00", "cmpps $0x00, " SRC, qnan, one, reset);
+    PROBE("cmp imm 0x08", "cmpps $0x08, " SRC, qnan, one, reset);
+    PROBE("cmp imm 0x10", "cmpps $0x10, " SRC, qnan, one, reset);
+    PROBE("cmp imm 0x07", "cmpps $0x07, " SRC, qnan, one, reset);
     PROBE("cmp imm 0x27", "cmpps $0x27, " SRC, qnan, one, reset);
     PROBE("cmp imm 0x47", "cmpps $0x47, " SRC, qnan, one, reset);
     PROBE("cmp imm 0x87", "cmpps $0x87, " SRC, qnan, one, reset);
