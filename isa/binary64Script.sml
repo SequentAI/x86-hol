@@ -1122,3 +1122,12 @@ Proof
   rpt strip_tac >>
   drule f64_finite_code_cases >> strip_tac >> gvs[] >> metis_tac[]
 QED
+
+val _ = List.app cv_auto_trans
+  [f64_sign_def, f64_code_def, f64_exp_def, f64_frac_def,
+   f64_nan_def, f64_inf_def, f64_is_nan_def, f64_is_inf_def,
+   f64_is_zero_def, f64_is_finite_def, f64_with_sign_def,
+   f64_magnitude_def, f64_units_def, f64_signed_units_def,
+   f64_bracket_def, f64_round_magnitude_def, f64_round_def,
+   f64_sqrt_bracket_def, f64_sqrt_def, round_away_def,
+   f64_round_directed_def, f64_round_mode_def];

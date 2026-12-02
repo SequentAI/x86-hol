@@ -163,3 +163,44 @@ Proof
     rpt strip_tac >> mp_tac (Q.SPEC `z` th)) >>
   gvs[] >> realLib.REAL_ASM_ARITH_TAC
 QED
+
+Definition round_candidates_def[nocompute]:
+  round_candidates m x : ('t,'w) float set =
+    {f | float_is_finite f ∧
+         (case m of
+           roundTiesToEven => T
+         | roundTowardZero => abs (float_to_real f) ≤ abs x
+         | roundTowardPositive => x ≤ float_to_real f
+         | roundTowardNegative => float_to_real f ≤ x)}
+End
+
+Theorem round_inside_choice:
+  (if m = roundTiesToEven then abs x < threshold (:'t # 'w)
+   else abs x ≤ largest (:'t # 'w)) ∧
+  (round_candidates m x : ('t,'w) float set) ≠ {} ⇒
+  is_closest (round_candidates m x) x (round m x : ('t,'w) float) ∧
+  (m = roundTiesToEven ⇒
+   ∀b:('t,'w) float. is_closest (round_candidates m x) x b ∧
+      ¬word_lsb b.Significand ⇒
+      ¬word_lsb (round m x : ('t,'w) float).Significand)
+Proof
+  strip_tac >>
+  Cases_on `m = roundTiesToEven`
+  >- (gvs[] >>
+      `round_candidates roundTiesToEven x = (float_is_finite : ('t,'w) float set)` by
+        simp[round_candidates_def, pred_setTheory.EXTENSION, pred_setTheory.IN_APP] >>
+      `¬(x ≤ -threshold (:'t # 'w)) ∧ ¬(threshold (:'t # 'w) ≤ x)` by
+        (qpat_x_assum `abs x < _` mp_tac >> realLib.REAL_ARITH_TAC) >>
+      ASM_SIMP_TAC bool_ss [round_def, TypeBase.case_def_of ``:rounding``,
+                            LET_THM, real_ge, closest_such_def] >>
+      SELECT_ELIM_TAC >> simp[is_closestP_finite_float_exists]) >>
+  `¬(x < -largest (:'t # 'w)) ∧ ¬(largest (:'t # 'w) < x)` by
+    (gvs[] >> qpat_x_assum `abs x ≤ _` mp_tac >> realLib.REAL_ARITH_TAC) >>
+  `(round m x : ('t,'w) float) = closest (round_candidates m x) x` by
+    (Cases_on `m` >>
+     gvs[Once round_def, round_candidates_def, LET_THM, real_gt, real_ge]) >>
+  simp[] >>
+  qabbrev_tac `c = round_candidates m x : ('t,'w) float set` >>
+  simp[closest_def, closest_such_def] >>
+  SELECT_ELIM_TAC >> metis_tac[is_closest_exists]
+QED
