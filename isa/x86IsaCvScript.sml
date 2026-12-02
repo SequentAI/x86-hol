@@ -275,6 +275,7 @@ Proof
        abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
        abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
        abstract_next_rip, abstract_result_def, case_abstract_result,
+       Q.ISPEC `abstract_result` (TypeBase.case_rand_of ``:'a option``),
        Q.ISPEC `abstract_result` COND_RAND] >>
   rpt (CASE_TAC >>
        asm_simp_tac bool_ss
