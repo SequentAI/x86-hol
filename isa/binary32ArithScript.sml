@@ -1,6 +1,6 @@
 Theory binary32Arith
 Ancestors arithmetic words integer intreal real binary_ieee binary_ieeeProps
-          binary32 binary32Flags binary64RoundProof binaryFloatGrid machine_ieee cv_std x86Fp
+          binary32 binary32Flags binary64RoundProof binaryFloatGrid machine_ieee cv_std
 Libs cv_transLib realLib wordsLib
 
 Definition f32_is_subnormal_def:
@@ -277,8 +277,8 @@ Proof
 QED
 
 val _ = List.app
-  (cv_auto_trans o SIMP_RULE (srw_ss()) [fp_is_subnormal_bits, fp_is_signalling_bits, fp_is_nan_bits,
-                                        fp32_to_float_def])
+  (cv_auto_trans o SIMP_RULE (srw_ss()) [float_is_subnormal_def, float_is_signalling_def,
+     GSYM (cj 1 f32_decode_classification), fp32_to_float_def])
   [f32_is_subnormal_def, f32_is_signalling_def];
 
 val _ = List.app cv_auto_trans

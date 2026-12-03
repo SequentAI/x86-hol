@@ -3623,6 +3623,21 @@ End
 (* One instruction of len bytes at s.rip. Operand addresses are computed in
    s, before RIP moves past the instruction. Results the SDM leaves
    undefined are selected by the run's x86_cpu parameter. *)
+Definition execute_fp_arithmetic_def:
+  execute_fp_arithmetic ops fmt op d src len s =
+    if ¬fp_masked s.mxcsr ∨ (case op of FpRound imm => 15w <₊ imm | _ => F)
+     then Fault Unsupported
+     else
+       let (bits,count) = fp_vector_size fmt in
+       case read_vec ops s len (bits * count DIV 8) src of
+         Fault k => Fault k
+       | Next v =>
+           case fp_vector_result fmt op s.mxcsr (read_xmm ops s d) v of
+             NONE => Fault Unsupported
+           | SOME (r, raised) =>
+               Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)
+End
+
 Definition execute_with_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
@@ -4100,14 +4115,7 @@ Definition execute_with_def:
                           ZF := (order = EQ ∨ order = UN); SF := F; OF := F |> in
            Next (s with <| flags := flags; mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (ScalarSD op d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_vec ops s len 8 src of
-       Fault k => Fault k
-     | Next v =>
-         let dst = read_xmm ops s d;
-             (r, raised) = sd_lane op s.mxcsr (w2w dst) (w2w v) in
-         Next (write_xmm ops d (insert_lane 64 0 dst (w2w r)) s with
-               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+    execute_fp_arithmetic ops SD (FpArith op) d src len s ∧
   execute_with ops cpu u (CvtSI2SD sz d src) len s =
     (if ¬fp_masked s.mxcsr then Fault Unsupported
      else case read_operand ops sz s len src of
@@ -4145,17 +4153,7 @@ Definition execute_with_def:
          Next (write_sized ops sz d r s with
                <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (FpArithmetic fmt op d src) len s =
-    (if ¬fp_masked s.mxcsr ∨ (case op of FpRound imm => 15w <₊ imm | _ => F)
-     then Fault Unsupported
-     else
-       let (bits,count) = fp_vector_size fmt in
-       case read_vec ops s len (bits * count DIV 8) src of
-         Fault k => Fault k
-       | Next v =>
-           case fp_vector_result fmt op s.mxcsr (read_xmm ops s d) v of
-             NONE => Fault Unsupported
-           | SOME (r, raised) =>
-               Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+    execute_fp_arithmetic ops fmt op d src len s ∧
   execute_with ops cpu u (FpConvert op d src) len s =
     (if ¬fp_masked s.mxcsr then Fault Unsupported
      else case read_vec ops s len (fp_convert_bytes op) src of
