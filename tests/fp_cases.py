@@ -248,6 +248,9 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
             packed(bits, encode(-0.25), encode(2.5)))
         add(f"round{suffix} sets IE even with PE suppressed", f"66 0f 3a {round_opcode} c1 0b", left,
             packed(bits, encode(-1.25), encode(float("inf")) | 1))
+        for control, bits_set in (("DAZ off", 0), ("DAZ on", 0x40)):
+            add(f"round{suffix} subnormal with {control}", f"66 0f 3a {round_opcode} c1 02",
+                left, packed(bits, 1, (1 << (bits - 1)) | 1), mxcsr=MXCSR_RESET | bits_set)
 
     add_dot_product_cases(add)
 
@@ -266,12 +269,18 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
 def add_dot_product_cases(add: Callable[..., None]) -> None:
     add("dpps pairwise sum loses two half ulps", "66 0f 3a 40 c1 f1",
         packed(32, f32(2**25), f32(1), f32(-(2**25)), f32(1)), packed(32, *([f32(1)] * 4)))
-    for suffix, encode, opcode in (("ps", f32, "40"), ("pd", f64, "41")):
+    for suffix, bits, encode, opcode in (("ps", 32, f32, "40"), ("pd", 64, f64, "41")):
         one_up = encode(1) + 1
         add(f"dp{suffix} raises PE from a product with an exact reduction",
             f"66 0f 3a {opcode} c1 11", one_up, one_up)
         add(f"dp{suffix} raises OE and PE from a product", f"66 0f 3a {opcode} c1 11",
             encode(float("inf")) - 1, encode(2))
+        min_normal = encode(2 ** (-126 if bits == 32 else -1022))
+        for control, bits_set in (("DAZ off", 0), ("DAZ on", 0x40)):
+            add(f"dp{suffix} denormal multiplicand with {control}", f"66 0f 3a {opcode} c1 11",
+                1, encode(2), mxcsr=MXCSR_RESET | bits_set)
+            add(f"dp{suffix} denormal product from normal sources with {control}",
+                f"66 0f 3a {opcode} c1 11", min_normal, encode(0.5), mxcsr=MXCSR_RESET | bits_set)
     for mode, control_bits in (("nearest", 0), ("upward", 0x4000)):
         add(f"dppd rounds the sum of two selected products {mode}", "66 0f 3a 41 c1 33",
             packed(64, f64(1), f64(2**-53)), packed(64, f64(1), f64(1)),
@@ -331,6 +340,9 @@ def add_packed_operand_cases(add: Callable[..., None], suffix: str, bits: int,
         for label, control_bits in (("with DE", 0), ("with DAZ", 0x40)):
             add(f"{op}{suffix} denormal and infinite sources {label}", f"{horizontal_prefix} 0f {opcode} c1",
                 packed(bits, sign | 1, sign), packed(bits, inf, encode(1)), mxcsr=MXCSR_RESET | control_bits)
+        for kind, nan in (("QNaN", qnan), ("SNaN", snan)):
+            add(f"{op}{suffix} only {kind} sources", f"{horizontal_prefix} 0f {opcode} c1",
+                packed(bits, nan, encode(2)), packed(bits, encode(1), nan ^ sign))
     for op, opcode in (("hadd", "7c"), ("hsub", "7d")):
         add(f"{op}{suffix} picks the low-lane NaN", f"{horizontal_prefix} 0f {opcode} c1",
             packed(bits, qnan, snan), packed(bits, snan, qnan))
@@ -345,8 +357,7 @@ def add_conversion_cases(add: Callable[..., None]) -> None:
     add("cvttss2si signed r64 truncates", "f3 48 0f 2c c1", b=f32(-1.75), mxcsr=MXCSR_RESET | 0x2000)
     add("cvtss2si valid int32 minimum", "f3 0f 2d c1", b=f32(-(1 << 31)))
     add("cvtss2si int32 overflow", "f3 0f 2d c1", b=f32(1 << 31))
-    add("cvtss2si rounds subnormal upward", "f3 0f 2d c1", b=1, mxcsr=MXCSR_RESET | 0x4000)
-    add("cvtss2si applies DAZ", "f3 0f 2d c1", b=1, mxcsr=MXCSR_RESET | 0x4040)
+    add_conversion_daz_cases(add, upper)
     add("cvtdq2ps uses all signed dwords", "0f 5b c1", upper,
         packed(32, 1, 0x80000000, 0xFFFFFFFF, 0x7FFFFFFF))
     for label, prefix in (("rounds by RC", "66"), ("truncates irrespective of RC", "f3")):
@@ -355,9 +366,8 @@ def add_conversion_cases(add: Callable[..., None]) -> None:
             mxcsr=MXCSR_RESET | 0x4000)
     add("cvtps2pd takes two low lanes from unaligned m64", "0f 5a 00", upper,
         data=bytes(1) + packed(32, 0x80000001, f32(3.5)).to_bytes(8, "little"), offset=1)
+    add("cvtps2pd reads m64 at page end", "0f 5a 00", upper, offset=0x1000 - 8)
     add("cvtss2sd widens and quiets signalling NaN", "f3 0f 5a c1", upper, 0xFF801234)
-    add("cvtss2sd applies DAZ to negative subnormal", "f3 0f 5a c1", upper, 0x80000001,
-        mxcsr=MXCSR_RESET | 0x40)
     add("cvtpd2ps clears high half", "66 0f 5a c1", upper,
         packed(64, f64(2.5), 0xFFF00000C0000000))
     add("cvtpd2ps aligned source exact tiny with FTZ", "66 0f 5a 00", upper,
@@ -366,3 +376,23 @@ def add_conversion_cases(add: Callable[..., None]) -> None:
     add("cvtsd2ss preserves a tiny negative sign", "f2 0f 5a c1", upper, f64(-2**-151))
     add("cvtsd2ss directed overflow", "f2 0f 5a c1", upper, f64(2**128),
         mxcsr=MXCSR_RESET | 0x6000)
+
+
+def add_conversion_daz_cases(add: Callable[..., None], upper: int) -> None:
+    for control, bits_set in (("DAZ off", 0), ("DAZ on", 0x40)):
+        csr = MXCSR_RESET | bits_set
+        add(f"cvtss2si rounds subnormal upward with {control}", "f3 0f 2d c1", b=1,
+            mxcsr=csr | 0x4000)
+        add(f"cvttss2si truncates subnormal with {control}", "f3 0f 2c c1", b=1, mxcsr=csr)
+        add(f"cvtps2dq rounds subnormals upward with {control}", "66 0f 5b c1", upper,
+            packed(32, 1, 0x80000001), mxcsr=csr | 0x4000)
+        add(f"cvttps2dq truncates subnormals with {control}", "f3 0f 5b c1", upper,
+            packed(32, 1, 0x80000001), mxcsr=csr)
+        add(f"cvtps2pd widens subnormals with {control}", "0f 5a c1", upper,
+            packed(32, 1, 0x80000001), mxcsr=csr)
+        add(f"cvtss2sd widens a negative subnormal with {control}", "f3 0f 5a c1", upper,
+            0x80000001, mxcsr=csr)
+        add(f"cvtsd2ss narrows a double subnormal with {control}", "f2 0f 5a c1", upper,
+            1, mxcsr=csr | 0x4000)
+        add(f"cvtpd2ps narrows double subnormals with {control}", "66 0f 5a c1", upper,
+            packed(64, 1, 0x8000000000000001), mxcsr=csr | 0x4000)
