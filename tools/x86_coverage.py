@@ -28,8 +28,8 @@ operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
 invalid); UNREACHABLE names each with its reason, and the report flags any
 other unreached tier-1 iform and any of these the sweep reaches.
 
-Tier-2 forms the model leaves out (IEEE-754 arithmetic and conversion, MMX
-registers) are named by class in LEFT_OUT with the reason. The tool exits
+Tier-2 forms the model leaves out (MMX register operands) are named by
+class in LEFT_OUT with the reason. The tool exits
 non-zero when a tier-2 iform is not covered and not named there, or named
 there and covered.
 
@@ -108,7 +108,6 @@ EXCLUDED = {
 EXCLUDED_CLASSES = {c: why for why, names in EXCLUDED.items() for c in names.split()}
 # Classes of tier 2 the model leaves out, with the reason.
 LEFT_OUT = {
-    "implementation-specific approximation": "RCPPS RCPSS RSQRTPS RSQRTSS",
     "MMX register operand": "MOVDQ2Q MOVQ2DQ CVTPI2PS CVTPS2PI CVTTPS2PI CVTPI2PD CVTPD2PI "
                             "CVTTPD2PI",
 }
@@ -233,6 +232,8 @@ HOL_FORMS: dict[str, set[str]] = {
     **{f"FpArithmetic {fmt} FpHorizontal T": {f"HSUB{fmt}"} for fmt in ("PS", "PD")},
     **{f"FpArithmetic {fmt} FpDot": {f"DP{fmt}"} for fmt in ("PS", "PD")},
     **{f"FpArithmetic {fmt} FpRound": {f"ROUND{fmt}"} for fmt in ("SS", "SD", "PS", "PD")},
+    **{f"FpApprox {op} {scalar}": {f"{op.upper()}{fmt}"}
+       for op in ("Rcp", "Rsqrt") for scalar, fmt in (("T", "SS"), ("F", "PS"))},
     **{f"FpConvert Cvt{op}": {f"CVT{op}"} for op in ("PS2PD", "PD2PS", "SS2SD", "SD2SS", "DQ2PS")},
     "FpConvert CvtPS2DQ F": {"CVTPS2DQ"}, "FpConvert CvtPS2DQ T": {"CVTTPS2DQ"},
     "CvtSI2SS": {"CVTSI2SS"}, "CvtSS2SI F": {"CVTSS2SI"}, "CvtSS2SI T": {"CVTTSS2SI"},
@@ -309,7 +310,7 @@ def hol_key(instruction: str) -> str:
     if words[0] == "FpConvert":
         arity = 3 if words[1] == "(CvtPS2DQ" else 2
         return " ".join(word.strip("()") for word in words[:arity])
-    if words[0] in ("FpBinary", "Comis"):
+    if words[0] in ("FpBinary", "FpApprox", "Comis"):
         return " ".join((words[0], words[1], words[2].lstrip("(")))
     if words[0] == "Pcmpstr":  # the length registers (NONE: implicit), then the index form
         explicit = words[1] != "NONE"

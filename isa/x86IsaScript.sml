@@ -71,7 +71,9 @@ Datatype:
   x86_cpu = <|
     bit_scan_zero : bool -> size -> word64 -> word64 option;
     shld16_over : bool -> word16 -> word16 -> word8 -> word16 option;
-    bswap16 : word16 -> word16 option
+    bswap16 : word16 -> word16 option;
+    rcp32 : word32 -> word32 option;
+    rsqrt32 : word32 -> word32 option
   |>
 End
 
@@ -79,7 +81,9 @@ Definition default_cpu_def:
   default_cpu = <|
     bit_scan_zero := K (K (K (NONE : word64 option)));
     shld16_over := K (K (K (K (NONE : word16 option))));
-    bswap16 := K (NONE : word16 option)
+    bswap16 := K (NONE : word16 option);
+    rcp32 := K (NONE : word32 option);
+    rsqrt32 := K (NONE : word32 option)
   |>
 End
 
@@ -197,6 +201,10 @@ Datatype:
 End
 
 Datatype:
+  fp_approx_op = Rcp | Rsqrt
+End
+
+Datatype:
   fp_conversion = CvtPS2PD | CvtPD2PS | CvtSS2SD | CvtSD2SS
                 | CvtDQ2PS | CvtPS2DQ bool
 End
@@ -281,6 +289,7 @@ Datatype:
   | Comis bool bool word4 rm
   | ScalarSD sd_op word4 rm
   | FpArithmetic fp_format fp_arith_op word4 rm
+  | FpApprox fp_approx_op bool word4 rm  (* 0F 52/53 /r: packed, F3: scalar *)
   | FpConvert fp_conversion word4 rm
   | CvtSI2SS size word4 rm
   | CvtSS2SI bool size word4 rm
@@ -672,6 +681,11 @@ Definition decode_sse_def:
       else if IS_SOME sd then
         (case decode_modrm bits rest of
            Decoded (d, src) n => Decoded (FpArithmetic fp (FpArith (THE sd)) d src) (2 + n)
+         | other => unmatched other)
+      else if (p = 0w ∨ p = 0xF3w) ∧ (b = 0x52w ∨ b = 0x53w) then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n =>
+             Decoded (FpApprox (if b = 0x52w then Rsqrt else Rcp) (p = 0xF3w) d src) (2 + n)
          | other => unmatched other)
       else if (p = 0x66w ∨ p = 0xF2w) ∧ (b = 0x7Cw ∨ b = 0x7Dw ∨ b = 0xD0w) then
         (case decode_modrm bits rest of
@@ -3621,6 +3635,43 @@ Definition execute_fp_arithmetic_def:
                Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)
 End
 
+(* Both instructions treat a denormal input as signed zero regardless of MXCSR. *)
+Definition fp_approx_lane_def:
+  fp_approx_lane cpu op a =
+    let x = ss_daz 0x40w a;
+        result = case op of Rcp => cpu.rcp32 x | Rsqrt => cpu.rsqrt32 x
+    in
+      case result of
+        NONE => NONE
+      | SOME w =>
+          SOME (if f32_is_nan x then x ‖ 0x00400000w
+                else if f32_is_zero x then x ‖ f32_inf
+                else if op = Rsqrt ∧ f32_sign x then 0xFFC00000w
+                else if f32_is_inf x then x && 0x80000000w
+                else if op = Rcp ∧ f32_is_subnormal w then w && 0x80000000w
+                else w)
+End
+
+Definition fp_approx_result_def:
+  fp_approx_result cpu op scalar dst src =
+    case fp_approx_lane cpu op (lane32 0 src) of
+      NONE => NONE
+    | SOME lo =>
+        if scalar then SOME (insert_lane 32 0 dst (w2w lo))
+        else
+          case (fp_approx_lane cpu op (lane32 1 src),
+                fp_approx_lane cpu op (lane32 2 src),
+                fp_approx_lane cpu op (lane32 3 src)) of
+            (SOME a, SOME b, SOME c) => SOME (lanes32 lo a b c)
+          | _ => NONE
+End
+
+Theorem fp_approx_result_default_cpu[simp]:
+  fp_approx_result default_cpu op scalar dst src = NONE
+Proof
+  Cases_on `op` >> simp[fp_approx_result_def, fp_approx_lane_def, default_cpu_def]
+QED
+
 (* One instruction of len bytes at s.rip. Operand addresses are computed in
    s, before RIP moves past the instruction. Results the SDM leaves
    undefined are selected by the run's x86_cpu parameter. *)
@@ -4140,6 +4191,13 @@ Definition execute_with_def:
                <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (FpArithmetic fmt op d src) len s =
     execute_fp_arithmetic ops fmt op d src len s ∧
+  execute_with ops cpu u (FpApprox op scalar d src) len s =
+    (case read_vec ops s len (if scalar then 4 else 16) src of
+       Fault k => Fault k
+     | Next v =>
+         case fp_approx_result cpu op scalar (read_xmm ops s d) v of
+           NONE => Fault Unsupported
+         | SOME r => Next (write_xmm ops d r s with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (FpConvert op d src) len s =
     (if ¬fp_masked s.mxcsr then Fault Unsupported
      else case read_vec ops s len (fp_convert_bytes op) src of
@@ -4275,7 +4333,9 @@ Proof
   >~ [`default_cpu.bswap16`]
   >- simp[default_cpu_def, AllCaseEqs()]
   >~ [`default_cpu.bit_scan_zero`]
-  >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[]) >>
+  >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[])
+  >~ [`fp_approx_result default_cpu`]
+  >- simp[AllCaseEqs()] >>
   simp[]
 QED
 

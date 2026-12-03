@@ -2,10 +2,25 @@ Theory x86FpTest
 Ancestors x86IsaCv x86ExecTest x86FpCases
 Libs cv_transLib wordsLib
 
-Definition fp_agrees_def:
-  fp_agrees ((mxcsr, expected, c) : fp_case) ⇔ agrees_mxcsr CpuFault mxcsr expected c
+(* Ordinary entries are observed on AMD EPYC 9V74. For special values
+   the model uses the presence of the entry and computes the result. *)
+Definition fp_test_cpu_def:
+  fp_test_cpu =
+    let special = [(0w, 0w); (0x80000000w, 0w); (0x7FC01234w, 0w);
+                   (0xFF805678w, 0w); (0x7F800000w, 0w); (0xFF800000w, 0w)]
+    in
+      CpuApprox
+        ([(0x40400000w, 0x3EAAA800w); (0xC0400000w, 0xBEAAA800w);
+          (0x7F7FFFFFw, 0w); (0xFF7FFFFFw, 0x80000000w)] ++ special)
+        ([(0x40400000w, 0x3F13C800w); (0x40800000w, 0x3EFFF800w);
+          (0x41100000w, 0x3EAAA800w); (0xC0400000w, 0w)] ++ special)
 End
 
+Definition fp_agrees_def:
+  fp_agrees ((mxcsr, expected, c) : fp_case) ⇔ agrees_mxcsr fp_test_cpu mxcsr expected c
+End
+
+val () = cv_auto_trans fp_test_cpu_def;
 val () = cv_auto_trans fp_agrees_def;
 
 fun check n =
@@ -40,6 +55,22 @@ fun check_unsupported_xmm name code mxcsr data xmm =
 
 fun check_unsupported name code mxcsr data =
   check_unsupported_xmm name code mxcsr data ``REPLICATE 16 (0w:word128)``;
+
+val () = List.app (fn (instruction, code) =>
+    check_unsupported_xmm (instruction ^ "_requires_cpu")
+      code ``0x1F80w:word32`` ``[]:word8 list``
+      ``0w :: 0x40400000404000004040000040400000w :: REPLICATE 14 (0w:word128)``)
+  [("rcpss", ``[0xF3w; 0x0Fw; 0x53w; 0xC1w]:word8 list``),
+   ("rcpps", ``[0x0Fw; 0x53w; 0xC1w]:word8 list``),
+   ("rsqrtss", ``[0xF3w; 0x0Fw; 0x52w; 0xC1w]:word8 list``),
+   ("rsqrtps", ``[0x0Fw; 0x52w; 0xC1w]:word8 list``)];
+
+Theorem rcp_flushes_a_cpu_supplied_subnormal:
+  fp_approx_lane (abstract_cpu (CpuApprox [(0xFF7FFFFFw, 0x80000001w)] []))
+    Rcp 0xFF7FFFFFw = SOME 0x80000000w
+Proof
+  REWRITE_TAC[GSYM cv_fp_approx_lane_def] >> CONV_TAC cv_eval
+QED
 
 val () = check_unsupported "roundss_rejects_reserved_control"
   ``[0x66w; 0x0Fw; 0x3Aw; 0x0Aw; 0xC1w; 0x10w]:word8 list`` ``0x1F80w:word32`` ``[]:word8 list``;

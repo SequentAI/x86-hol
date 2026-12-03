@@ -100,7 +100,35 @@ def fp_cases() -> list[ExecCase]:
     add_binary64_cases(add)
     add_packed_arithmetic_cases(add)
     add_conversion_cases(add)
+    add_approximation_cases(add)
     return cases
+
+
+def add_approximation_cases(add: Callable[..., None]) -> None:
+    upper = 0x123456789ABCDEF01234567800000000
+    sign, inf = 0x80000000, 0x7F800000
+    qnan, snan = 0x7FC01234, 0xFF805678
+    three, negative_three = f32(3), f32(-3)
+    sticky = 0x25
+
+    for op, opcode, normals in (
+        ("rcp", "53", (three, negative_three, 0x7F7FFFFF, 0xFF7FFFFF)),
+        ("rsqrt", "52", (three, f32(4), f32(9), negative_three)),
+    ):
+        add(f"{op}ss preserves upper lanes and sticky flags", f"f3 0f {opcode} c1",
+            upper, three, mxcsr=MXCSR_RESET | sticky)
+        add(f"{op}ss unaligned m32, DAZ on, exceptions unmasked", f"f3 0f {opcode} 00",
+            upper, mxcsr=0xE040 | sticky, offset=1,
+            data=b"\0" + (sign | 1).to_bytes(4, "little"))
+        packed_normals = packed(32, *normals).to_bytes(16, "little")
+        add(f"{op}ps aligned m128 and directed rounding", f"0f {opcode} 00",
+            upper, data=packed_normals, mxcsr=0x5F80 | sticky)
+        add(f"{op}ps rejects unaligned m128", f"0f {opcode} 00",
+            upper, data=b"\0" + packed_normals, offset=1)
+        add(f"{op}ps treats subnormals as signed zeros with DAZ off", f"0f {opcode} c1",
+            upper, packed(32, 1, sign | 1, 0, sign), mxcsr=sticky)
+        add(f"{op}ps quiets SNaN and handles signed infinities", f"0f {opcode} c0",
+            packed(32, qnan, snan, inf, sign | inf), mxcsr=sticky)
 
 
 def add_binary64_cases(add: Callable[..., None]) -> None:

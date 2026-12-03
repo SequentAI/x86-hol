@@ -21,22 +21,32 @@ HOL4 proves the executable finite arithmetic and integer conversion
 routines against `binary_ieee` in all four MXCSR rounding modes.
 The model applies denormals-are-zero and flush-to-zero where specified
 and preserves sticky exception flags. Floating-point computation
-returns `Fault Unsupported` when any MXCSR exception mask is clear.
+that can raise an SSE exception returns `Fault Unsupported` when any
+MXCSR exception mask is clear. RCP and RSQRT leave MXCSR and EFLAGS
+untouched.
 DPPS and DPPD also fault when a selected input or intermediate is NaN.
-The decoder rejects RCP and RSQRT approximations and MMX-register forms.
+The decoder rejects MMX-register forms.
 
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
-16-bit SHLD/SHRD with a masked count above 16, and 16-bit BSWAP. A proof
-can assume the CPU's result as a function of the instruction's operands.
+16-bit SHLD/SHRD with a masked count above 16, 16-bit BSWAP, and the
+scalar and packed RCP and RSQRT approximations. A proof can assume the
+CPU's result as a function of the instruction's operands.
 `default_cpu` returns `NONE` for each of these operations, which produces
 `Fault Unsupported`. Any successful step under `default_cpu` has the same
 result for every `x86_cpu`.
+
+RCP and RSQRT require a CPU answer for each active lane, with subnormal
+inputs converted to signed zero. The model supplies the result for
+special values and flushes subnormal RCP results to signed zero. For
+ordinary values, the CPU answers carry whatever accuracy assumptions
+the proof supplies.
 
 `x86IsaCv` instantiates storage with sparse trees and translates `step_cv`
 for `cv_eval`. The executable step takes a `finite_cpu` profile and refines
 the functional step under `abstract_cpu` for that profile. `CpuFault`
 corresponds to `default_cpu`. `CpuDeFacto` preserves the destination of
 zero-source BSF/BSR and clears the low word on 16-bit BSWAP.
+`CpuApprox` supplies finite lookup tables for RCP and RSQRT.
 
 The conformance theories check decoded instructions and their lengths
 against `llvm-objdump`, and check execution and fault outcomes against
