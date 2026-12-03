@@ -223,6 +223,10 @@ def sse_arithmetic_instruction(m: str, ops: list[str]) -> str | None:
         arith = "FpRound" if op == "round" else "FpDot"
         return (f"FpArithmetic {form} ({arith} 0x{number(ops[0]):x}w) "
                 f"{xmm(ops[2])}w {vector_source(ops[1])}")
+    return sse_conversion_instruction(m, ops)
+
+
+def sse_conversion_instruction(m: str, ops: list[str]) -> str | None:
     mnemonic = m.rstrip("lq")
     if mnemonic in ("cvtsi2sd", "cvtsi2ss"):
         src, size = operand(ops[0])
