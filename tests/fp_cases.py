@@ -251,6 +251,21 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
         add(f"round{suffix} sets IE even with PE suppressed", f"66 0f 3a {round_opcode} c1 0b", left,
             packed(bits, encode(-1.25), encode(float("inf")) | 1))
 
+    add_dot_product_cases(add)
+
+    for opcode, encode, suffix in (("0a", f32, "ss"), ("0b", f64, "sd")):
+        for label, imm, control in (
+            ("raises PE and no DE", "02", 0),
+            ("suppresses PE", "0a", 0),
+            ("applies DAZ", "02", 0x40),
+            ("uses MXCSR RC", "04", 0x4000),
+        ):
+            add(f"round{suffix} {label}", f"66 0f 3a {opcode} c1 {imm}", high, 1,
+                mxcsr=MXCSR_RESET | control)
+        add(f"round{suffix} negative zero", f"66 0f 3a {opcode} c1 03", high, encode(-0.25))
+
+
+def add_dot_product_cases(add: Callable[..., None]) -> None:
     add("dpps pairwise sum loses two half ulps", "66 0f 3a 40 c1 f1",
         packed(32, f32(2**25), f32(1), f32(-(2**25)), f32(1)), packed(32, *([f32(1)] * 4)))
     for suffix, encode, opcode in (("ps", f32, "40"), ("pd", f64, "41")):
@@ -263,17 +278,6 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
         add(f"dppd rounds the sum of two selected products {mode}", "66 0f 3a 41 c1 33",
             packed(64, f64(1), f64(2**-53)), packed(64, f64(1), f64(1)),
             mxcsr=MXCSR_RESET | control_bits)
-
-    for opcode, encode, suffix in (("0a", f32, "ss"), ("0b", f64, "sd")):
-        for label, imm, control in (
-            ("raises PE and no DE", "02", 0),
-            ("suppresses PE", "0a", 0),
-            ("applies DAZ", "02", 0x40),
-            ("uses MXCSR RC", "04", 0x4000),
-        ):
-            add(f"round{suffix} {label}", f"66 0f 3a {opcode} c1 {imm}", high, 1,
-                mxcsr=MXCSR_RESET | control)
-        add(f"round{suffix} negative zero", f"66 0f 3a {opcode} c1 03", high, encode(-0.25))
 
 
 def add_packed_operand_cases(add: Callable[..., None], suffix: str, bits: int,
