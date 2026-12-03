@@ -1,5 +1,7 @@
+(* Adapted from SequentAI/impcore-hol, js/jsFloatScript.sml and
+   js/jsFloatRoundProofScript.sml at 24102f3967c17d5c679297804a485241596f2a9d. *)
 Theory binary32
-Ancestors arithmetic real integer words machine_ieee binary_ieee binary_ieeeProps cv_std binary64RoundProof binaryFloatGrid binary64
+Ancestors arithmetic real integer words machine_ieee binary_ieee binary_ieeeProps cv_std binary64RoundProof binaryFloatGrid
 Libs cv_transLib wordsLib realLib
 
 Definition f32_sign_def:

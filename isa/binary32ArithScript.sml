@@ -1,6 +1,6 @@
 Theory binary32Arith
 Ancestors arithmetic words integer intreal real binary_ieee binary_ieeeProps
-          binary32 binary32Flags binary64Arith binary64RoundProof machine_ieee cv_std
+          binary32 binary32Flags binary64RoundProof binaryFloatGrid machine_ieee cv_std
 Libs cv_transLib realLib wordsLib
 
 Definition f32_is_subnormal_def:
@@ -28,39 +28,6 @@ Definition f32_round_integer_units_def:
       (raised, if f32_is_zero w then f32_with_sign zero_negative 0w else w)
 End
 
-Triviality float_round_change_zero_sign:
-  float_round_with_flags m s r : flags # (23,8) float =
-    (FST (float_round_with_flags m t r : flags # (23,8) float),
-     if float_is_zero (SND (float_round_with_flags m t r : flags # (23,8) float)) then
-       if s then float_minus_zero (:23 # 8) else float_plus_zero (:23 # 8)
-     else SND (float_round_with_flags m t r))
-Proof
-  SIMP_TAC bool_ss [float_round_with_flags_def, float_round_def, LET_THM,
-                    pairTheory.FST, pairTheory.SND] >>
-  Cases_on `s` >> Cases_on `t` >>
-  Cases_on `float_is_zero (round m r : (23,8) float)` >>
-  Cases_on `float_is_zero (round m r : (23,8 + 1) float)` >>
-  ASM_SIMP_TAC bool_ss [] >>
-  ASM_SIMP_TAC arith_ss
-    (type_rws ``:(23,8) float`` @ type_rws ``:(23,8 + 1) float`` @
-     [TypeBase.case_def_of ``:float_value``, float_is_zero, float_minus_zero_def, float_plus_zero_def, float_negate_def,
-      float_is_infinite_def, float_value_def, float_to_real_def, word_T_def,
-      UINT_MAX_def, dimword_def, n2w_11, EVAL ``dimindex(:8)``,
-      EVAL ``dimindex(:8 + 1)``, EVAL ``w2n (0w:23 word)``,
-      REAL_DIV_LZERO, REAL_MUL_RZERO])
-QED
-
-Triviality signed_integral_units:
-  (if (z:int) < 0 then -(&Num (ABS z) / 2r pow 149)
-   else &Num (ABS z) / 2r pow 149) =
-  real_of_int z / 2r pow 149
-Proof
-  `&(Num (ABS z)) = ABS z` by simp[INT_ABS_POS, INT_OF_NUM] >>
-  Cases_on `z < 0` >> ASM_SIMP_TAC bool_ss
-    [neg_rat, GSYM real_of_int_neg, GSYM real_of_int_num, INT_ABS] >>
-  simp[]
-QED
-
 Theorem f32_round_integer_units_correct:
   (I ## fp32_to_float) (f32_round_integer_units m s z) =
     float_round_with_flags m s (real_of_int z / 2r pow 149)
@@ -72,7 +39,8 @@ Proof
     EVAL ``0 < (1:num)``, pairTheory.SND, pairTheory.pair_case_thm, combinTheory.I_THM, REAL_MUL_LID,
     signed_integral_units] >>
   disch_then (assume_tac o SYM) >>
-  PURE_ONCE_REWRITE_TAC [Q.INST [`t` |-> `(z:int) < 0`] float_round_change_zero_sign] >>
+  PURE_ONCE_REWRITE_TAC [Q.INST [`t` |-> `(z:int) < 0`]
+    (INST_TYPE [``:'t`` |-> ``:23``, ``:'w`` |-> ``:8``] float_round_change_zero_sign)] >>
   ASM_SIMP_TAC bool_ss [LET_THM, pairTheory.FST, pairTheory.SND,
     pairTheory.UNCURRY_DEF, boolTheory.COND_RAND,
     f32_decode_specials, GSYM (cj 3 f32_decode_classification)]
