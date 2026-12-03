@@ -3182,15 +3182,15 @@ Proof
   simp[f64_decode_sign]
 QED
 
-Triviality sd_round_flags:
-  ¬(FST (float_round_with_flags m s r : flags # (52,11) float)).InvalidOp
+Triviality fp_round_flags:
+  ¬(FST (float_round_with_flags m s r : flags # ('t,'w) float)).InvalidOp
 Proof
   simp[float_round_with_flags_def, clear_flags_def]
 QED
 
-Triviality sd_round_zero:
+Triviality fp_round_zero:
   float_round_with_flags m F 0 =
-    (clear_flags, float_plus_zero (:52 # 11))
+    (clear_flags, float_plus_zero (:'t # 'w))
 Proof
   simp[float_round_with_flags_def, float_round_def, float_is_zero_to_real,
        clear_flags_def, realTheory.REAL_LT_DIV, realTheory.REAL_NOT_LE]
@@ -3217,27 +3217,27 @@ Proof
     (Cases_on `f64_sign a` >> Cases_on `f64_sign b` >> simp[f64_decode_sign]) >>
   Cases_on `op` >> simp[sd_arithmetic_def]
   >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
-      gvs[f64_add_finite_correct, float_add_def, sd_round_flags,
+      gvs[f64_add_finite_correct, float_add_def, fp_round_flags,
           invalidop_flags_def, clear_flags_def] >>
       Cases_on `f64_sign a = f64_sign b` >> simp[])
   >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
-      gvs[f64_sub_finite_correct, float_sub_def, f64_decode_flip_sign, sd_round_flags,
+      gvs[f64_sub_finite_correct, float_sub_def, f64_decode_flip_sign, fp_round_flags,
           invalidop_flags_def, clear_flags_def] >>
       Cases_on `f64_sign a` >> Cases_on `f64_sign b` >> simp[])
   >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
-      gvs[f64_mul_finite_correct, float_mul_def, sd_round_flags, f64_inf_def,
+      gvs[f64_mul_finite_correct, float_mul_def, fp_round_flags, f64_inf_def,
           f64_decode_specials, invalidop_flags_def, clear_flags_def] >>
       Cases_on `f64_is_zero a` >> Cases_on `f64_is_zero b` >>
       Cases_on `f64_sign a = f64_sign b` >> gvs[f64_decode_specials])
   >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
       Cases_on `f64_is_zero b` >>
-      gvs[f64_div_finite_correct, float_div_def, sd_round_flags, f64_inf_def,
+      gvs[f64_div_finite_correct, float_div_def, fp_round_flags, f64_inf_def,
           f64_decode_specials, invalidop_flags_def, dividezero_flags_def, clear_flags_def] >>
       Cases_on `f64_is_zero a` >>
       Cases_on `f64_sign a = f64_sign b` >> gvs[f64_decode_specials]) >>
   Cases_on `f64_is_zero b` >> Cases_on `f64_sign b` >> Cases_on `f64_is_inf b` >>
   gvs[f64_sqrt_positive_correct, float_sqrt_def, f64_decode_sign, sd_operand_special,
-      sd_round_flags, sd_round_zero, invalidop_flags_def, clear_flags_def, realTheory.SQRT_0] >>
+      fp_round_flags, fp_round_zero, invalidop_flags_def, clear_flags_def, realTheory.SQRT_0] >>
   Cases_on `fp64_to_float b = float_minus_zero (:52 # 11)` >> gvs[]
 QED
 
@@ -3309,20 +3309,6 @@ Proof
   simp[f32_decode_sign]
 QED
 
-Triviality ss_round_flags:
-  ¬(FST (float_round_with_flags m s r : flags # (23,8) float)).InvalidOp
-Proof
-  simp[float_round_with_flags_def, clear_flags_def]
-QED
-
-Triviality ss_round_zero:
-  float_round_with_flags m F 0 =
-    (clear_flags, float_plus_zero (:23 # 8))
-Proof
-  simp[float_round_with_flags_def, float_round_def, float_is_zero_to_real,
-       clear_flags_def, realTheory.REAL_LT_DIV, realTheory.REAL_NOT_LE]
-QED
-
 Overload ss_default_nan[local] =
   ``λ(p:flags # (23,8) float).
       if (FST p).InvalidOp then (FST p, fp32_to_float 0xFFC00000w) else p``
@@ -3344,27 +3330,27 @@ Proof
     (Cases_on `f32_sign a` >> Cases_on `f32_sign b` >> simp[f32_decode_sign]) >>
   Cases_on `op` >> simp[ss_arithmetic_def]
   >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
-      gvs[f32_add_finite_correct, float_add_def, ss_round_flags,
+      gvs[f32_add_finite_correct, float_add_def, fp_round_flags,
           invalidop_flags_def, clear_flags_def] >>
       Cases_on `f32_sign a = f32_sign b` >> simp[])
   >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
-      gvs[f32_sub_finite_correct, float_sub_def, f32_decode_flip_sign, ss_round_flags,
+      gvs[f32_sub_finite_correct, float_sub_def, f32_decode_flip_sign, fp_round_flags,
           invalidop_flags_def, clear_flags_def] >>
       Cases_on `f32_sign a` >> Cases_on `f32_sign b` >> simp[])
   >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
-      gvs[f32_mul_finite_correct, float_mul_def, ss_round_flags, f32_inf_def,
+      gvs[f32_mul_finite_correct, float_mul_def, fp_round_flags, f32_inf_def,
           f32_decode_specials, invalidop_flags_def, clear_flags_def] >>
       Cases_on `f32_is_zero a` >> Cases_on `f32_is_zero b` >>
       Cases_on `f32_sign a = f32_sign b` >> gvs[f32_decode_specials])
   >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
       Cases_on `f32_is_zero b` >>
-      gvs[f32_div_finite_correct, float_div_def, ss_round_flags, f32_inf_def,
+      gvs[f32_div_finite_correct, float_div_def, fp_round_flags, f32_inf_def,
           f32_decode_specials, invalidop_flags_def, dividezero_flags_def, clear_flags_def] >>
       Cases_on `f32_is_zero a` >>
       Cases_on `f32_sign a = f32_sign b` >> gvs[f32_decode_specials]) >>
   Cases_on `f32_is_zero b` >> Cases_on `f32_sign b` >> Cases_on `f32_is_inf b` >>
   gvs[f32_sqrt_positive_correct, float_sqrt_def, f32_decode_sign, ss_operand_special,
-      ss_round_flags, ss_round_zero, invalidop_flags_def, clear_flags_def, realTheory.SQRT_0] >>
+      fp_round_flags, fp_round_zero, invalidop_flags_def, clear_flags_def, realTheory.SQRT_0] >>
   Cases_on `fp32_to_float b = float_minus_zero (:23 # 8)` >> gvs[]
 QED
 
@@ -3620,9 +3606,6 @@ Definition fp_convert_result_def:
     | _ => fp_convert_lanes 4 32 op mxcsr 0w v
 End
 
-(* One instruction of len bytes at s.rip. Operand addresses are computed in
-   s, before RIP moves past the instruction. Results the SDM leaves
-   undefined are selected by the run's x86_cpu parameter. *)
 Definition execute_fp_arithmetic_def:
   execute_fp_arithmetic ops fmt op d src len s =
     if ¬fp_masked s.mxcsr ∨ (case op of FpRound imm => 15w <₊ imm | _ => F)
@@ -3638,6 +3621,9 @@ Definition execute_fp_arithmetic_def:
                Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)
 End
 
+(* One instruction of len bytes at s.rip. Operand addresses are computed in
+   s, before RIP moves past the instruction. Results the SDM leaves
+   undefined are selected by the run's x86_cpu parameter. *)
 Definition execute_with_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
