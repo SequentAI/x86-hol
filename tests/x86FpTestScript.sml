@@ -26,10 +26,10 @@ val () =
   | names => raise Fail ("the model disagrees with the observed FP outcome of " ^
                          String.concatWith ", " names)
 
-fun check_unsupported name code mxcsr data =
+fun check_unsupported_xmm name code mxcsr data xmm =
   let
     val state = ``(test_state ^code (0x100100w, 0x200000w :: REPLICATE 15 0w,
-                  REPLICATE 16 0w, 0w, ^data, 0w, perm T T F, perm T T F))
+                  ^xmm, 0w, ^data, 0w, perm T T F, perm T T F))
                   with mxcsr := ^mxcsr``
     val result = cv_eval ``step_cv CpuFault (word_flags 0w) ^state``
   in
@@ -37,6 +37,18 @@ fun check_unsupported name code mxcsr data =
     then ignore (save_thm (name, result))
     else raise Fail (name ^ ": expected Fault Unsupported")
   end;
+
+fun check_unsupported name code mxcsr data =
+  check_unsupported_xmm name code mxcsr data ``REPLICATE 16 (0w:word128)``;
+
+val () = check_unsupported "roundss_rejects_reserved_control"
+  ``[0x66w; 0x0Fw; 0x3Aw; 0x0Aw; 0xC1w; 0x10w]:word8 list`` ``0x1F80w:word32`` ``[]:word8 list``;
+val () = check_unsupported_xmm "dpps_rejects_selected_nan"
+  ``[0x66w; 0x0Fw; 0x3Aw; 0x40w; 0xC1w; 0x11w]:word8 list`` ``0x1F80w:word32`` ``[]:word8 list``
+  ``0x3F800000w :: 0x7FC00001w :: REPLICATE 14 (0w:word128)``;
+val () = check_unsupported_xmm "dppd_rejects_nan_product"
+  ``[0x66w; 0x0Fw; 0x3Aw; 0x41w; 0xC1w; 0x11w]:word8 list`` ``0x1F80w:word32`` ``[]:word8 list``
+  ``0x7FF0000000000000w :: REPLICATE 15 (0w:word128)``;
 
 val () = check_unsupported "ldmxcsr_rejects_reserved_bits"
   ``[0x0Fw; 0xAEw; 0x10w]:word8 list`` ``0x1F80w:word32``
@@ -60,7 +72,10 @@ val () = List.app (fn (instruction, code) =>
    ("cvtsi2sd", ``[0xF2w; 0x0Fw; 0x2Aw; 0xC1w]:word8 list``),
    ("cvtsd2si", ``[0xF2w; 0x0Fw; 0x2Dw; 0xC1w]:word8 list``),
    ("cvtpd2dq", ``[0xF2w; 0x0Fw; 0xE6w; 0xC1w]:word8 list``),
-   ("cvtdq2pd", ``[0xF3w; 0x0Fw; 0xE6w; 0xC1w]:word8 list``)];
+   ("cvtdq2pd", ``[0xF3w; 0x0Fw; 0xE6w; 0xC1w]:word8 list``),
+   ("addps", ``[0x0Fw; 0x58w; 0xC1w]:word8 list``),
+   ("cvtpd2ps", ``[0x66w; 0x0Fw; 0x5Aw; 0xC1w]:word8 list``),
+   ("roundps", ``[0x66w; 0x0Fw; 0x3Aw; 8w; 0xC1w; 0w]:word8 list``)];
 
 val result = cv_eval
   ``case step_cv CpuFault (word_flags 0w)

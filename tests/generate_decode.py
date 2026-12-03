@@ -210,21 +210,37 @@ def address_size_32(d: Disassembled) -> bool:
             or 0xA0 <= opcode <= 0xA3 and not d.mnemonic.startswith("movabs"))
 
 
-def binary64_instruction(m: str, ops: list[str]) -> str | None:
-    if m in ("addsd", "subsd", "mulsd", "divsd", "sqrtsd"):
-        return f"ScalarSD {m[:-2].capitalize()}SD {xmm(ops[1])}w {vector_source(ops[0])}"
-    if m.rstrip("lq") == "cvtsi2sd":
+def sse_arithmetic_instruction(m: str, ops: list[str]) -> str | None:
+    op, form = m[:-2], m[-2:].upper()
+    if form.lower() in FP_FORMATS and op in ("add", "sub", "mul", "div", "sqrt"):
+        arith = f"{op.capitalize()}SD"
+        suffix = f"{xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"ScalarSD {arith} {suffix}" if form == "SD" else f"FpArithmetic {form} (FpArith {arith}) {suffix}"
+    if form in ("PS", "PD") and op in ("addsub", "hadd", "hsub"):
+        arith = "FpAddSub" if op == "addsub" else f"(FpHorizontal {flag(op == 'hsub')})"
+        return f"FpArithmetic {form} {arith} {xmm(ops[1])}w {vector_source(ops[0])}"
+    if form.lower() in FP_FORMATS and op in ("round", "dp"):
+        arith = "FpRound" if op == "round" else "FpDot"
+        return (f"FpArithmetic {form} ({arith} 0x{number(ops[0]):x}w) "
+                f"{xmm(ops[2])}w {vector_source(ops[1])}")
+    mnemonic = m.rstrip("lq")
+    if mnemonic in ("cvtsi2sd", "cvtsi2ss"):
         src, size = operand(ops[0])
         if size is None:
             size = "S64" if m.endswith("q") else "S32"
-        return f"CvtSI2SD {size} {xmm(ops[1])}w {src}"
-    if m.rstrip("lq") in ("cvtsd2si", "cvttsd2si"):
+        return f"CvtSI2{mnemonic[-2:].upper()} {size} {xmm(ops[1])}w {src}"
+    if mnemonic in ("cvtsd2si", "cvttsd2si", "cvtss2si", "cvttss2si"):
         dst, size = register(ops[1])
-        return f"CvtSD2SI {flag(m.startswith('cvtt'))} {size} {dst}w {vector_source(ops[0])}"
+        return (f"Cvt{mnemonic[-5:-3].upper()}2SI {flag(m.startswith('cvtt'))} "
+                f"{size} {dst}w {vector_source(ops[0])}")
     if m in ("cvtpd2dq", "cvttpd2dq"):
         return f"CvtPD2DQ {flag(m.startswith('cvtt'))} {xmm(ops[1])}w {vector_source(ops[0])}"
     if m == "cvtdq2pd":
         return f"CvtDQ2PD {xmm(ops[1])}w {vector_source(ops[0])}"
+    if m in ("cvtps2dq", "cvttps2dq"):
+        return f"FpConvert (CvtPS2DQ {flag(m.startswith('cvtt'))}) {xmm(ops[1])}w {vector_source(ops[0])}"
+    if m in ("cvtps2pd", "cvtpd2ps", "cvtss2sd", "cvtsd2ss", "cvtdq2ps"):
+        return f"FpConvert Cvt{m[3:].upper()} {xmm(ops[1])}w {vector_source(ops[0])}"
     return None
 
 
@@ -281,9 +297,9 @@ def instruction(d: Disassembled) -> str:
         return f"{m.capitalize()} {memory(ops[0])}"
     if m[:-1] in ("comis", "ucomis") and m[-1] in ("s", "d"):
         return f"Comis {flag(m.endswith('d'))} {flag(m.startswith('c'))} {xmm(ops[1])}w {vector_source(ops[0])}"
-    binary64 = binary64_instruction(m, ops)
-    if binary64 is not None:
-        return binary64
+    fp_arithmetic = sse_arithmetic_instruction(m, ops)
+    if fp_arithmetic is not None:
+        return fp_arithmetic
     if m[-2:] in FP_FORMATS:
         fmt = m[-2:].upper()
         if m[:-2] in ("min", "max"):

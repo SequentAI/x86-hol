@@ -291,12 +291,22 @@ Triviality abstract_execute_fp:
   (∀truncate d src. execute_with functional_storage cpu u (CvtPD2DQ truncate d src) len (abstract_state s) =
        abstract_result (execute_with finite_storage cpu u (CvtPD2DQ truncate d src) len s)) ∧
   (∀d src. execute_with functional_storage cpu u (CvtDQ2PD d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (CvtDQ2PD d src) len s))
+       abstract_result (execute_with finite_storage cpu u (CvtDQ2PD d src) len s)) ∧
+  (∀fmt op d src. execute_with functional_storage cpu u (FpArithmetic fmt op d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (FpArithmetic fmt op d src) len s)) ∧
+  (∀op d src. execute_with functional_storage cpu u (FpConvert op d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (FpConvert op d src) len s)) ∧
+  (∀sz d src. execute_with functional_storage cpu u (CvtSI2SS sz d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (CvtSI2SS sz d src) len s)) ∧
+  (∀truncate sz d src. execute_with functional_storage cpu u (CvtSS2SI truncate sz d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (CvtSS2SI truncate sz d src) len s))
 Proof
   simp[execute_with_def, abstract_load, abstract_store, abstract_address_of,
        abstract_reads, abstract_read_vec, abstract_read_operand, abstract_read_aligned_xmm,
        abstract_mxcsr, abstract_next_rip] >>
   rpt conj_tac >> rpt gen_tac >>
+  rpt (CASE_TAC >> simp[abstract_result_def]) >>
+  rpt (pairarg_tac >> gvs[]) >>
   rpt (CASE_TAC >> simp[abstract_result_def]) >>
   rpt (pairarg_tac >> gvs[]) >>
   gvs[abstract_result_def, abstract_updates, abstract_reads, abstract_mxcsr, abstract_write_sized]
@@ -601,10 +611,17 @@ val () = cv_auto_trans
       INT_MIN_def, UINT_MAX_def, LET_THM] fp_operands_def);
 
 val () = app cv_auto_trans [fp_relation_def, fp_lane_def, fp_lanes_def, fp_masked_def];
-val () = cv_auto_trans
-  (SIMP_RULE (srw_ss()) [fp_daz_def, word_L_def, INT_MIN_def] sd_daz_def);
-val () = app cv_auto_trans [fp_rounding_def, sd_arithmetic_def, fp_exception_bits_def,
-                            sd_lane_def, sd_to_signed_def];
+val () = app (cv_auto_trans o SIMP_RULE (srw_ss()) [fp_daz_def, word_L_def, INT_MIN_def])
+             [sd_daz_def, ss_daz_def];
+val () = app cv_auto_trans
+  [fp_rounding_def, sd_arithmetic_def, ss_arithmetic_def, fp_exception_bits_def,
+   sd_lane_def, ss_lane_def, fp_float_sign_mask_def, fp_float_nan_def,
+   fp_float_signalling_def, fp_float_quiet_def, fp_arith_lane_def,
+   fp_float_daz_def, fp_to_integer_def, fp_to_signed_def, sd_to_signed_def, fp_from_integer_def,
+   fp_round_lane_def, fp_vector_size_def, fp_vector_lane_def, fp_vector_lanes_def,
+   fp_dot_mul_def, fp_dot_pair_def, fp_dot_mask_def, fp_dot_def, fp_vector_result_def,
+   fp_convert_bytes_def, fp_widen_def, fp_narrow_def, fp_convert_lane_def,
+   fp_convert_lanes_def, fp_convert_result_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def];
 val () = app translate_specialised [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def];

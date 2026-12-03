@@ -9,9 +9,10 @@ def fp_cases() -> list[ExecCase]:
 
     def add(name: str, code: str, a: int = 0, b: int = 0, *,
             mxcsr: int = MXCSR_RESET, data: bytes = b"", offset: int = 0,
-            data_prot: str = "rw", single: bool = True, rcx: int = 0) -> None:
+            data_prot: str = "rw", single: bool = True, rcx: int = 0, rax: int | None = None) -> None:
         regs = [0] * 16
-        regs[RAX], regs[RCX], regs[RSP] = DATA_BASE + offset, rcx, STACK_TOP
+        regs[RAX] = DATA_BASE + offset if rax is None else rax
+        regs[RCX], regs[RSP] = rcx, STACK_TOP
         xmm = [a, b] + [0] * 14
         cases.append(ExecCase(name, bytes.fromhex(code), regs, FLAG_MASK, data=data,
                               xmm=xmm, mxcsr=mxcsr, data_prot=data_prot, single=single))
@@ -97,13 +98,12 @@ def fp_cases() -> list[ExecCase]:
                 data=bytes(16), data_prot="")
 
     add_binary64_cases(add)
+    add_packed_arithmetic_cases(add)
+    add_conversion_cases(add)
     return cases
 
 
 def add_binary64_cases(add: Callable[..., None]) -> None:
-    def f64(value: float) -> int:
-        return int.from_bytes(struct.pack("<d", value), "little")
-
     high = 0x123456789ABCDEF0 << 64
     sign = 1 << 63
     inf = 0x7FF0000000000000
@@ -160,7 +160,7 @@ def add_binary64_cases(add: Callable[..., None]) -> None:
     add("cvtsi2sd negative r32", "f2 0f 2a c1", high, rcx=0xFFFFFFFF)
     add("cvtsi2sd negative m64", "f2 48 0f 2a 00", high,
         data=(-0x20000000000001).to_bytes(8, "little", signed=True))
-    add("cvtsd2si negative r32 zero-extends", "f2 0f 2d c1", b=f64(-2))
+    add("cvtsd2si negative r32 zero-extends", "f2 0f 2d c1", b=f64(-2), rax=0xCAFEBABE00200000)
     add("cvtsd2si valid int32 minimum", "f2 0f 2d c1", b=f64(-(1 << 31)))
     add("cvtsd2si int32 overflow after rounding", "f2 0f 2d c1", b=f64((1 << 31) - 0.5))
     add("cvttsd2si int64 minimum", "f2 48 0f 2c c1", b=f64(-(1 << 63)))
@@ -181,3 +181,104 @@ def add_binary64_cases(add: Callable[..., None]) -> None:
     add("cvtdq2pd reads unaligned m64", "f3 0f e6 00", high,
         data=bytes(1) + (0x80000000FFFFFFFF).to_bytes(8, "little"), offset=1)
     add("cvtdq2pd reads m64 at page end", "f3 0f e6 00", high, offset=0x1000 - 8)
+
+
+def f32(value: float) -> int:
+    return int.from_bytes(struct.pack("<f", value), "little")
+
+
+def f64(value: float) -> int:
+    return int.from_bytes(struct.pack("<d", value), "little")
+
+
+def packed(bits: int, *lanes: int) -> int:
+    return sum(value << (bits * i) for i, value in enumerate(lanes))
+
+
+def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
+    high = 0x123456789ABCDEF01234567800000000
+    for rc, mode in enumerate(("nearest", "downward", "upward", "toward zero")):
+        csr = MXCSR_RESET | (rc << 13)
+        for label, opcode, a, b in (
+            ("addss positive tie", "58", f32(1), f32(2**-24)),
+            ("subss cancellation", "5c", f32(-1), f32(-1)),
+            ("mulss overflow", "59", 0x7F7FFFFF, f32(2)),
+            ("mulss negative tiny inexact", "59", 0x80800000, f32(0.5) - 1),
+            ("divss recurring fraction", "5e", f32(-1), f32(3)),
+            ("sqrtss irrational", "51", 0x7FC00012, f32(2)),
+        ):
+            add(f"{label} {mode}", f"f3 0f {opcode} c1", high | a, b, mxcsr=csr)
+
+    add("sqrtss negative quiet NaN", "f3 0f 51 c1", high, 0xFFC00012)
+    add("addss first NaN and second signalling NaN", "f3 0f 58 c1", high | 0x7FC00012, 0xFF800034)
+    add("mulss exact tiny flushes with FTZ", "f3 0f 59 c1", high | 0x80800000, f32(0.5),
+        mxcsr=MXCSR_RESET | 0x8000)
+    add("divss denormal by zero", "f3 0f 5e c1", high | 1, 0x80000000)
+    add("addss reads unaligned m32", "f3 0f 58 00", high | f32(1),
+        data=bytes(1) + f32(2).to_bytes(4, "little"), offset=1)
+
+    for suffix, bits, encode, packed_prefix, horizontal_prefix, round_opcode in (
+        ("ps", 32, f32, "", "f2", "08"), ("pd", 64, f64, "66", "66", "09"),
+    ):
+        count = 128 // bits
+        left = packed(bits, *(encode(float(i)) for i in range(1, count + 1)))
+        right = packed(bits, *(encode(float(i)) for i in range(6, 6 + count)))
+        for opname, opcode in (("add", "58"), ("sub", "5c"), ("mul", "59"), ("div", "5e"), ("sqrt", "51")):
+            add(f"{opname}{suffix} distinct register lanes", f"{packed_prefix} 0f {opcode} c1", left, right)
+        for opname, opcode in (("addsub", "d0"), ("hadd", "7c"), ("hsub", "7d")):
+            add(f"{opname}{suffix} lane order", f"{horizontal_prefix} 0f {opcode} c1", left, right)
+        add(f"mul{suffix} misaligned m128 faults", f"{packed_prefix} 0f 59 00",
+            left, data=bytes(17), offset=1)
+        add(f"div{suffix} combines lane exceptions", f"{packed_prefix} 0f 5e c1",
+            packed(bits, 0, encode(1)), 0)
+        dot_opcode = "40" if bits == 32 else "41"
+        add(f"dp{suffix} non-adjacent input and output masks", f"66 0f 3a {dot_opcode} c1 53", left, right)
+        add(f"dp{suffix} excludes masked NaNs", f"66 0f 3a {dot_opcode} c1 11", left,
+            packed(bits, encode(1), encode(float("nan"))))
+        add(f"round{suffix} preserves negative zero", f"66 0f 3a {round_opcode} c1 00", left,
+            packed(bits, encode(-0.25), encode(2.5)))
+        add(f"round{suffix} sets IE even with PE suppressed", f"66 0f 3a {round_opcode} c1 0b", left,
+            packed(bits, encode(-1.25), encode(float("inf")) | 1))
+
+    for opcode, encode, suffix in (("0a", f32, "ss"), ("0b", f64, "sd")):
+        for label, imm, control in (
+            ("raises PE and no DE", "02", 0),
+            ("suppresses PE", "0a", 0),
+            ("applies DAZ", "02", 0x40),
+            ("uses MXCSR RC", "04", 0x4000),
+        ):
+            add(f"round{suffix} {label}", f"66 0f 3a {opcode} c1 {imm}", high, 1,
+                mxcsr=MXCSR_RESET | control)
+        add(f"round{suffix} negative zero", f"66 0f 3a {opcode} c1 03", high, encode(-0.25))
+
+
+def add_conversion_cases(add: Callable[..., None]) -> None:
+    upper = 0x123456789ABCDEF0123456789ABCDEF0
+    add("cvtsi2ss signed r32", "f3 0f 2a c1", upper, rcx=0x80000000)
+    add("cvtsi2ss rounds inexact r64 upward", "f3 48 0f 2a c1", upper,
+        rcx=(1 << 24) + 1, mxcsr=MXCSR_RESET | 0x4000)
+    add("cvtss2si signed r32 zero-extends", "f3 0f 2d c1", b=f32(-2.5), rax=0xCAFEBABE00200000)
+    add("cvttss2si signed r64 truncates", "f3 48 0f 2c c1", b=f32(-1.75), mxcsr=MXCSR_RESET | 0x2000)
+    add("cvtss2si valid int32 minimum", "f3 0f 2d c1", b=f32(-(1 << 31)))
+    add("cvtss2si int32 overflow", "f3 0f 2d c1", b=f32(1 << 31))
+    add("cvtss2si rounds subnormal upward", "f3 0f 2d c1", b=1, mxcsr=MXCSR_RESET | 0x4000)
+    add("cvtss2si applies DAZ", "f3 0f 2d c1", b=1, mxcsr=MXCSR_RESET | 0x4040)
+    add("cvtdq2ps uses all signed dwords", "0f 5b c1", upper,
+        packed(32, 1, 0x80000000, 0xFFFFFFFF, 0x7FFFFFFF))
+    for label, prefix in (("rounds by RC", "66"), ("truncates irrespective of RC", "f3")):
+        add(f"cvtps2dq {label} and combines IE and PE", f"{prefix} 0f 5b c1", upper,
+            packed(32, f32(1.75), f32(-1.75), f32(1 << 31), f32(-(1 << 31))),
+            mxcsr=MXCSR_RESET | 0x4000)
+    add("cvtps2pd takes two low lanes from unaligned m64", "0f 5a 00", upper,
+        data=bytes(1) + packed(32, 0x80000001, f32(3.5)).to_bytes(8, "little"), offset=1)
+    add("cvtss2sd widens and quiets signalling NaN", "f3 0f 5a c1", upper, 0xFF801234)
+    add("cvtss2sd applies DAZ to negative subnormal", "f3 0f 5a c1", upper, 0x80000001,
+        mxcsr=MXCSR_RESET | 0x40)
+    add("cvtpd2ps clears high half", "66 0f 5a c1", upper,
+        packed(64, f64(2.5), 0xFFF00000C0000000))
+    add("cvtpd2ps aligned source exact tiny with FTZ", "66 0f 5a 00", upper,
+        data=packed(64, f64(2**-149), f64(-2**-149)).to_bytes(16, "little"),
+        mxcsr=MXCSR_RESET | 0x8000)
+    add("cvtsd2ss preserves a tiny negative sign", "f2 0f 5a c1", upper, f64(-2**-151))
+    add("cvtsd2ss directed overflow", "f2 0f 5a c1", upper, f64(2**128),
+        mxcsr=MXCSR_RESET | 0x6000)

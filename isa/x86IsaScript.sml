@@ -4,7 +4,7 @@
    Other encodings are rejected. *)
 Theory x86Isa
 Ancestors words list alist arithmetic integer x86Aes x86Fp binary_ieee machine_ieee
-          binary64 binary64Flags binary64Arith
+          binary64 binary64Flags binary64Arith binary32 binary32Flags binary32Arith
 Libs wordsLib numLib
 
 val () = numLib.temp_prefer_num ();
@@ -192,6 +192,15 @@ Datatype:
   sd_op = AddSD | SubSD | MulSD | DivSD | SqrtSD
 End
 
+Datatype:
+  fp_arith_op = FpArith sd_op | FpAddSub | FpHorizontal bool | FpDot word8 | FpRound word8
+End
+
+Datatype:
+  fp_conversion = CvtPS2PD | CvtPD2PS | CvtSS2SD | CvtSD2SS
+                | CvtDQ2PS | CvtPS2DQ bool
+End
+
 (* Instructions take the destination first. A size is the operand size:
    S8 for byte forms, S16 with a 66 prefix, S64 with REX.W, S32 otherwise
    (S64 by default for stack and branch operands). Immediates are held
@@ -271,6 +280,10 @@ Datatype:
   | FpBinary fp_format fp_op word4 rm
   | Comis bool bool word4 rm
   | ScalarSD sd_op word4 rm
+  | FpArithmetic fp_format fp_arith_op word4 rm
+  | FpConvert fp_conversion word4 rm
+  | CvtSI2SS size word4 rm
+  | CvtSS2SI bool size word4 rm
   | CvtSI2SD size word4 rm
   | CvtSD2SI bool size word4 rm
   | CvtPD2DQ bool word4 rm
@@ -656,6 +669,29 @@ Definition decode_sse_def:
                        | NONE => if b = 0x2Aw then CvtSI2SD sz d src
                                  else CvtSD2SI (b = 0x2Cw) sz d src) (2 + n)
          | other => unmatched other)
+      else if IS_SOME sd then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n => Decoded (FpArithmetic fp (FpArith (THE sd)) d src) (2 + n)
+         | other => unmatched other)
+      else if (p = 0x66w ∨ p = 0xF2w) ∧ (b = 0x7Cw ∨ b = 0x7Dw ∨ b = 0xD0w) then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n =>
+             Decoded (FpArithmetic (if p = 0x66w then PD else PS)
+                        (if b = 0xD0w then FpAddSub else FpHorizontal (b = 0x7Dw)) d src) (2 + n)
+         | other => unmatched other)
+      else if p = 0xF3w ∧ (b = 0x2Aw ∨ b = 0x2Cw ∨ b = 0x2Dw) then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n =>
+             Decoded (if b = 0x2Aw then CvtSI2SS sz d src else CvtSS2SI (b = 0x2Cw) sz d src) (2 + n)
+         | other => unmatched other)
+      else if b = 0x5Aw ∨ b = 0x5Bw ∧ p ≠ 0xF2w then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n =>
+             Decoded (FpConvert
+               (if b = 0x5Aw then
+                  case fp of PS => CvtPS2PD | PD => CvtPD2PS | SS => CvtSS2SD | SD => CvtSD2SS
+                else if p = 0w then CvtDQ2PS else CvtPS2DQ (p = 0xF3w)) d src) (2 + n)
+         | other => unmatched other)
       else if b = 0xE6w ∧ p ≠ 0w then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
@@ -789,7 +825,18 @@ Definition decode_sse_def:
              let lane_sz = ALOOKUP [(0x14w, S8); (0x15w, S16); (0x16w, sz); (0x17w, S32);
                                     (0x20w, S8); (0x22w, sz)] op
              in
-               if 0x60w ≤₊ op ∧ op ≤₊ 0x63w then
+               if 0x08w ≤₊ op ∧ op ≤₊ 0x0Bw ∨ op = 0x40w ∨ op = 0x41w then
+                 (case modrm_imm bits 1 rest' of
+                    Decoded (d, src, imm) n =>
+                      Decoded (if word_bit 6 op then
+                                 FpArithmetic (if word_bit 0 op then PD else PS) (FpDot (w2w imm)) d src
+                               else FpArithmetic
+                                      (if word_bit 1 op then
+                                         if word_bit 0 op then SD else SS
+                                       else if word_bit 0 op then PD else PS)
+                                      (FpRound (w2w imm)) d src) (3 + n)
+                  | other => unmatched other)
+               else if 0x60w ≤₊ op ∧ op ≤₊ 0x63w then
                  (case modrm_imm bits 1 rest' of
                     Decoded (x, rm, imm) n =>
                       Decoded (Pcmpstr (if op ≤₊ 0x61w then SOME sz else NONE) (word_bit 0 op)
@@ -3194,6 +3241,133 @@ Proof
   Cases_on `fp64_to_float b = float_minus_zero (:52 # 11)` >> gvs[]
 QED
 
+Definition ss_daz_def:
+  ss_daz mxcsr w =
+    fp_daz mxcsr (f32_is_subnormal w) w
+End
+
+Definition ss_arithmetic_def:
+  ss_arithmetic op m a b =
+    let ai = f32_is_inf a; bi = f32_is_inf b;
+        az = f32_is_zero a; bz = f32_is_zero b;
+        negative = (f32_sign a ≠ f32_sign b);
+        signed_inf = f32_with_sign negative f32_inf;
+        invalid = (clear_flags with InvalidOp := T, 0xFFC00000w)
+    in
+      case op of
+        SqrtSD =>
+          if bz then (clear_flags, b)
+          else if f32_sign b then invalid
+          else if bi then (clear_flags, b)
+          else f32_sqrt_positive m b
+      | MulSD =>
+          if ai ∧ bz ∨ az ∧ bi then invalid
+          else if ai ∨ bi then (clear_flags, signed_inf)
+          else f32_mul_finite m a b
+      | DivSD =>
+          if ai ∧ bi ∨ az ∧ bz then invalid
+          else if ai then (clear_flags, signed_inf)
+          else if bi then (clear_flags, f32_with_sign negative 0w)
+          else if bz then (clear_flags with DivideByZero := T, signed_inf)
+          else f32_div_finite m a b
+      | _ =>
+          let b = if op = SubSD then b ⊕ 0x80000000w else b in
+            if ai ∧ bi ∧ f32_sign a ≠ f32_sign b then invalid
+            else if ai then (clear_flags, a)
+            else if bi then (clear_flags, b)
+            else f32_add_finite m a b
+End
+
+Triviality ss_operand_value:
+  ¬f32_is_nan w ⇒
+  (f32_is_finite w ⇔ ¬f32_is_inf w) ∧
+  (f32_is_inf w ⇒ ¬f32_is_zero w) ∧
+  float_value (fp32_to_float w) =
+    (if f32_is_inf w then Infinity else Float (float_to_real (fp32_to_float w))) ∧
+  (f32_is_finite w ⇒ (float_to_real (fp32_to_float w) = 0 ⇔ f32_is_zero w))
+Proof
+  simp[f32_decode_classification, float_is_nan_def, float_is_infinite_def,
+       float_is_finite_thm, float_is_zero_float_value_EQ0] >>
+  Cases_on `float_value (fp32_to_float w)` >>
+  gvs[float_is_finite_thm] >>
+  `float_is_finite (fp32_to_float w)` by simp[float_is_finite_thm] >>
+  drule float_is_finite_float_value >> simp[]
+QED
+
+Triviality ss_operand_special:
+  (f32_is_inf w ⇒
+    fp32_to_float w =
+      if f32_sign w then float_minus_infinity (:23 # 8) else float_plus_infinity (:23 # 8)) ∧
+  (f32_is_zero w ⇒
+    fp32_to_float w =
+      if f32_sign w then float_minus_zero (:23 # 8) else float_plus_zero (:23 # 8))
+Proof
+  simp[f32_decode_classification, float_sets] >>
+  Cases_on `f32_sign w` >> rw[] >>
+  qpat_x_assum `fp32_to_float w = _`
+    (mp_tac o AP_TERM ``λf:(23,8) float. f.Sign``) >>
+  simp[f32_decode_sign]
+QED
+
+Triviality ss_round_flags:
+  ¬(FST (float_round_with_flags m s r : flags # (23,8) float)).InvalidOp
+Proof
+  simp[float_round_with_flags_def, clear_flags_def]
+QED
+
+Triviality ss_round_zero:
+  float_round_with_flags m F 0 =
+    (clear_flags, float_plus_zero (:23 # 8))
+Proof
+  simp[float_round_with_flags_def, float_round_def, float_is_zero_to_real,
+       clear_flags_def, realTheory.REAL_LT_DIV, realTheory.REAL_NOT_LE]
+QED
+
+Overload ss_default_nan[local] =
+  ``λ(p:flags # (23,8) float).
+      if (FST p).InvalidOp then (FST p, fp32_to_float 0xFFC00000w) else p``
+
+Theorem ss_arithmetic_correct:
+  ¬f32_is_nan a ∧ ¬f32_is_nan b ⇒
+  (I ## fp32_to_float) (ss_arithmetic op m a b) =
+    ss_default_nan
+      (case op of
+         AddSD => float_add m (fp32_to_float a) (fp32_to_float b)
+       | SubSD => float_sub m (fp32_to_float a) (fp32_to_float b)
+       | MulSD => float_mul m (fp32_to_float a) (fp32_to_float b)
+       | DivSD => float_div m (fp32_to_float a) (fp32_to_float b)
+       | SqrtSD => float_sqrt m (fp32_to_float b))
+Proof
+  strip_tac >>
+  imp_res_tac ss_operand_value >>
+  `((fp32_to_float a).Sign = (fp32_to_float b).Sign ⇔ f32_sign a = f32_sign b)` by
+    (Cases_on `f32_sign a` >> Cases_on `f32_sign b` >> simp[f32_decode_sign]) >>
+  Cases_on `op` >> simp[ss_arithmetic_def]
+  >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
+      gvs[f32_add_finite_correct, float_add_def, ss_round_flags,
+          invalidop_flags_def, clear_flags_def] >>
+      Cases_on `f32_sign a = f32_sign b` >> simp[])
+  >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
+      gvs[f32_sub_finite_correct, float_sub_def, f32_decode_flip_sign, ss_round_flags,
+          invalidop_flags_def, clear_flags_def] >>
+      Cases_on `f32_sign a` >> Cases_on `f32_sign b` >> simp[])
+  >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
+      gvs[f32_mul_finite_correct, float_mul_def, ss_round_flags, f32_inf_def,
+          f32_decode_specials, invalidop_flags_def, clear_flags_def] >>
+      Cases_on `f32_is_zero a` >> Cases_on `f32_is_zero b` >>
+      Cases_on `f32_sign a = f32_sign b` >> gvs[f32_decode_specials])
+  >- (Cases_on `f32_is_inf a` >> Cases_on `f32_is_inf b` >>
+      Cases_on `f32_is_zero b` >>
+      gvs[f32_div_finite_correct, float_div_def, ss_round_flags, f32_inf_def,
+          f32_decode_specials, invalidop_flags_def, dividezero_flags_def, clear_flags_def] >>
+      Cases_on `f32_is_zero a` >>
+      Cases_on `f32_sign a = f32_sign b` >> gvs[f32_decode_specials]) >>
+  Cases_on `f32_is_zero b` >> Cases_on `f32_sign b` >> Cases_on `f32_is_inf b` >>
+  gvs[f32_sqrt_positive_correct, float_sqrt_def, f32_decode_sign, ss_operand_special,
+      ss_round_flags, ss_round_zero, invalidop_flags_def, clear_flags_def, realTheory.SQRT_0] >>
+  Cases_on `fp32_to_float b = float_minus_zero (:23 # 8)` >> gvs[]
+QED
+
 Definition fp_exception_bits_def:
   fp_exception_bits (ieee:flags) denormal flush : word32 =
     (if ieee.InvalidOp then 1w else 0w) ‖
@@ -3223,17 +3397,227 @@ Definition sd_lane_def:
             fp_exception_bits ieee de flush)
 End
 
-Definition sd_to_signed_def:
-  sd_to_signed (truncate:bool) (bits:num) mxcsr src =
+Definition ss_lane_def:
+  ss_lane op mxcsr a b =
+    let a = if op = SqrtSD then 0w else ss_daz mxcsr a;
+        b = ss_daz mxcsr b
+    in
+      if f32_is_nan a ∨ f32_is_nan b then
+        ((if f32_is_nan a then a else b) ‖ 0x00400000w,
+         if f32_is_signalling a ∨ f32_is_signalling b
+         then 1w else 0w)
+      else
+        let (ieee, w) = ss_arithmetic op (fp_rounding mxcsr) a b;
+            de = (¬ieee.InvalidOp ∧ ¬ieee.DivideByZero ∧
+                  (f32_is_subnormal a ∨ f32_is_subnormal b));
+            flush = (word_bit 15 mxcsr ∧ (ieee.Underflow_AfterRounding ∨
+                     ¬ieee.Precision ∧ f32_is_subnormal w))
+        in (if flush then w && 0x80000000w else w,
+            fp_exception_bits ieee de flush)
+End
+
+Definition fp_float_sign_mask_def:
+  fp_float_sign_mask wide : word64 = if wide then 0x8000000000000000w else 0x80000000w
+End
+
+Definition fp_float_nan_def:
+  fp_float_nan wide (w:word64) ⇔ if wide then f64_is_nan w else f32_is_nan (w2w w)
+End
+
+Definition fp_float_signalling_def:
+  fp_float_signalling wide (w:word64) ⇔
+    if wide then f64_is_signalling w else f32_is_signalling (w2w w)
+End
+
+Definition fp_float_quiet_def:
+  fp_float_quiet wide (w:word64) =
+    w ‖ if wide then 0x0008000000000000w else 0x00400000w
+End
+
+Definition fp_arith_lane_def:
+  fp_arith_lane wide op mxcsr (a:word64) b =
+    if wide then sd_lane op mxcsr a b
+    else let (w, flags) = ss_lane op mxcsr (w2w a) (w2w b) in (w2w w, flags)
+End
+
+Definition fp_float_daz_def:
+  fp_float_daz wide mxcsr (w:word64) =
+    if wide then sd_daz mxcsr w else w2w (ss_daz mxcsr (w2w w))
+End
+
+Definition fp_to_integer_def:
+  fp_to_integer wide mode (w:word64) =
+    if wide then f64_to_int mode w else f32_to_int mode (w2w w)
+End
+
+Definition fp_to_signed_def:
+  fp_to_signed wide (truncate:bool) (bits:num) mxcsr src =
     let m = if truncate then roundTowardZero else fp_rounding mxcsr;
         limit = (&(2 ** (bits - 1)) : int);
         indefinite = (n2w (2 ** (bits - 1)) : word64, 1w : word32)
     in
-      case f64_to_int m (sd_daz mxcsr src) of
+      case fp_to_integer wide m (fp_float_daz wide mxcsr src) of
         NONE => indefinite
       | SOME (i, inexact) =>
           if i < -limit ∨ limit ≤ i then indefinite
           else (i2w i, if inexact then 32w else 0w)
+End
+
+Definition sd_to_signed_def:
+  sd_to_signed truncate bits mxcsr src = fp_to_signed T truncate bits mxcsr src
+End
+
+Definition fp_from_integer_def:
+  fp_from_integer wide mode z =
+    if wide then f64_from_int mode z
+    else let (flags, w) = f32_from_int mode z in (flags, w2w w)
+End
+
+Definition fp_round_lane_def:
+  fp_round_lane wide imm mxcsr (w:word64) =
+    let w = fp_float_daz wide mxcsr w;
+        mode = fp_rounding (if word_bit 2 imm then mxcsr else w2w (imm && 3w : word8) << 13)
+    in
+      if fp_float_nan wide w then
+        (fp_float_quiet wide w, if fp_float_signalling wide w then 1w else (0w:word32))
+      else case fp_to_integer wide mode w of
+        SOME (z,T) =>
+          (if z = 0 then w && fp_float_sign_mask wide else SND (fp_from_integer wide mode z),
+           if word_bit 3 imm then 0w else 32w)
+      | _ => (w,0w)
+End
+
+Definition fp_vector_size_def:
+  fp_vector_size fmt =
+    case fmt of PS => (32,4) | PD => (64,2) | SS => (32,1) | SD => (64,1)
+End
+
+Definition fp_vector_lane_def:
+  fp_vector_lane bits count op mxcsr a b i =
+    let wide = (bits = 64);
+        x = w2w (lane bits i a); y = w2w (lane bits i b)
+    in case op of
+      FpArith arith => fp_arith_lane wide arith mxcsr x y
+    | FpAddSub => fp_arith_lane wide (if EVEN i then SubSD else AddSD) mxcsr x y
+    | FpHorizontal subtract =>
+        let v = if i < count DIV 2 then a else b;
+            low = 2 * (i MOD (count DIV 2))
+        in fp_arith_lane wide (if subtract then SubSD else AddSD) mxcsr
+             (w2w (lane bits low v)) (w2w (lane bits (low + 1) v))
+    | FpRound imm => fp_round_lane wide imm mxcsr y
+    | FpDot _ => (0w,0w)
+End
+
+Definition fp_vector_lanes_def:
+  fp_vector_lanes 0 bits count op mxcsr a b = (a,0w) ∧
+  fp_vector_lanes (SUC n) bits count op mxcsr a b =
+    let (result, flags) = fp_vector_lanes n bits count op mxcsr a b;
+        (w, raised) = fp_vector_lane bits count op mxcsr a b n
+    in (insert_lane bits n result (w2w w), flags ‖ raised)
+End
+
+Definition fp_dot_mul_def:
+  fp_dot_mul bits imm mxcsr a b i =
+    if word_bit (i + 4) imm then
+      fp_arith_lane (bits = 64) MulSD mxcsr (w2w (lane bits i a)) (w2w (lane bits i b))
+    else (0w,0w)
+End
+
+Definition fp_dot_pair_def:
+  fp_dot_pair bits imm mxcsr a b i =
+    let (lo, flo) = fp_dot_mul bits imm mxcsr a b i;
+        (hi, fhi) = fp_dot_mul bits imm mxcsr a b (i + 1);
+        (w, fsum) = fp_arith_lane (bits = 64) AddSD mxcsr lo hi
+    in (w, flo ‖ fhi ‖ fsum)
+End
+
+Definition fp_dot_mask_def:
+  fp_dot_mask 0 bits imm (w:word64) = (0w:word128) ∧
+  fp_dot_mask (SUC n) bits imm w =
+    let acc = fp_dot_mask n bits imm w in
+      if word_bit n imm then insert_lane bits n acc (w2w w) else acc
+End
+
+Definition fp_dot_def:
+  fp_dot bits count imm mxcsr a b =
+    let (lo, flo) = fp_dot_pair bits imm mxcsr a b 0;
+        (w, flags) = if bits = 64 then (lo, flo) else
+          let (hi, fhi) = fp_dot_pair bits imm mxcsr a b 2;
+              (sum, fsum) = fp_arith_lane F AddSD mxcsr lo hi
+          in (sum, flo ‖ fhi ‖ fsum)
+    in if fp_float_nan (bits = 64) w then NONE
+       else SOME (fp_dot_mask count bits imm w, flags)
+End
+
+Definition fp_vector_result_def:
+  fp_vector_result fmt op mxcsr a b =
+    let (bits,count) = fp_vector_size fmt in
+      case op of
+        FpDot imm => fp_dot bits count imm mxcsr a b
+      | _ => SOME (fp_vector_lanes count bits count op mxcsr a b)
+End
+
+Definition fp_convert_bytes_def:
+  fp_convert_bytes op =
+    case op of CvtPS2PD => 8 | CvtSS2SD => 4 | CvtSD2SS => 8 | _ => 16
+End
+
+Definition fp_widen_def:
+  fp_widen mxcsr (w:word32) =
+    let a = ss_daz mxcsr w; sign = f32_sign a in
+      if f32_is_nan a then
+        (f64_with_sign sign (0x7FF8000000000000w ‖
+           (w2w (a && 0x007FFFFFw) << 29)),
+         if f32_is_signalling a then 1w else (0w:word32))
+      else if f32_is_inf a then (f64_with_sign sign f64_inf,0w)
+      else (SND (f64_round_flags (fp_rounding mxcsr) sign (f32_units a * 2 ** 925) 1),
+            if f32_is_subnormal a then 2w else 0w)
+End
+
+Definition fp_narrow_def:
+  fp_narrow mxcsr (w:word64) =
+    let a = sd_daz mxcsr w; sign = f64_sign a in
+      if f64_is_nan a then
+        (f32_with_sign sign (0x7FC00000w ‖ (w2w (a >>> 29) && 0x007FFFFFw)),
+         if f64_is_signalling a then 1w else 0w)
+      else if f64_is_inf a then (f32_with_sign sign f32_inf,0w)
+      else
+        let (ieee, result) = f32_round_flags (fp_rounding mxcsr) sign (f64_units a) (2 ** 925);
+            flush = (word_bit 15 mxcsr ∧ (ieee.Underflow_AfterRounding ∨
+                                       ¬ieee.Precision ∧ f32_is_subnormal result))
+        in (if flush then result && 0x80000000w else result,
+            fp_exception_bits ieee (f64_is_subnormal a) flush)
+End
+
+Definition fp_convert_lane_def:
+  fp_convert_lane op mxcsr (v:word128) i =
+    case op of
+      CvtPS2PD => fp_widen mxcsr (lane32 i v)
+    | CvtSS2SD => fp_widen mxcsr (lane32 i v)
+    | CvtPD2PS => let (w, flags) = fp_narrow mxcsr (w2w (lane 64 i v)) in (w2w w, flags)
+    | CvtSD2SS => let (w, flags) = fp_narrow mxcsr (w2w v) in (w2w w, flags)
+    | CvtDQ2PS =>
+        let (ieee, w) = f32_from_int (fp_rounding mxcsr) (w2i (lane32 i v))
+        in (w2w w, fp_exception_bits ieee F F)
+    | CvtPS2DQ truncate => fp_to_signed F truncate 32 mxcsr (w2w (lane32 i v))
+End
+
+Definition fp_convert_lanes_def:
+  fp_convert_lanes 0 bits op mxcsr dst v = (dst,0w) ∧
+  fp_convert_lanes (SUC n) bits op mxcsr dst v =
+    let (w, raised) = fp_convert_lane op mxcsr v n;
+        (result, flags) = fp_convert_lanes n bits op mxcsr dst v
+    in (insert_lane bits n result (w2w w), flags ‖ raised)
+End
+
+Definition fp_convert_result_def:
+  fp_convert_result op mxcsr dst v =
+    case op of
+      CvtSS2SD => fp_convert_lanes 1 64 op mxcsr dst v
+    | CvtSD2SS => fp_convert_lanes 1 32 op mxcsr dst v
+    | CvtPS2PD => fp_convert_lanes 2 64 op mxcsr 0w v
+    | CvtPD2PS => fp_convert_lanes 2 32 op mxcsr 0w v
+    | _ => fp_convert_lanes 4 32 op mxcsr 0w v
 End
 
 (* One instruction of len bytes at s.rip. Operand addresses are computed in
@@ -3742,6 +4126,43 @@ Definition execute_with_def:
          let (r, raised) = sd_to_signed truncate (8 * size_bytes sz) s.mxcsr (w2w v) in
          Next (write_sized ops sz d r s with
                <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtSI2SS sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v =>
+         let (ieee, r) = f32_from_int (fp_rounding s.mxcsr) (w2i (sign_extend sz v));
+             dst = read_xmm ops s d in
+         Next (write_xmm ops d (insert_lane 32 0 dst (w2w r)) s with
+               <| mxcsr := s.mxcsr ‖ fp_exception_bits ieee F F;
+                  rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtSS2SI truncate sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len 4 src of
+       Fault k => Fault k
+     | Next v =>
+         let (r, raised) = fp_to_signed F truncate (8 * size_bytes sz) s.mxcsr (w2w v) in
+         Next (write_sized ops sz d r s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (FpArithmetic fmt op d src) len s =
+    (if ¬fp_masked s.mxcsr ∨ (case op of FpRound imm => 15w <₊ imm | _ => F)
+     then Fault Unsupported
+     else
+       let (bits,count) = fp_vector_size fmt in
+       case read_vec ops s len (bits * count DIV 8) src of
+         Fault k => Fault k
+       | Next v =>
+           case fp_vector_result fmt op s.mxcsr (read_xmm ops s d) v of
+             NONE => Fault Unsupported
+           | SOME (r, raised) =>
+               Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (FpConvert op d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len (fp_convert_bytes op) src of
+       Fault k => Fault k
+     | Next v =>
+         let (r, raised) = fp_convert_result op s.mxcsr (read_xmm ops s d) v in
+           Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (CvtPD2DQ truncate d src) len s =
     (if ¬fp_masked s.mxcsr then Fault Unsupported
      else case read_aligned_xmm ops s len src of

@@ -1,25 +1,21 @@
 Theory binary64Arith
 Ancestors arithmetic words integer intreal real binary_ieee binary_ieeeProps
-          binary64 binary64Flags binary64RoundProof machine_ieee cv_std
+          binary64 binary64Flags binary64RoundProof machine_ieee cv_std x86Fp
 Libs cv_transLib realLib wordsLib
 
 Definition f64_is_subnormal_def:
-  f64_is_subnormal (w:word64) ⇔
-    w && 0x7FF0000000000000w = 0w ∧ w && 0x000FFFFFFFFFFFFFw ≠ 0w
+  f64_is_subnormal w ⇔ float_is_subnormal (fp64_to_float w)
 End
 
 Definition f64_is_signalling_def:
-  f64_is_signalling w ⇔ f64_is_nan w ∧ ¬word_bit 51 w
+  f64_is_signalling w ⇔ float_is_signalling (fp64_to_float w)
 End
 
 Theorem f64_denormal_and_signalling:
   (f64_is_subnormal w ⇔ float_is_subnormal (fp64_to_float w)) ∧
   (f64_is_signalling w ⇔ float_is_signalling (fp64_to_float w))
 Proof
-  simp[f64_is_subnormal_def, f64_is_signalling_def, f64_decode_classification,
-       float_is_subnormal_def, float_is_signalling_def, fp64_to_float_def,
-       word_msb_def] >>
-  WORD_DECIDE_TAC
+  simp[f64_is_subnormal_def, f64_is_signalling_def]
 QED
 
 Definition f64_round_integer_units_def:
@@ -392,7 +388,12 @@ Proof
   gvs[f64_decode_classification, float_is_finite_def, f64_to_int_def, float_to_int_def]
 QED
 
+val _ = List.app
+  (cv_auto_trans o SIMP_RULE (srw_ss()) [fp_is_subnormal_bits, fp_is_signalling_bits, fp_is_nan_bits,
+                                        fp64_to_float_def])
+  [f64_is_subnormal_def, f64_is_signalling_def];
+
 val _ = List.app cv_auto_trans
-  [clear_flags_def, f64_is_subnormal_def, f64_is_signalling_def, f64_round_integer_units_def, f64_add_finite_def,
+  [clear_flags_def, f64_round_integer_units_def, f64_add_finite_def,
    f64_div_finite_def, f64_sqrt_positive_def, f64_from_int_def,
    f64_int_magnitude_def, f64_to_int_def];
