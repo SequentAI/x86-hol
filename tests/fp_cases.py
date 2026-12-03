@@ -138,6 +138,8 @@ def add_binary64_cases(add: Callable[..., None]) -> None:
         ("mulsd exact tiny", "59", sign | minimum_normal, f64(0.5), 0),
         ("mulsd exact tiny with FTZ", "59", sign | minimum_normal, f64(0.5), 0x8000),
         ("mulsd inexact tiny with FTZ", "59", minimum_normal, f64(0.5) - 1, 0x8000),
+        ("mulsd FTZ near minimum normal upward", "59", minimum_normal + 1, f64(1) - 2, 0xC000),
+        ("mulsd FTZ near minimum normal downward", "59", minimum_normal + 1, f64(1) - 2, 0xA000),
         ("mulsd exact subnormal input", "59", 1, f64(2), 0),
         ("divsd denormal by zero", "5e", 1, sign, 0),
         ("divsd denormal by zero with DAZ", "5e", 1, sign, 0x40),
@@ -153,6 +155,7 @@ def add_binary64_cases(add: Callable[..., None]) -> None:
 
     add("addsd reads unaligned m64", "f2 0f 58 00", high | f64(1),
         data=bytes(1) + f64(2).to_bytes(8, "little"), offset=1)
+    add("addsd reads m64 at page end", "f2 0f 58 00", high | f64(1), offset=0x1000 - 8)
     add("sqrtsd unreadable m64 faults", "f2 0f 51 00", data=bytes(8), data_prot="")
     add("cvtsi2sd negative r32", "f2 0f 2a c1", high, rcx=0xFFFFFFFF)
     add("cvtsi2sd negative m64", "f2 48 0f 2a 00", high,
@@ -177,3 +180,4 @@ def add_binary64_cases(add: Callable[..., None]) -> None:
         high | (0x80000000 << 32) | 0x7FFFFFFF)
     add("cvtdq2pd reads unaligned m64", "f3 0f e6 00", high,
         data=bytes(1) + (0x80000000FFFFFFFF).to_bytes(8, "little"), offset=1)
+    add("cvtdq2pd reads m64 at page end", "f3 0f e6 00", high, offset=0x1000 - 8)

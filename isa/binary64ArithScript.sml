@@ -235,6 +235,18 @@ Proof
     GSYM (Abbr `target`), GSYM (Abbr `lo`), GSYM (Abbr `x`), GSYM (Abbr `f`)]
 QED
 
+Theorem f64_decode_flip_sign:
+  fp64_to_float (w ⊕ 0x8000000000000000w) = float_negate (fp64_to_float w) ∧
+  (f64_sign (w ⊕ 0x8000000000000000w) ⇔ ¬f64_sign w)
+Proof
+  `fp64_to_float (w ⊕ 0x8000000000000000w) = float_negate (fp64_to_float w)` by
+    (simp[fp64_to_float_def, float_negate_def, float_component_equality] >> WORD_DECIDE_TAC) >>
+  simp[] >>
+  pop_assum (mp_tac o AP_TERM ``λf:(52,11) float. f.Sign``) >>
+  Cases_on `f64_sign w` >> Cases_on `f64_sign (w ⊕ 0x8000000000000000w)` >>
+  simp[float_negate_def, f64_decode_sign]
+QED
+
 Theorem f64_sub_finite_correct:
   f64_is_finite a ∧ f64_is_finite b ⇒
   (I ## fp64_to_float) (f64_add_finite m a (b ?? 0x8000000000000000w)) =
@@ -242,8 +254,7 @@ Theorem f64_sub_finite_correct:
 Proof
   strip_tac >>
   `fp64_to_float (b ?? 0x8000000000000000w) = float_negate (fp64_to_float b)` by
-    (simp[fp64_to_float_def, float_negate_def, float_component_equality] >>
-     WORD_DECIDE_TAC) >>
+    simp[f64_decode_flip_sign] >>
   `float_is_finite (fp64_to_float a) ∧ float_is_finite (fp64_to_float b)` by
     simp[GSYM f64_decode_classification] >>
   `f64_is_finite (b ?? 0x8000000000000000w)` by simp[f64_decode_classification] >>

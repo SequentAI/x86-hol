@@ -583,6 +583,37 @@ Proof
   metis_tac[f64_signed_code_round_certificate]
 QED
 
+Triviality f64_sqrt_real_bracket:
+  f64_magnitude lo * f64_magnitude lo ≤ target ∧
+  target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ∧
+  x = sqrt (&target) / 2r pow 1074 ∧
+  v = (λj. &(f64_magnitude j) / 2r pow 1074) ⇒
+    v lo ≤ x ∧ x < v (lo + 1) ∧ (x = v lo ⇔ f64_magnitude lo * f64_magnitude lo = target)
+Proof
+  strip_tac >>
+  map_every (fn term => qpat_x_assum term SUBST_ALL_TAC)
+    [`x = sqrt _ / _`, `v = λj. _`] >>
+  `0 < 2r pow 1074` by simp[] >>
+  `∀x y. x / 2r pow 1074 = y / 2r pow 1074 ⇔ x = y` by
+    ASM_SIMP_TAC bool_ss [real_div, REAL_EQ_RMUL, REAL_INV_EQ_0, REAL_LT_IMP_NE] >>
+  ASM_SIMP_TAC bool_ss [REAL_LE_RDIV_CANCEL, GSYM REAL_NOT_LE] >>
+  `(&(f64_magnitude lo):real) pow 2 ≤ &target ∧
+    (&target:real) < &(f64_magnitude (lo + 1)) pow 2` by ASM_SIMP_TAC bool_ss [POW_2, REAL_OF_NUM_MUL, REAL_LE, REAL_LT] >>
+  conj_tac
+  >- (`sqrt (&(f64_magnitude lo) pow 2) ≤ sqrt (&target)` by
+        (irule SQRT_MONO_LE >> simp[]) >>
+      fs[POW_2_SQRT]) >>
+  conj_tac
+  >- (`sqrt (&target) < sqrt (&(f64_magnitude (lo + 1)) pow 2)` by
+        (irule SQRT_MONO_LT >> simp[]) >>
+      fs[POW_2_SQRT, REAL_NOT_LE]) >>
+  eq_tac >> strip_tac
+  >- (`sqrt (&target) pow 2 = &(f64_magnitude lo) pow 2` by simp[] >>
+      fs[SQRT_POW_2, POW_2]) >>
+  qpat_x_assum `f64_magnitude lo * _ = target` (SUBST1_TAC o SYM) >>
+  SIMP_TAC bool_ss [GSYM REAL_OF_NUM_MUL, GSYM POW_2, POW_2_SQRT, REAL_POS]
+QED
+
 Theorem f64_sqrt_midpoint_certificate[local]:
   lo + 1 < 0x7ff0000000000000 /\
   f64_magnitude lo * f64_magnitude lo <= target /\
@@ -642,12 +673,8 @@ Proof
 QED
 
 Resume f64_sqrt_midpoint_certificate[bracket]:
-  `sqrt (&(f64_magnitude lo) pow 2) <= sqrt (&target)` by
-    (irule SQRT_MONO_LE >> gvs[POW_2, REAL_OF_NUM_MUL]) >>
-  `sqrt (&target) < sqrt (&(f64_magnitude (lo + 1)) pow 2)` by
-    (irule SQRT_MONO_LT >> gvs[POW_2, REAL_OF_NUM_MUL]) >>
-  fs[POW_2_SQRT] >>
-  ASM_SIMP_TAC bool_ss [Abbr `v`, Abbr `x`, REAL_LE_RDIV_CANCEL, REAL_LT_RDIV]
+  mp_tac (Q.INST [`x` |-> `x`, `v` |-> `v`] f64_sqrt_real_bracket) >>
+  ASM_SIMP_TAC bool_ss [Abbr `v`, Abbr `x`, Abbr `p`]
 QED
 Resume f64_sqrt_midpoint_certificate[midpoint]:
   `!a b:real. 0 <= a /\ 0 <= b ==>
@@ -1080,37 +1107,6 @@ Proof
   `0 < p` by simp[Abbr `p`] >>
   qpat_x_assum `0 < p` mp_tac >>
   RealField.REAL_FIELD_TAC
-QED
-
-Triviality f64_sqrt_real_bracket:
-  f64_magnitude lo * f64_magnitude lo ≤ target ∧
-  target < f64_magnitude (lo + 1) * f64_magnitude (lo + 1) ∧
-  x = sqrt (&target) / 2r pow 1074 ∧
-  v = (λj. &(f64_magnitude j) / 2r pow 1074) ⇒
-    v lo ≤ x ∧ x < v (lo + 1) ∧ (x = v lo ⇔ f64_magnitude lo * f64_magnitude lo = target)
-Proof
-  strip_tac >>
-  map_every (fn term => qpat_x_assum term SUBST_ALL_TAC)
-    [`x = sqrt _ / _`, `v = λj. _`] >>
-  `0 < 2r pow 1074` by simp[] >>
-  `∀x y. x / 2r pow 1074 = y / 2r pow 1074 ⇔ x = y` by
-    ASM_SIMP_TAC bool_ss [real_div, REAL_EQ_RMUL, REAL_INV_EQ_0, REAL_LT_IMP_NE] >>
-  ASM_SIMP_TAC bool_ss [REAL_LE_RDIV_CANCEL, GSYM REAL_NOT_LE] >>
-  `(&(f64_magnitude lo):real) pow 2 ≤ &target ∧
-    (&target:real) < &(f64_magnitude (lo + 1)) pow 2` by ASM_SIMP_TAC bool_ss [POW_2, REAL_OF_NUM_MUL, REAL_LE, REAL_LT] >>
-  conj_tac
-  >- (`sqrt (&(f64_magnitude lo) pow 2) ≤ sqrt (&target)` by
-        (irule SQRT_MONO_LE >> simp[]) >>
-      fs[POW_2_SQRT]) >>
-  conj_tac
-  >- (`sqrt (&target) < sqrt (&(f64_magnitude (lo + 1)) pow 2)` by
-        (irule SQRT_MONO_LT >> simp[]) >>
-      fs[POW_2_SQRT, REAL_NOT_LE]) >>
-  eq_tac >> strip_tac
-  >- (`sqrt (&target) pow 2 = &(f64_magnitude lo) pow 2` by simp[] >>
-      fs[SQRT_POW_2, POW_2]) >>
-  qpat_x_assum `f64_magnitude lo * _ = target` (SUBST1_TAC o SYM) >>
-  SIMP_TAC bool_ss [GSYM REAL_OF_NUM_MUL, GSYM POW_2, POW_2_SQRT, REAL_POS]
 QED
 
 Triviality f64_sqrt_directed_round:

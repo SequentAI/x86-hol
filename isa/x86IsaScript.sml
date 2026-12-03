@@ -3104,6 +3104,96 @@ Definition sd_arithmetic_def:
             else f64_add_finite m a b
 End
 
+Triviality sd_operand_value:
+  ¬f64_is_nan w ⇒
+  (f64_is_finite w ⇔ ¬f64_is_inf w) ∧
+  (f64_is_inf w ⇒ ¬f64_is_zero w) ∧
+  float_value (fp64_to_float w) =
+    (if f64_is_inf w then Infinity else Float (float_to_real (fp64_to_float w))) ∧
+  (f64_is_finite w ⇒ (float_to_real (fp64_to_float w) = 0 ⇔ f64_is_zero w))
+Proof
+  simp[f64_decode_classification, float_is_nan_def, float_is_infinite_def,
+       float_is_finite_thm, float_is_zero_float_value_EQ0] >>
+  Cases_on `float_value (fp64_to_float w)` >>
+  gvs[float_is_finite_thm] >>
+  `float_is_finite (fp64_to_float w)` by simp[float_is_finite_thm] >>
+  drule float_is_finite_float_value >> simp[]
+QED
+
+Triviality sd_operand_special:
+  (f64_is_inf w ⇒
+    fp64_to_float w =
+      if f64_sign w then float_minus_infinity (:52 # 11) else float_plus_infinity (:52 # 11)) ∧
+  (f64_is_zero w ⇒
+    fp64_to_float w =
+      if f64_sign w then float_minus_zero (:52 # 11) else float_plus_zero (:52 # 11))
+Proof
+  simp[f64_decode_classification, float_sets] >>
+  Cases_on `f64_sign w` >> rw[] >>
+  qpat_x_assum `fp64_to_float w = _`
+    (mp_tac o AP_TERM ``λf:(52,11) float. f.Sign``) >>
+  simp[f64_decode_sign]
+QED
+
+Triviality sd_round_flags:
+  ¬(FST (float_round_with_flags m s r : flags # (52,11) float)).InvalidOp
+Proof
+  simp[float_round_with_flags_def, clear_flags_def]
+QED
+
+Triviality sd_round_zero:
+  float_round_with_flags m F 0 =
+    (clear_flags, float_plus_zero (:52 # 11))
+Proof
+  simp[float_round_with_flags_def, float_round_def, float_is_zero_to_real,
+       clear_flags_def, realTheory.REAL_LT_DIV, realTheory.REAL_NOT_LE]
+QED
+
+Overload sd_default_nan[local] =
+  ``λ(p:flags # (52,11) float).
+      if (FST p).InvalidOp then (FST p, fp64_to_float 0xFFF8000000000000w) else p``
+
+Theorem sd_arithmetic_correct:
+  ¬f64_is_nan a ∧ ¬f64_is_nan b ⇒
+  (I ## fp64_to_float) (sd_arithmetic op m a b) =
+    sd_default_nan
+      (case op of
+         AddSD => float_add m (fp64_to_float a) (fp64_to_float b)
+       | SubSD => float_sub m (fp64_to_float a) (fp64_to_float b)
+       | MulSD => float_mul m (fp64_to_float a) (fp64_to_float b)
+       | DivSD => float_div m (fp64_to_float a) (fp64_to_float b)
+       | SqrtSD => float_sqrt m (fp64_to_float b))
+Proof
+  strip_tac >>
+  imp_res_tac sd_operand_value >>
+  `((fp64_to_float a).Sign = (fp64_to_float b).Sign ⇔ f64_sign a = f64_sign b)` by
+    (Cases_on `f64_sign a` >> Cases_on `f64_sign b` >> simp[f64_decode_sign]) >>
+  Cases_on `op` >> simp[sd_arithmetic_def]
+  >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
+      gvs[f64_add_finite_correct, float_add_def, sd_round_flags,
+          invalidop_flags_def, clear_flags_def] >>
+      Cases_on `f64_sign a = f64_sign b` >> simp[])
+  >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
+      gvs[f64_sub_finite_correct, float_sub_def, f64_decode_flip_sign, sd_round_flags,
+          invalidop_flags_def, clear_flags_def] >>
+      Cases_on `f64_sign a` >> Cases_on `f64_sign b` >> simp[])
+  >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
+      gvs[f64_mul_finite_correct, float_mul_def, sd_round_flags, f64_inf_def,
+          f64_decode_specials, invalidop_flags_def, clear_flags_def] >>
+      Cases_on `f64_is_zero a` >> Cases_on `f64_is_zero b` >>
+      Cases_on `f64_sign a = f64_sign b` >> gvs[f64_decode_specials])
+  >- (Cases_on `f64_is_inf a` >> Cases_on `f64_is_inf b` >>
+      Cases_on `f64_is_zero b` >>
+      gvs[f64_div_finite_correct, float_div_def, sd_round_flags, f64_inf_def,
+          f64_decode_specials, invalidop_flags_def, dividezero_flags_def, clear_flags_def] >>
+      Cases_on `f64_is_zero a` >>
+      Cases_on `f64_sign a = f64_sign b` >> gvs[f64_decode_specials]) >>
+  Cases_on `f64_is_zero b` >> Cases_on `f64_sign b` >> Cases_on `f64_is_inf b` >>
+  gvs[f64_sqrt_positive_correct, float_sqrt_def, f64_decode_sign, sd_operand_special,
+      sd_round_flags, sd_round_zero, invalidop_flags_def, clear_flags_def, realTheory.SQRT_0] >>
+  Cases_on `fp64_to_float b = float_minus_zero (:52 # 11)` >> gvs[]
+QED
+
 Definition fp_exception_bits_def:
   fp_exception_bits (ieee:flags) denormal flush : word32 =
     (if ieee.InvalidOp then 1w else 0w) ‖
