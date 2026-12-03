@@ -281,14 +281,25 @@ Triviality abstract_execute_fp:
        abstract_result (execute_with finite_storage cpu u (FpBinary fmt op d src) len s)) ∧
   (∀wide signalling d src.
        execute_with functional_storage cpu u (Comis wide signalling d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (Comis wide signalling d src) len s))
+       abstract_result (execute_with finite_storage cpu u (Comis wide signalling d src) len s)) ∧
+  (∀op d src. execute_with functional_storage cpu u (ScalarSD op d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (ScalarSD op d src) len s)) ∧
+  (∀sz d src. execute_with functional_storage cpu u (CvtSI2SD sz d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (CvtSI2SD sz d src) len s)) ∧
+  (∀truncate sz d src. execute_with functional_storage cpu u (CvtSD2SI truncate sz d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (CvtSD2SI truncate sz d src) len s)) ∧
+  (∀truncate d src. execute_with functional_storage cpu u (CvtPD2DQ truncate d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (CvtPD2DQ truncate d src) len s)) ∧
+  (∀d src. execute_with functional_storage cpu u (CvtDQ2PD d src) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (CvtDQ2PD d src) len s))
 Proof
   simp[execute_with_def, abstract_load, abstract_store, abstract_address_of,
-       abstract_reads, abstract_read_vec, abstract_mxcsr, abstract_next_rip] >>
+       abstract_reads, abstract_read_vec, abstract_read_operand, abstract_read_aligned_xmm,
+       abstract_mxcsr, abstract_next_rip] >>
   rpt conj_tac >> rpt gen_tac >>
   rpt (CASE_TAC >> simp[abstract_result_def]) >>
   rpt (pairarg_tac >> gvs[]) >>
-  gvs[abstract_result_def, abstract_updates, abstract_reads, abstract_mxcsr]
+  gvs[abstract_result_def, abstract_updates, abstract_reads, abstract_mxcsr, abstract_write_sized]
 QED
 
 Triviality abstract_execute:
@@ -590,6 +601,10 @@ val () = cv_auto_trans
       INT_MIN_def, UINT_MAX_def, LET_THM] fp_operands_def);
 
 val () = app cv_auto_trans [fp_relation_def, fp_lane_def, fp_lanes_def, fp_masked_def];
+val () = cv_auto_trans
+  (SIMP_RULE (srw_ss()) [fp_daz_def, word_L_def, INT_MIN_def] sd_daz_def);
+val () = app cv_auto_trans [fp_rounding_def, sd_arithmetic_def, fp_exception_bits_def,
+                            sd_lane_def, sd_to_signed_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def];
 val () = app translate_specialised [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def];

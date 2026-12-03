@@ -15,8 +15,12 @@ iteration per step, decrementing RCX and leaving the instruction pointer
 on itself until it finishes.
 
 The SSE floating-point subset includes LDMXCSR/STMXCSR, scalar and
-packed comparisons, and scalar and packed minimum and maximum. The
-model applies denormals-are-zero and preserves sticky exception flags.
+packed comparisons and min/max, scalar binary64 arithmetic, and
+conversions between binary64 and signed integers, including
+CVTPD2DQ, CVTTPD2DQ and CVTDQ2PD. HOL4 proves the executable finite
+arithmetic and conversion routines against `binary_ieee` in all four
+MXCSR rounding modes. The model applies denormals-are-zero and
+flush-to-zero where specified and preserves sticky exception flags.
 Floating-point computation returns `Fault Unsupported` when any MXCSR
 exception mask is clear.
 

@@ -53,6 +53,14 @@ val () = check_unsupported "maxps_rejects_unmasked_exception"
   ``[0x0Fw; 0x5Fw; 0xC1w]:word8 list`` ``0x1F00w:word32`` ``[]:word8 list``;
 val () = check_unsupported "ucomiss_rejects_unmasked_exception"
   ``[0x0Fw; 0x2Ew; 0xC1w]:word8 list`` ``0x1F00w:word32`` ``[]:word8 list``;
+val () = List.app (fn (instruction, code) =>
+    check_unsupported (instruction ^ "_rejects_unmasked_exception")
+      code ``0x0F80w:word32`` ``[]:word8 list``)
+  [("addsd", ``[0xF2w; 0x0Fw; 0x58w; 0xC1w]:word8 list``),
+   ("cvtsi2sd", ``[0xF2w; 0x0Fw; 0x2Aw; 0xC1w]:word8 list``),
+   ("cvtsd2si", ``[0xF2w; 0x0Fw; 0x2Dw; 0xC1w]:word8 list``),
+   ("cvtpd2dq", ``[0xF2w; 0x0Fw; 0xE6w; 0xC1w]:word8 list``),
+   ("cvtdq2pd", ``[0xF3w; 0x0Fw; 0xE6w; 0xC1w]:word8 list``)];
 
 val result = cv_eval
   ``case step_cv CpuFault (word_flags 0w)
