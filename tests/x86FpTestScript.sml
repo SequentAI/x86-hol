@@ -49,6 +49,10 @@ val () = check_unsupported_xmm "dpps_rejects_selected_nan"
 val () = check_unsupported_xmm "dppd_rejects_nan_product"
   ``[0x66w; 0x0Fw; 0x3Aw; 0x41w; 0xC1w; 0x11w]:word8 list`` ``0x1F80w:word32`` ``[]:word8 list``
   ``0x7FF0000000000000w :: REPLICATE 15 (0w:word128)``;
+val () = check_unsupported_xmm "dppd_rejects_nan_sum"
+  ``[0x66w; 0x0Fw; 0x3Aw; 0x41w; 0xC1w; 0x33w]:word8 list`` ``0x1F80w:word32`` ``[]:word8 list``
+  ``0xFFF00000000000007FF0000000000000w :: 0x3FF00000000000003FF0000000000000w ::
+    REPLICATE 14 (0w:word128)``;
 
 val () = check_unsupported "ldmxcsr_rejects_reserved_bits"
   ``[0x0Fw; 0xAEw; 0x10w]:word8 list`` ``0x1F80w:word32``

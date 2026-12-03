@@ -210,11 +210,8 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
             add(f"{label} {mode}", f"f3 0f {opcode} c1", high | a, b, mxcsr=csr)
 
     for label, opcode, a, b, control_bits in (
-        ("sqrtss negative quiet NaN", "51", 0, 0xFFC00012, 0),
         ("sqrtss negative zero", "51", 0, 0x80000000, 0),
         ("addss first NaN and second signalling NaN", "58", 0x7FC00012, 0xFF800034, 0),
-        ("subss second quiet NaN keeps sign", "5c", f32(1), 0xFFC00012, 0),
-        ("mulss first signalling NaN", "59", 0x7F800034, f32(2), 0),
         ("mulss zero times positive infinity", "59", 0, 0x7F800000, 0),
         ("divss finite by negative infinity", "5e", f32(2), 0xFF800000, 0),
         ("mulss exact subnormal input", "59", 1, f32(2), 0),
@@ -222,8 +219,8 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
         ("divss denormal by zero", "5e", 1, 0x80000000, 0),
     ):
         add(label, f"f3 0f {opcode} c1", high | a, b, mxcsr=MXCSR_RESET | control_bits)
-    add("mulss exact tiny flushes with FTZ", "f3 0f 59 c1", high | 0x80800000, f32(0.5),
-        mxcsr=MXCSR_RESET | 0x8000)
+    add_arithmetic_nan_cases(add, "ss", 32, f32, "f3", high)
+    add_binary32_ftz_cases(add, high)
     add("addss reads unaligned m32", "f3 0f 58 00", high | f32(1),
         data=bytes(1) + f32(2).to_bytes(4, "little"), offset=1)
 
@@ -238,6 +235,7 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
         for opname, opcode in (("addsub", "d0"), ("hadd", "7c"), ("hsub", "7d")):
             add(f"{opname}{suffix} lane order", f"{horizontal_prefix} 0f {opcode} c1", left, right)
         add_packed_operand_cases(add, suffix, bits, encode, packed_prefix, horizontal_prefix)
+        add_arithmetic_nan_cases(add, suffix, bits, encode, packed_prefix)
         add(f"mul{suffix} misaligned m128 faults", f"{packed_prefix} 0f 59 00",
             left, data=bytes(17), offset=1)
         add(f"div{suffix} combines lane exceptions", f"{packed_prefix} 0f 5e c1",
@@ -280,6 +278,36 @@ def add_dot_product_cases(add: Callable[..., None]) -> None:
             mxcsr=MXCSR_RESET | control_bits)
 
 
+def add_binary32_ftz_cases(add: Callable[..., None], high: int) -> None:
+    minimum_normal = 1 << 23
+    negative_minimum_normal = (1 << 31) | minimum_normal
+    for near_half, exactness in ((f32(0.5), "exact"), (f32(0.5) - 1, "inexact")):
+        for control_bits, control in ((0, "gradual underflow"), (0x8000, "FTZ")):
+            add(f"mulss {exactness} negative tiny with {control}", "f3 0f 59 c1",
+                high | negative_minimum_normal, near_half, mxcsr=MXCSR_RESET | control_bits)
+    for mode, control_bits in (("upward", 0xC000), ("downward", 0xA000)):
+        add(f"mulss FTZ near minimum normal {mode}", "f3 0f 59 c1",
+            high | (minimum_normal + 1), f32(1) - 2, mxcsr=MXCSR_RESET | control_bits)
+
+
+def add_arithmetic_nan_cases(add: Callable[..., None], suffix: str, bits: int,
+                             encode: Callable[[float], int], prefix: str, high: int = 0) -> None:
+    sign = 1 << (bits - 1)
+    one = encode(1)
+    for kind, nan in (("QNaN", encode(float("nan")) | 0x1234),
+                      ("SNaN", encode(float("inf")) | 0x5678)):
+        for op, opcode in (("add", "58"), ("sub", "5c"), ("mul", "59"), ("div", "5e")):
+            code = f"{prefix} 0f {opcode} c1"
+            if suffix == "ss":
+                add(f"{op}{suffix} {kind} destination", code, high | nan, one)
+                add(f"{op}{suffix} negative {kind} source", code, high | one, sign | nan)
+            else:
+                add(f"{op}{suffix} {kind} in opposite operands", code,
+                    packed(bits, nan, one), packed(bits, one, sign | nan))
+        src = sign | nan if suffix == "ss" else packed(bits, encode(4), sign | nan)
+        add(f"sqrt{suffix} negative {kind} source", f"{prefix} 0f 51 c1", high, src)
+
+
 def add_packed_operand_cases(add: Callable[..., None], suffix: str, bits: int,
                              encode: Callable[[float], int], prefix: str,
                              horizontal_prefix: str) -> None:
@@ -292,8 +320,11 @@ def add_packed_operand_cases(add: Callable[..., None], suffix: str, bits: int,
                 packed(bits, encode(2), sign), packed(bits, 1, inf), mxcsr=MXCSR_RESET | control_bits)
     add(f"add{suffix} NaN priority in both operand positions", f"{prefix} 0f 58 c1",
         packed(bits, qnan, encode(1)), packed(bits, snan, sign | qnan))
-    add(f"sub{suffix} quiets left and right SNaNs", f"{prefix} 0f 5c c1",
-        packed(bits, snan, sign), packed(bits, inf, snan ^ sign))
+    minimum_normal = encode(2 ** (-126 if bits == 32 else -1022))
+    half = encode(0.5)
+    add(f"mul{suffix} flushes exact and inexact tiny lanes", f"{prefix} 0f 59 c1",
+        packed(bits, sign | minimum_normal, minimum_normal),
+        packed(bits, half - 1, half), mxcsr=MXCSR_RESET | 0x8000)
     add(f"addsub{suffix} quiets the first NaN in each lane", f"{horizontal_prefix} 0f d0 c1",
         packed(bits, qnan, snan), packed(bits, snan, qnan))
     for op, opcode in (("addsub", "d0"), ("hadd", "7c"), ("hsub", "7d")):
