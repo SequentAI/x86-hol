@@ -4,22 +4,18 @@ Ancestors arithmetic words integer intreal real binary_ieee binary_ieeeProps
 Libs cv_transLib realLib wordsLib
 
 Definition f32_is_subnormal_def:
-  f32_is_subnormal (w:word32) ⇔
-    w && 0x7f800000w = 0w ∧ w && 0x7fffffw ≠ 0w
+  f32_is_subnormal w ⇔ float_is_subnormal (fp32_to_float w)
 End
 
 Definition f32_is_signalling_def:
-  f32_is_signalling w ⇔ f32_is_nan w ∧ ¬word_bit 22 w
+  f32_is_signalling w ⇔ float_is_signalling (fp32_to_float w)
 End
 
 Theorem f32_denormal_and_signalling:
   (f32_is_subnormal w ⇔ float_is_subnormal (fp32_to_float w)) ∧
   (f32_is_signalling w ⇔ float_is_signalling (fp32_to_float w))
 Proof
-  simp[f32_is_subnormal_def, f32_is_signalling_def, f32_decode_classification,
-       float_is_subnormal_def, float_is_signalling_def, fp32_to_float_def,
-       word_msb_def] >>
-  WORD_DECIDE_TAC
+  simp[f32_is_subnormal_def, f32_is_signalling_def]
 QED
 
 Definition f32_round_integer_units_def:
@@ -280,7 +276,12 @@ Proof
   gvs[f32_decode_classification, float_is_finite_def, f32_to_int_def, float_to_int_def]
 QED
 
+val _ = List.app
+  (cv_auto_trans o SIMP_RULE (srw_ss()) [float_is_subnormal_def, float_is_signalling_def,
+     GSYM (cj 1 f32_decode_classification), fp32_to_float_def])
+  [f32_is_subnormal_def, f32_is_signalling_def];
+
 val _ = List.app cv_auto_trans
-  [f32_is_subnormal_def, f32_is_signalling_def, f32_round_integer_units_def, f32_add_finite_def,
+  [f32_round_integer_units_def, f32_add_finite_def,
    f32_div_finite_def, f32_sqrt_positive_def, f32_from_int_def,
    f32_int_magnitude_def, f32_to_int_def];

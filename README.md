@@ -15,14 +15,15 @@ iteration per step, decrementing RCX and leaving the instruction pointer
 on itself until it finishes.
 
 The SSE floating-point subset includes LDMXCSR/STMXCSR, scalar and
-packed comparisons and min/max, scalar binary64 arithmetic, and
-conversions between binary64 and signed integers, including
-CVTPD2DQ, CVTTPD2DQ and CVTDQ2PD. HOL4 proves the executable finite
-arithmetic and conversion routines against `binary_ieee` in all four
-MXCSR rounding modes. The model applies denormals-are-zero and
-flush-to-zero where specified and preserves sticky exception flags.
-Floating-point computation returns `Fault Unsupported` when any MXCSR
-exception mask is clear.
+packed binary32 and binary64 arithmetic, comparisons, min/max, ADDSUB,
+HADD/HSUB, DPPS/DPPD, ROUND, and non-MMX floating-point conversions.
+HOL4 proves the executable finite arithmetic and integer conversion
+routines against `binary_ieee` in all four MXCSR rounding modes.
+The model applies denormals-are-zero and flush-to-zero where specified
+and preserves sticky exception flags. Floating-point computation
+returns `Fault Unsupported` when any MXCSR exception mask is clear.
+DPPS and DPPD also fault when a selected input or intermediate is NaN.
+The decoder rejects RCP and RSQRT approximations and MMX-register forms.
 
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, and 16-bit BSWAP. A proof

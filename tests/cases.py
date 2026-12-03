@@ -504,8 +504,6 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("pshufb mmx (0F 38 00 without 66)", "0f3800c1"),
     ("invept (66 0F 38 80)", "660f388008"),
     ("phaddw mmx without 66", "0f3801c1"),
-    ("roundps (66 0F 3A 08)", "660f3a08c104"),
-    ("dpps (66 0F 3A 40)", "660f3a40c1ff"),
     ("pshufw mmx (0F 70 without a prefix)", "0f70c1d4"),
     ("pcmpeqb mmx (0F 74 without 66)", "0f74c1"),
     ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
@@ -538,10 +536,11 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("vzeroupper (C5)", "c5f877"),
 ]}
 
-# Encodings checked only against llvm-objdump's decoding, with no
-# execution case: 66 with F2 or F3, where the SDM and XED take F2 or F3 as
-# the mandatory prefix but unicorn lets 66 win.
+# Extra LLVM decode cases, including conflicting legacy prefixes where
+# unicorn lets 66 win over F2 or F3.
 DECODED = {name: bytes.fromhex(h) for name, h in [
+    ("roundps (66 0F 3A 08)", "660f3a08c104"),
+    ("dpps (66 0F 3A 40)", "660f3a40c1ff"),
     ("pshuflw with 66 before F2", "66f20f70c11b"),
     ("pshuflw with 66 after F2", "f2660f70c11b"),
     ("pshufhw with 66 before F3", "66f30f70c11b"),
