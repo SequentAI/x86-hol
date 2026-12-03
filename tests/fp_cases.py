@@ -104,9 +104,6 @@ def fp_cases() -> list[ExecCase]:
 
 
 def add_binary64_cases(add: Callable[..., None]) -> None:
-    def f64(value: float) -> int:
-        return int.from_bytes(struct.pack("<d", value), "little")
-
     high = 0x123456789ABCDEF0 << 64
     sign = 1 << 63
     inf = 0x7FF0000000000000
@@ -190,7 +187,7 @@ def f32(value: float) -> int:
     return int.from_bytes(struct.pack("<f", value), "little")
 
 
-def f64_bits(value: float) -> int:
+def f64(value: float) -> int:
     return int.from_bytes(struct.pack("<d", value), "little")
 
 
@@ -212,24 +209,35 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
         ):
             add(f"{label} {mode}", f"f3 0f {opcode} c1", high | a, b, mxcsr=csr)
 
-    add("sqrtss negative quiet NaN", "f3 0f 51 c1", high, 0xFFC00012)
-    add("addss first NaN and second signalling NaN", "f3 0f 58 c1", high | 0x7FC00012, 0xFF800034)
+    for label, opcode, a, b, control_bits in (
+        ("sqrtss negative quiet NaN", "51", 0, 0xFFC00012, 0),
+        ("sqrtss negative zero", "51", 0, 0x80000000, 0),
+        ("addss first NaN and second signalling NaN", "58", 0x7FC00012, 0xFF800034, 0),
+        ("subss second quiet NaN keeps sign", "5c", f32(1), 0xFFC00012, 0),
+        ("mulss first signalling NaN", "59", 0x7F800034, f32(2), 0),
+        ("mulss zero times positive infinity", "59", 0, 0x7F800000, 0),
+        ("divss finite by negative infinity", "5e", f32(2), 0xFF800000, 0),
+        ("mulss exact subnormal input", "59", 1, f32(2), 0),
+        ("mulss DAZ preserves the negative sign", "59", 0x80000001, f32(2), 0x40),
+        ("divss denormal by zero", "5e", 1, 0x80000000, 0),
+    ):
+        add(label, f"f3 0f {opcode} c1", high | a, b, mxcsr=MXCSR_RESET | control_bits)
     add("mulss exact tiny flushes with FTZ", "f3 0f 59 c1", high | 0x80800000, f32(0.5),
         mxcsr=MXCSR_RESET | 0x8000)
-    add("divss denormal by zero", "f3 0f 5e c1", high | 1, 0x80000000)
     add("addss reads unaligned m32", "f3 0f 58 00", high | f32(1),
         data=bytes(1) + f32(2).to_bytes(4, "little"), offset=1)
 
     for suffix, bits, encode, packed_prefix, horizontal_prefix, round_opcode in (
-        ("ps", 32, f32, "", "f2", "08"), ("pd", 64, f64_bits, "66", "66", "09"),
+        ("ps", 32, f32, "", "f2", "08"), ("pd", 64, f64, "66", "66", "09"),
     ):
         count = 128 // bits
-        left = packed(bits, *(encode(float(i)) for i in range(1, count + 1)))
-        right = packed(bits, *(encode(float(i)) for i in range(6, 6 + count)))
+        left = packed(bits, *(encode(i) for i in (1, 3, 7, 12)[:count]))
+        right = packed(bits, *(encode(i) for i in (6, 12, 17, 25)[:count]))
         for opname, opcode in (("add", "58"), ("sub", "5c"), ("mul", "59"), ("div", "5e"), ("sqrt", "51")):
             add(f"{opname}{suffix} distinct register lanes", f"{packed_prefix} 0f {opcode} c1", left, right)
         for opname, opcode in (("addsub", "d0"), ("hadd", "7c"), ("hsub", "7d")):
             add(f"{opname}{suffix} lane order", f"{horizontal_prefix} 0f {opcode} c1", left, right)
+        add_packed_operand_cases(add, suffix, bits, encode, packed_prefix, horizontal_prefix)
         add(f"mul{suffix} misaligned m128 faults", f"{packed_prefix} 0f 59 00",
             left, data=bytes(17), offset=1)
         add(f"div{suffix} combines lane exceptions", f"{packed_prefix} 0f 5e c1",
@@ -243,7 +251,20 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
         add(f"round{suffix} sets IE even with PE suppressed", f"66 0f 3a {round_opcode} c1 0b", left,
             packed(bits, encode(-1.25), encode(float("inf")) | 1))
 
-    for opcode, encode, suffix in (("0a", f32, "ss"), ("0b", f64_bits, "sd")):
+    add("dpps pairwise sum loses two half ulps", "66 0f 3a 40 c1 f1",
+        packed(32, f32(2**25), f32(1), f32(-(2**25)), f32(1)), packed(32, *([f32(1)] * 4)))
+    for suffix, encode, opcode in (("ps", f32, "40"), ("pd", f64, "41")):
+        one_up = encode(1) + 1
+        add(f"dp{suffix} raises PE from a product with an exact reduction",
+            f"66 0f 3a {opcode} c1 11", one_up, one_up)
+        add(f"dp{suffix} raises OE and PE from a product", f"66 0f 3a {opcode} c1 11",
+            encode(float("inf")) - 1, encode(2))
+    for mode, control_bits in (("nearest", 0), ("upward", 0x4000)):
+        add(f"dppd rounds the sum of two selected products {mode}", "66 0f 3a 41 c1 33",
+            packed(64, f64(1), f64(2**-53)), packed(64, f64(1), f64(1)),
+            mxcsr=MXCSR_RESET | control_bits)
+
+    for opcode, encode, suffix in (("0a", f32, "ss"), ("0b", f64, "sd")):
         for label, imm, control in (
             ("raises PE and no DE", "02", 0),
             ("suppresses PE", "0a", 0),
@@ -253,6 +274,31 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
             add(f"round{suffix} {label}", f"66 0f 3a {opcode} c1 {imm}", high, 1,
                 mxcsr=MXCSR_RESET | control)
         add(f"round{suffix} negative zero", f"66 0f 3a {opcode} c1 03", high, encode(-0.25))
+
+
+def add_packed_operand_cases(add: Callable[..., None], suffix: str, bits: int,
+                             encode: Callable[[float], int], prefix: str,
+                             horizontal_prefix: str) -> None:
+    sign = 1 << (bits - 1)
+    inf = encode(float("inf"))
+    qnan, snan = encode(float("nan")) | 0x1234, sign | inf | 0x5678
+    for op, opcode in (("add", "58"), ("sub", "5c"), ("mul", "59"), ("div", "5e"), ("sqrt", "51")):
+        for label, control_bits in (("with DE", 0), ("with DAZ", 0x40)):
+            add(f"{op}{suffix} subnormal and infinite sources {label}", f"{prefix} 0f {opcode} c1",
+                packed(bits, encode(2), sign), packed(bits, 1, inf), mxcsr=MXCSR_RESET | control_bits)
+    add(f"add{suffix} NaN priority in both operand positions", f"{prefix} 0f 58 c1",
+        packed(bits, qnan, encode(1)), packed(bits, snan, sign | qnan))
+    add(f"sub{suffix} quiets left and right SNaNs", f"{prefix} 0f 5c c1",
+        packed(bits, snan, sign), packed(bits, inf, snan ^ sign))
+    add(f"addsub{suffix} quiets the first NaN in each lane", f"{horizontal_prefix} 0f d0 c1",
+        packed(bits, qnan, snan), packed(bits, snan, qnan))
+    for op, opcode in (("addsub", "d0"), ("hadd", "7c"), ("hsub", "7d")):
+        for label, control_bits in (("with DE", 0), ("with DAZ", 0x40)):
+            add(f"{op}{suffix} denormal and infinite sources {label}", f"{horizontal_prefix} 0f {opcode} c1",
+                packed(bits, sign | 1, sign), packed(bits, inf, encode(1)), mxcsr=MXCSR_RESET | control_bits)
+    for op, opcode in (("hadd", "7c"), ("hsub", "7d")):
+        add(f"{op}{suffix} picks the low-lane NaN", f"{horizontal_prefix} 0f {opcode} c1",
+            packed(bits, qnan, snan), packed(bits, snan, qnan))
 
 
 def add_conversion_cases(add: Callable[..., None]) -> None:
@@ -278,10 +324,10 @@ def add_conversion_cases(add: Callable[..., None]) -> None:
     add("cvtss2sd applies DAZ to negative subnormal", "f3 0f 5a c1", upper, 0x80000001,
         mxcsr=MXCSR_RESET | 0x40)
     add("cvtpd2ps clears high half", "66 0f 5a c1", upper,
-        packed(64, f64_bits(2.5), 0xFFF00000C0000000))
+        packed(64, f64(2.5), 0xFFF00000C0000000))
     add("cvtpd2ps aligned source exact tiny with FTZ", "66 0f 5a 00", upper,
-        data=packed(64, f64_bits(2**-149), f64_bits(-2**-149)).to_bytes(16, "little"),
+        data=packed(64, f64(2**-149), f64(-2**-149)).to_bytes(16, "little"),
         mxcsr=MXCSR_RESET | 0x8000)
-    add("cvtsd2ss preserves a tiny negative sign", "f2 0f 5a c1", upper, f64_bits(-2**-151))
-    add("cvtsd2ss directed overflow", "f2 0f 5a c1", upper, f64_bits(2**128),
+    add("cvtsd2ss preserves a tiny negative sign", "f2 0f 5a c1", upper, f64(-2**-151))
+    add("cvtsd2ss directed overflow", "f2 0f 5a c1", upper, f64(2**128),
         mxcsr=MXCSR_RESET | 0x6000)
