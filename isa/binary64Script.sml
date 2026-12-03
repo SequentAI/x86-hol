@@ -1,7 +1,7 @@
 (* Adapted from SequentAI/impcore-hol, js/jsFloatScript.sml and
    js/jsFloatRoundProofScript.sml at 24102f3967c17d5c679297804a485241596f2a9d. *)
 Theory binary64
-Ancestors arithmetic real integer words machine_ieee binary_ieee binary_ieeeProps cv_std binary64RoundProof
+Ancestors arithmetic real integer words machine_ieee binary_ieee binary_ieeeProps cv_std binary64RoundProof binaryFloatGrid
 Libs cv_transLib wordsLib realLib
 
 Definition f64_sign_def:
@@ -50,12 +50,17 @@ Definition f64_with_sign_def:
 End
 
 (* Ordered positive finite encodings have strictly increasing magnitudes. *)
-Definition f64_magnitude_def:
-  f64_magnitude code =
-    let exponent = code DIV 2 ** 52 in
-    if exponent = 0 then code
-    else (2 ** 52 + code MOD 2 ** 52) * 2 ** (exponent - 1)
+Definition f64_magnitude_grid_def:
+  f64_magnitude = float_grid_magnitude 52
 End
+
+Theorem f64_magnitude_def:
+  f64_magnitude code =
+    if code DIV 2 ** 52 = 0 then code
+    else (2 ** 52 + code MOD 2 ** 52) * 2 ** (code DIV 2 ** 52 - 1)
+Proof
+  simp[f64_magnitude_grid_def, float_grid_magnitude_def]
+QED
 
 Definition f64_units_def:
   f64_units w = f64_magnitude (f64_code w)
@@ -67,15 +72,20 @@ Definition f64_signed_units_def:
 End
 
 (* The upper endpoint is the infinity encoding, used only as a sentinel. *)
-Definition f64_bracket_def:
+Definition f64_bracket_grid_def:
+  f64_bracket = float_grid_bracket 52
+End
+
+Theorem f64_bracket_def:
   f64_bracket 0 numerator denominator lo hi = lo ∧
   f64_bracket (SUC steps) numerator denominator lo hi =
     if hi ≤ lo + 1 then lo else
-    let middle = (lo + hi) DIV 2 in
-    if f64_magnitude middle * denominator ≤ numerator then
-      f64_bracket steps numerator denominator middle hi
-    else f64_bracket steps numerator denominator lo middle
-End
+    if f64_magnitude ((lo + hi) DIV 2) * denominator ≤ numerator then
+      f64_bracket steps numerator denominator ((lo + hi) DIV 2) hi
+    else f64_bracket steps numerator denominator lo ((lo + hi) DIV 2)
+Proof
+  simp[f64_bracket_grid_def, f64_magnitude_grid_def, float_grid_bracket_def]
+QED
 
 Definition f64_round_magnitude_def:
   f64_round_magnitude numerator denominator =
@@ -96,16 +106,20 @@ Definition f64_round_def:
     if f64_is_nan result then f64_nan else f64_with_sign negative result
 End
 
-Definition f64_sqrt_bracket_def:
+Definition f64_sqrt_bracket_grid_def:
+  f64_sqrt_bracket = float_grid_sqrt_bracket 52
+End
+
+Theorem f64_sqrt_bracket_def:
   f64_sqrt_bracket 0 target lo hi = lo ∧
   f64_sqrt_bracket (SUC steps) target lo hi =
     if hi ≤ lo + 1 then lo else
-    let middle = (lo + hi) DIV 2 in
-    let magnitude = f64_magnitude middle in
-    if magnitude * magnitude ≤ target then
-      f64_sqrt_bracket steps target middle hi
-    else f64_sqrt_bracket steps target lo middle
-End
+    if f64_magnitude ((lo + hi) DIV 2) * f64_magnitude ((lo + hi) DIV 2) ≤ target then
+      f64_sqrt_bracket steps target ((lo + hi) DIV 2) hi
+    else f64_sqrt_bracket steps target lo ((lo + hi) DIV 2)
+Proof
+  simp[f64_sqrt_bracket_grid_def, f64_magnitude_grid_def, float_grid_sqrt_bracket_def]
+QED
 
 (* Halving the interval needs at most the supplied logarithmic fuel. *)
 Theorem f64_bracket_correct:
@@ -117,26 +131,8 @@ Theorem f64_bracket_correct:
     f64_magnitude (f64_bracket steps n d lo hi) * d <= n /\
     n < f64_magnitude (f64_bracket steps n d lo hi + 1) * d
 Proof
-  Induct_on `steps`
-  >- (rpt strip_tac >>
-      `hi = lo + 1` by (gvs[] >> decide_tac) >>
-      gvs[f64_bracket_def]) >>
-  rpt gen_tac >> strip_tac >>
-  Cases_on `hi <= lo + 1`
-  >- (`hi = lo + 1` by decide_tac >> gvs[f64_bracket_def]) >>
-  `lo < (hi + lo) DIV 2 /\ (hi + lo) DIV 2 < hi /\
-   (hi + lo) DIV 2 - lo <= 2 ** steps /\
-   hi - (hi + lo) DIV 2 <= 2 ** steps` by
-    (qpat_x_assum `!n d lo hi. _` kall_tac >>
-     qpat_x_assum `f64_magnitude lo * d <= n` kall_tac >>
-     qpat_x_assum `n < f64_magnitude hi * d` kall_tac >>
-     gvs[arithmeticTheory.EXP] >> intLib.COOPER_TAC) >>
-  simp[f64_bracket_def] >>
-  IF_CASES_TAC
-  >- (first_x_assum (qspecl_then [`n`, `d`, `(hi + lo) DIV 2`, `hi`] mp_tac) >>
-      simp[] >> strip_tac >> gvs[] >> decide_tac) >>
-  first_x_assum (qspecl_then [`n`, `d`, `lo`, `(hi + lo) DIV 2`] mp_tac) >>
-  simp[] >> strip_tac >> gvs[] >> decide_tac
+  PURE_REWRITE_TAC[f64_magnitude_grid_def, f64_bracket_grid_def] >>
+  ACCEPT_TAC (Q.SPEC `52` float_grid_bracket_correct)
 QED
 
 (* Squared magnitudes obey the same halving invariant as rational search. *)
@@ -150,59 +146,17 @@ Theorem f64_sqrt_bracket_correct:
     f64_magnitude k * f64_magnitude k <= target /\
     target < f64_magnitude (k + 1) * f64_magnitude (k + 1)
 Proof
-  Induct_on `steps`
-  >- (rpt strip_tac >>
-      `hi = lo + 1` by (gvs[] >> decide_tac) >>
-      gvs[f64_sqrt_bracket_def]) >>
-  rpt gen_tac >> strip_tac >> gvs[] >>
-  Cases_on `hi <= lo + 1`
-  >- (`hi = lo + 1` by decide_tac >> gvs[f64_sqrt_bracket_def]) >>
-  `lo < (hi + lo) DIV 2 /\ (hi + lo) DIV 2 < hi /\
-   (hi + lo) DIV 2 - lo <= 2 ** steps /\
-   hi - (hi + lo) DIV 2 <= 2 ** steps` by
-    (qpat_x_assum `!target lo hi. _` kall_tac >>
-     qpat_x_assum `(f64_magnitude lo) ** 2 <= target` kall_tac >>
-     qpat_x_assum `target < (f64_magnitude hi) ** 2` kall_tac >>
-     gvs[arithmeticTheory.EXP] >> intLib.COOPER_TAC) >>
-  simp[f64_sqrt_bracket_def] >>
-  IF_CASES_TAC
-  >- (first_x_assum (qspecl_then
-        [`target`, `(hi + lo) DIV 2`, `hi`] mp_tac) >>
-      simp[] >> strip_tac >> gvs[] >> decide_tac) >>
-  first_x_assum (qspecl_then
-    [`target`, `lo`, `(hi + lo) DIV 2`] mp_tac) >>
-  simp[] >> strip_tac >> gvs[] >> decide_tac
+  PURE_REWRITE_TAC[f64_magnitude_grid_def, f64_sqrt_bracket_grid_def] >>
+  ACCEPT_TAC (Q.SPEC `52` float_grid_sqrt_bracket_correct)
 QED
 
 (* The magnitude grid, including its artificial infinity endpoint. *)
-Theorem f64_magnitude_adjacent[local]:
-  !c. f64_magnitude c < f64_magnitude (SUC c)
-Proof
-  gen_tac >>
-  qabbrev_tac `q = c DIV 2 ** 52` >>
-  qabbrev_tac `r = c MOD 2 ** 52` >>
-  `r < 2 ** 52 /\ c = q * 2 ** 52 + r` by
-    (simp[Abbr `q`, Abbr `r`, DIVISION]) >>
-  Cases_on `SUC r < 2 ** 52`
-  >- (`SUC c DIV 2 ** 52 = q /\ SUC c MOD 2 ** 52 = SUC r` by
-        (conj_tac
-         >- (irule DIV_UNIQUE >> qexists_tac `SUC r` >> simp[])
-         >> irule MOD_UNIQUE >> qexists_tac `q` >> simp[]) >>
-      simp[f64_magnitude_def] >>
-      Cases_on `q = 0` >> simp[]) >>
-  `SUC r = 2 ** 52` by decide_tac >>
-  `SUC c = SUC q * 2 ** 52` by
-    gvs[ADD1, LEFT_ADD_DISTRIB] >>
-  simp[f64_magnitude_def] >>
-  Cases_on `q` >> gvs[EXP, MULT_ASSOC]
-QED
 
 Theorem f64_magnitude_strict_mono:
   a < b /\ b <= 0x7ff0000000000000 ==>
   f64_magnitude a < f64_magnitude b
 Proof
-  strip_tac >> irule STRICTLY_INCREASING_TC >>
-  simp[f64_magnitude_adjacent]
+  simp[f64_magnitude_grid_def, float_grid_magnitude_strict_mono]
 QED
 
 Theorem f64_magnitude_endpoints:
@@ -1051,15 +1005,21 @@ Proof
   drule f64_finite_code_cases >> strip_tac >> gvs[] >> metis_tac[]
 QED
 
-Definition f64_sqrt_code_def:
-  f64_sqrt_code m target lo =
-    let l = f64_magnitude lo;
-        midpoint = l + f64_magnitude (lo + 1)
-    in if m = roundTiesToEven then
-         if 4 * target < midpoint * midpoint ∨
-            (4 * target = midpoint * midpoint ∧ EVEN lo) then lo else lo + 1
-       else if m = roundTowardPositive ∧ l * l < target then lo + 1 else lo
+Definition f64_sqrt_code_grid_def:
+  f64_sqrt_code = float_grid_sqrt_code 52
 End
+
+Theorem f64_sqrt_code_def:
+  f64_sqrt_code m target lo =
+    if m = roundTiesToEven then
+      if 4 * target < (f64_magnitude lo + f64_magnitude (lo + 1)) * (f64_magnitude lo + f64_magnitude (lo + 1)) ∨
+         (4 * target = (f64_magnitude lo + f64_magnitude (lo + 1)) * (f64_magnitude lo + f64_magnitude (lo + 1)) ∧ EVEN lo)
+      then lo else lo + 1
+    else if m = roundTowardPositive ∧ f64_magnitude lo * f64_magnitude lo < target
+    then lo + 1 else lo
+Proof
+  simp[f64_sqrt_code_grid_def, f64_magnitude_grid_def, float_grid_sqrt_code_def]
+QED
 
 Triviality f64_sqrt_bracket_bounds:
   0 < n ∧ n < 2 ** 2098 ∧ target = n * 2 ** 1074 ∧
@@ -1286,7 +1246,7 @@ val _ = List.app cv_auto_trans
   [f64_sign_def, f64_code_def, f64_exp_def, f64_frac_def,
    f64_nan_def, f64_inf_def, f64_is_nan_def, f64_is_inf_def,
    f64_is_zero_def, f64_is_finite_def, f64_with_sign_def,
-   f64_magnitude_def, f64_units_def, f64_signed_units_def,
-   f64_bracket_def, f64_round_magnitude_def, f64_round_def,
-   round_away_def, f64_sqrt_bracket_def,
-   f64_round_directed_def, f64_round_mode_def, f64_sqrt_code_def];
+   f64_magnitude_grid_def, f64_units_def, f64_signed_units_def,
+   f64_bracket_grid_def, f64_round_magnitude_def, f64_round_def,
+   f64_sqrt_bracket_grid_def,
+   f64_round_directed_def, f64_round_mode_def, f64_sqrt_code_grid_def];
