@@ -1,0 +1,26 @@
+name: Record native SSE vectors
+
+on:
+  push:
+    branches: [bot/sol/seq-14964-native-vectors]
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          lscpu | awk '/^Architecture:|^Vendor ID:|^Model name:/'
+          python3 tests/generate_exec.py --fp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x86-fp-cases
+          path: tests/x86FpCasesScript.sml
+          if-no-files-found: error
+          retention-days: 7
