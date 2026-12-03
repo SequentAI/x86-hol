@@ -80,7 +80,10 @@ python3 tests/generate_exec.py --fp --check
 ```
 
 Omit `--check` to regenerate the case theories. `--fp` requires native
-x86-64 execution and checks the separate `x86FpCases` theory.
+x86-64 execution and checks the separate `x86FpCases` theory. The
+committed RCP and RSQRT approximations are AMD observations. Native CI
+checks the relative error of CPU-dependent lanes and compares the
+rest of the outcome bit-for-bit.
 
 ## Coverage
 

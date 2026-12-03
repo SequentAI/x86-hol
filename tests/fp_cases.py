@@ -1,3 +1,4 @@
+import math
 import struct
 from collections.abc import Callable
 
@@ -9,13 +10,15 @@ def fp_cases() -> list[ExecCase]:
 
     def add(name: str, code: str, a: int = 0, b: int = 0, *,
             mxcsr: int = MXCSR_RESET, data: bytes = b"", offset: int = 0,
-            data_prot: str = "rw", single: bool = True, rcx: int = 0, rax: int | None = None) -> None:
+            data_prot: str = "rw", single: bool = True, rcx: int = 0, rax: int | None = None,
+            xmm0_approximations: tuple[tuple[float, int], ...] = ()) -> None:
         regs = [0] * 16
         regs[RAX] = DATA_BASE + offset if rax is None else rax
         regs[RCX], regs[RSP] = rcx, STACK_TOP
         xmm = [a, b] + [0] * 14
         cases.append(ExecCase(name, bytes.fromhex(code), regs, FLAG_MASK, data=data,
-                              xmm=xmm, mxcsr=mxcsr, data_prot=data_prot, single=single))
+                              xmm=xmm, mxcsr=mxcsr, data_prot=data_prot, single=single,
+                              xmm0_approximations=xmm0_approximations))
 
     control = (0xDFC5).to_bytes(4, "little")
     add("ldmxcsr from unaligned m32, then stmxcsr", "0f ae 10 0f ae 58 04",
@@ -111,18 +114,22 @@ def add_approximation_cases(add: Callable[..., None]) -> None:
     three, negative_three = f32(3), f32(-3)
     sticky = 0x25
 
-    for op, opcode, normals in (
-        ("rcp", "53", (three, negative_three, 0x7F7FFFFF, 0xFF7FFFFF)),
-        ("rsqrt", "52", (three, f32(4), f32(9), negative_three)),
+    # The replay compares other state exactly and checks these lanes against the
+    # architectural error bound. The committed values are from AMD EPYC 9V74.
+    for op, opcode, normals, approximations in (
+        ("rcp", "53", (three, negative_three, 0x7F7FFFFF, 0xFF7FFFFF),
+         ((1 / 3, 0x3EAAA800), (-1 / 3, 0xBEAAA800))),
+        ("rsqrt", "52", (three, f32(4), f32(9), negative_three),
+         ((1 / math.sqrt(3), 0x3F13C800), (0.5, 0x3EFFF800), (1 / 3, 0x3EAAA800))),
     ):
         add(f"{op}ss preserves upper lanes and sticky flags", f"f3 0f {opcode} c1",
-            upper, three, mxcsr=MXCSR_RESET | sticky)
+            upper, three, mxcsr=MXCSR_RESET | sticky, xmm0_approximations=approximations[:1])
         add(f"{op}ss unaligned m32, DAZ on, exceptions unmasked", f"f3 0f {opcode} 00",
             upper, mxcsr=0xE040 | sticky, offset=1,
             data=b"\0" + (sign | 1).to_bytes(4, "little"))
         packed_normals = packed(32, *normals).to_bytes(16, "little")
         add(f"{op}ps aligned m128 and directed rounding", f"0f {opcode} 00",
-            upper, data=packed_normals, mxcsr=0x5F80 | sticky)
+            upper, data=packed_normals, mxcsr=0x5F80 | sticky, xmm0_approximations=approximations)
         add(f"{op}ps rejects unaligned m128", f"0f {opcode} 00",
             upper, data=b"\0" + packed_normals, offset=1)
         add(f"{op}ps treats subnormals as signed zeros with DAZ off", f"0f {opcode} c1",
