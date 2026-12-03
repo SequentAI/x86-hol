@@ -221,6 +221,7 @@ def add_packed_arithmetic_cases(add: Callable[..., None]) -> None:
         add(label, f"f3 0f {opcode} c1", high | a, b, mxcsr=MXCSR_RESET | control_bits)
     add_arithmetic_nan_cases(add, "ss", 32, f32, "f3", high)
     add_binary32_ftz_cases(add, high)
+    add_scalar_daz_cases(add, high)
     add("addss reads unaligned m32", "f3 0f 58 00", high | f32(1),
         data=bytes(1) + f32(2).to_bytes(4, "little"), offset=1)
 
@@ -299,6 +300,13 @@ def add_binary32_ftz_cases(add: Callable[..., None], high: int) -> None:
             high | (minimum_normal + 1), f32(1) - 2, mxcsr=MXCSR_RESET | control_bits)
 
 
+def add_scalar_daz_cases(add: Callable[..., None], high: int) -> None:
+    for op, opcode in (("add", "58"), ("sub", "5c"), ("sqrt", "51")):
+        for control, bits_set in (("DAZ off", 0), ("DAZ on", 0x40)):
+            add(f"{op}ss subnormal with {control}", f"f3 0f {opcode} c1", high, 1,
+                mxcsr=MXCSR_RESET | bits_set)
+
+
 def add_arithmetic_nan_cases(add: Callable[..., None], suffix: str, bits: int,
                              encode: Callable[[float], int], prefix: str, high: int = 0) -> None:
     sign = 1 << (bits - 1)
@@ -355,8 +363,7 @@ def add_conversion_cases(add: Callable[..., None]) -> None:
         rcx=(1 << 24) + 1, mxcsr=MXCSR_RESET | 0x4000)
     add("cvtss2si signed r32 zero-extends", "f3 0f 2d c1", b=f32(-2.5), rax=0xCAFEBABE00200000)
     add("cvttss2si signed r64 truncates", "f3 48 0f 2c c1", b=f32(-1.75), mxcsr=MXCSR_RESET | 0x2000)
-    add("cvtss2si valid int32 minimum", "f3 0f 2d c1", b=f32(-(1 << 31)))
-    add("cvtss2si int32 overflow", "f3 0f 2d c1", b=f32(1 << 31))
+    add_conversion_integer_limits(add)
     add_conversion_daz_cases(add, upper)
     add("cvtdq2ps uses all signed dwords", "0f 5b c1", upper,
         packed(32, 1, 0x80000000, 0xFFFFFFFF, 0x7FFFFFFF))
@@ -396,3 +403,12 @@ def add_conversion_daz_cases(add: Callable[..., None], upper: int) -> None:
             1, mxcsr=csr | 0x4000)
         add(f"cvtpd2ps narrows double subnormals with {control}", "66 0f 5a c1", upper,
             packed(64, 1, 0x8000000000000001), mxcsr=csr | 0x4000)
+
+
+def add_conversion_integer_limits(add: Callable[..., None]) -> None:
+    for op, opcode in (("cvtss2si", "2d"), ("cvttss2si", "2c")):
+        for bits, rex in ((32, ""), (64, "48")):
+            limit = 1 << (bits - 1)
+            code = f"f3 {rex} 0f {opcode} c1"
+            add(f"{op} valid int{bits} minimum", code, b=f32(-limit))
+            add(f"{op} int{bits} overflow", code, b=f32(limit))

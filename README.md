@@ -23,6 +23,7 @@ The model applies denormals-are-zero and flush-to-zero where specified
 and preserves sticky exception flags. Floating-point computation
 returns `Fault Unsupported` when any MXCSR exception mask is clear.
 DPPS and DPPD also fault when a selected input or intermediate is NaN.
+The decoder rejects RCP and RSQRT approximations and MMX-register forms.
 
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, and 16-bit BSWAP. A proof
