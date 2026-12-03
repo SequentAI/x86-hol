@@ -56,9 +56,8 @@ End
 
 Theorem f64_magnitude_def:
   f64_magnitude code =
-    let exponent = code DIV 2 ** 52 in
-    if exponent = 0 then code
-    else (2 ** 52 + code MOD 2 ** 52) * 2 ** (exponent - 1)
+    if code DIV 2 ** 52 = 0 then code
+    else (2 ** 52 + code MOD 2 ** 52) * 2 ** (code DIV 2 ** 52 - 1)
 Proof
   simp[f64_magnitude_grid_def, float_grid_magnitude_def]
 QED
@@ -81,10 +80,9 @@ Theorem f64_bracket_def:
   f64_bracket 0 numerator denominator lo hi = lo ∧
   f64_bracket (SUC steps) numerator denominator lo hi =
     if hi ≤ lo + 1 then lo else
-    let middle = (lo + hi) DIV 2 in
-    if f64_magnitude middle * denominator ≤ numerator then
-      f64_bracket steps numerator denominator middle hi
-    else f64_bracket steps numerator denominator lo middle
+    if f64_magnitude ((lo + hi) DIV 2) * denominator ≤ numerator then
+      f64_bracket steps numerator denominator ((lo + hi) DIV 2) hi
+    else f64_bracket steps numerator denominator lo ((lo + hi) DIV 2)
 Proof
   simp[f64_bracket_grid_def, f64_magnitude_grid_def, float_grid_bracket_def]
 QED
@@ -116,11 +114,9 @@ Theorem f64_sqrt_bracket_def:
   f64_sqrt_bracket 0 target lo hi = lo ∧
   f64_sqrt_bracket (SUC steps) target lo hi =
     if hi ≤ lo + 1 then lo else
-    let middle = (lo + hi) DIV 2 in
-    let magnitude = f64_magnitude middle in
-    if magnitude * magnitude ≤ target then
-      f64_sqrt_bracket steps target middle hi
-    else f64_sqrt_bracket steps target lo middle
+    if f64_magnitude ((lo + hi) DIV 2) * f64_magnitude ((lo + hi) DIV 2) ≤ target then
+      f64_sqrt_bracket steps target ((lo + hi) DIV 2) hi
+    else f64_sqrt_bracket steps target lo ((lo + hi) DIV 2)
 Proof
   simp[f64_sqrt_bracket_grid_def, f64_magnitude_grid_def, float_grid_sqrt_bracket_def]
 QED
@@ -1015,12 +1011,12 @@ End
 
 Theorem f64_sqrt_code_def:
   f64_sqrt_code m target lo =
-    let l = f64_magnitude lo;
-        midpoint = l + f64_magnitude (lo + 1)
-    in if m = roundTiesToEven then
-         if 4 * target < midpoint * midpoint ∨
-            (4 * target = midpoint * midpoint ∧ EVEN lo) then lo else lo + 1
-       else if m = roundTowardPositive ∧ l * l < target then lo + 1 else lo
+    if m = roundTiesToEven then
+      if 4 * target < (f64_magnitude lo + f64_magnitude (lo + 1)) * (f64_magnitude lo + f64_magnitude (lo + 1)) ∨
+         (4 * target = (f64_magnitude lo + f64_magnitude (lo + 1)) * (f64_magnitude lo + f64_magnitude (lo + 1)) ∧ EVEN lo)
+      then lo else lo + 1
+    else if m = roundTowardPositive ∧ f64_magnitude lo * f64_magnitude lo < target
+    then lo + 1 else lo
 Proof
   simp[f64_sqrt_code_grid_def, f64_magnitude_grid_def, float_grid_sqrt_code_def]
 QED
