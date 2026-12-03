@@ -92,14 +92,6 @@ Proof
   CONV_TAC RealField.REAL_RAT_REDUCE_CONV
 QED
 
-Theorem closest_tie:
-  is_closest s x y ∧ z IN s ∧
-  abs (float_to_real z - x) = abs (float_to_real y - x) ⇒
-  is_closest s x z
-Proof
-  simp[is_closest_def, pred_setTheory.IN_APP] >> metis_tac[]
-QED
-
 Triviality wide_outside:
   0 ≤ x ∧
   ¬(if m = roundTiesToEven then x < threshold (:52 # (11 + 1))
@@ -288,29 +280,6 @@ Proof
   REAL_ASM_ARITH_TAC
 QED
 
-Theorem scaled_midpoint:
-  0 < (d:real) ∧ 0 < p ⇒
-  (2 * (n / (d * p)) < lo / (2 * p) + hi / p ⇔ 4 * n < (lo + 2 * hi) * d)
-Proof
-  strip_tac >>
-  `2 * (n / (d * p)) = (4 * n) / (d * (2 * p)) ∧
-   lo / (2 * p) + hi / p = (lo + 2 * hi) / (2 * p)` by
-    (map_every (fn q => qpat_x_assum q mp_tac) [`0 < p`, `0 < d`] >>
-     RealField.REAL_FIELD_TAC) >>
-  ASM_SIMP_TAC bool_ss [GSYM REAL_NOT_LE, positive_scale_order, REAL_LT_MUL, REAL_ARITH ``0r < 2``]
-QED
-
-Theorem scaled_half:
-  0 < (d:real) ∧ 0 < p ⇒
-  (n / (d * p) ≤ lo / (2 * p) ⇔ 2 * n ≤ lo * d)
-Proof
-  strip_tac >>
-  `n / (d * p) = (2 * n) / (d * (2 * p))` by
-    (map_every (fn q => qpat_x_assum q mp_tac) [`0 < p`, `0 < d`] >>
-     RealField.REAL_FIELD_TAC) >>
-  ASM_SIMP_TAC bool_ss [positive_scale_order, REAL_LT_MUL, REAL_ARITH ``0r < 2``]
-QED
-
 local
   val positive_edges =
     LIST_CONJ (map (fn hi =>
@@ -353,16 +322,6 @@ Proof
   simp[REAL_OF_NUM_MUL, REAL_LE, REAL_LT]
 QED
 end
-
-Theorem scale_eq:
-  0 < (d:real) ∧ 0 < p ⇒
-  (a / p = b / (d * p) ⇔ a * d = b)
-Proof
-  strip_tac >>
-  `a / p * (d * p) = a * d` by
-    (qpat_x_assum `0 < p` mp_tac >> RealField.REAL_FIELD_TAC) >>
-  ASM_SIMP_TAC bool_ss [REAL_EQ_RDIV_EQ, REAL_LT_MUL]
-QED
 
 Triviality f64_exact_ratio:
   0 < d ⇒

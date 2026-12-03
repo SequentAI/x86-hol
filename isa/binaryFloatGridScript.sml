@@ -1,5 +1,5 @@
 Theory binaryFloatGrid
-Ancestors arithmetic words cv_std binary64RoundProof
+Ancestors arithmetic words binary_ieee cv_std binary64RoundProof
 Libs cv_transLib
 
 Definition float_grid_magnitude_def:
@@ -143,4 +143,4 @@ End
 
 val _ = List.app cv_auto_trans
   [float_grid_magnitude_def, float_grid_bracket_def, float_grid_sqrt_bracket_def,
-   round_away_def, float_grid_sqrt_code_def];
+   round_away_def, float_grid_sqrt_code_def, clear_flags_def];

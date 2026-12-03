@@ -1,6 +1,6 @@
 Theory binary32Flags
 Ancestors arithmetic words real intreal pair combin cv_std binary_ieee binary_ieeeProps
-          machine_ieee binary32 binary64Flags binary64RoundProof x86Fp
+          machine_ieee binary32 binary64RoundProof binaryFloatGrid x86Fp
 Libs cv_transLib realLib wordsLib
 
 Definition f32_tiny_def:
