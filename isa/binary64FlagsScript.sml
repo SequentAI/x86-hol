@@ -92,7 +92,7 @@ Proof
   CONV_TAC RealField.REAL_RAT_REDUCE_CONV
 QED
 
-Triviality closest_tie:
+Theorem closest_tie:
   is_closest s x y ∧ z IN s ∧
   abs (float_to_real z - x) = abs (float_to_real y - x) ⇒
   is_closest s x z
@@ -288,7 +288,7 @@ Proof
   REAL_ASM_ARITH_TAC
 QED
 
-Triviality scaled_midpoint:
+Theorem scaled_midpoint:
   0 < (d:real) ∧ 0 < p ⇒
   (2 * (n / (d * p)) < lo / (2 * p) + hi / p ⇔ 4 * n < (lo + 2 * hi) * d)
 Proof
@@ -300,7 +300,7 @@ Proof
   ASM_SIMP_TAC bool_ss [GSYM REAL_NOT_LE, positive_scale_order, REAL_LT_MUL, REAL_ARITH ``0r < 2``]
 QED
 
-Triviality scaled_half:
+Theorem scaled_half:
   0 < (d:real) ∧ 0 < p ⇒
   (n / (d * p) ≤ lo / (2 * p) ⇔ 2 * n ≤ lo * d)
 Proof
@@ -354,7 +354,7 @@ Proof
 QED
 end
 
-Triviality scale_eq:
+Theorem scale_eq:
   0 < (d:real) ∧ 0 < p ⇒
   (a / p = b / (d * p) ⇔ a * d = b)
 Proof

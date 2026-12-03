@@ -271,7 +271,7 @@ Proof
      EVAL ``(0w:word1) = 1w``, EVAL ``(1w:word1) = 0w``])
 QED
 
-Triviality integer_ratio_split:
+Theorem integer_ratio_split:
   0 < d ∧ q = n DIV d ∧ r = n MOD d ∧ t = &r / &d ⇒
     &n / &d = &q + t ∧ 0 ≤ t ∧ t < 1 ∧ (t = 0 ⇔ r = 0) ∧
     (t = 1r / 2 ⇔ d = 2 * r) ∧
@@ -294,7 +294,7 @@ Proof
   ASM_SIMP_TAC bool_ss [REAL_OF_NUM_MUL, REAL_OF_NUM_ADD, real_of_num, REAL_LT, REAL_INJ]
 QED
 
-Triviality integer_ratio_round:
+Theorem integer_ratio_round:
   0 ≤ t ∧ t < 1 ∧ z = (if neg then -(&q + t) else &q + t) ∧
   (up ⇔ if m = roundTiesToEven then 1r / 2 < t ∨ (t = 1r / 2 ∧ ODD q)
         else round_away m neg ∧ t ≠ 0) ∧
