@@ -12,7 +12,7 @@ stack page are recorded too. --fp records MXCSR in x86FpCasesScript.sml using th
 backend.
 """
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import struct
 import subprocess
@@ -416,6 +416,7 @@ def render_fp(cases: list[ExecCase], outcomes: list[Outcome]) -> str:
              "Theory x86FpCases", "Ancestors x86ExecCases", "",
              "Type fp_case = ``:word32 # word32 # exec_case``", ""]
     for number, (case, outcome) in enumerate(zip(cases, outcomes, strict=True)):
+        outcome = check_approximation(case, outcome)
         lines += [f"(* {case.name} *)", f"Definition fp_case_{number}_def:",
                   f"  fp_case_{number} : fp_case =",
                   f"    (0x{case.mxcsr:x}w, 0x{outcome.mxcsr:x}w,"]
@@ -424,6 +425,20 @@ def render_fp(cases: list[ExecCase], outcomes: list[Outcome]) -> str:
         lines += ["End", ""]
     lines += ["Definition fp_case_count_def:", f"  fp_case_count = {len(cases)}n", "End", ""]
     return "\n".join(lines)
+
+
+def check_approximation(case: ExecCase, outcome: Outcome) -> Outcome:
+    if not case.xmm0_approximations or outcome.fault:
+        return outcome
+    xmm0 = outcome.xmm[0]
+    for lane, (ideal, captured) in enumerate(case.xmm0_approximations):
+        shift = 32 * lane
+        bits = (xmm0 >> shift) & M32
+        actual = struct.unpack("<f", bits.to_bytes(4, "little"))[0]
+        if not abs(actual - ideal) <= abs(ideal) * (1.5 * 2 ** -12):
+            raise SystemExit(f"{case.name}: XMM0 lane {lane} result {bits:#010x} exceeds the error bound")
+        xmm0 = (xmm0 & ~(M32 << shift)) | (captured << shift)
+    return replace(outcome, xmm=(xmm0, *outcome.xmm[1:]))
 
 
 def main() -> None:

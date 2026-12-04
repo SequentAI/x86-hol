@@ -212,6 +212,8 @@ def address_size_32(d: Disassembled) -> bool:
 
 def sse_arithmetic_instruction(m: str, ops: list[str]) -> str | None:
     op, form = m[:-2], m[-2:].upper()
+    if form in ("PS", "SS") and op in ("rcp", "rsqrt"):
+        return f"FpApprox {op.capitalize()} {flag(form == 'SS')} {xmm(ops[1])}w {vector_source(ops[0])}"
     if form.lower() in FP_FORMATS and op in ("add", "sub", "mul", "div", "sqrt"):
         arith = f"{op.capitalize()}SD"
         suffix = f"{xmm(ops[1])}w {vector_source(ops[0])}"

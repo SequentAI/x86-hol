@@ -8,19 +8,21 @@ Type finite_state = ``:(word64 spt, word8 spt, perm spt, word128 spt) x86_machin
 
 Datatype:
   finite_cpu = CpuFault | CpuDeFacto
+             | CpuApprox ((word32 # word32) list) ((word32 # word32) list)
 End
 
 Definition abstract_cpu_def:
   abstract_cpu CpuFault = default_cpu ∧
   abstract_cpu CpuDeFacto =
-    <| bit_scan_zero := (λrev sz d. SOME d);
-       shld16_over := K (K (K (K NONE)));
-       bswap16 := (λv. SOME 0w) |>
+    default_cpu with <| bit_scan_zero := (λrev sz d. SOME d);
+                        bswap16 := (λv. SOME 0w) |> ∧
+  abstract_cpu (CpuApprox rcp rsqrt) =
+    default_cpu with <| rcp32 := ALOOKUP rcp; rsqrt32 := ALOOKUP rsqrt |>
 End
 
 Triviality abstract_cpu_bit_scan_zero:
   (abstract_cpu c).bit_scan_zero rev sz d =
-    case c of CpuFault => NONE | CpuDeFacto => SOME d
+    case c of CpuDeFacto => SOME d | _ => NONE
 Proof
   Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
 QED
@@ -33,7 +35,16 @@ QED
 
 Triviality abstract_cpu_bswap16:
   (abstract_cpu c).bswap16 v =
-    case c of CpuFault => NONE | CpuDeFacto => SOME 0w
+    case c of CpuDeFacto => SOME 0w | _ => NONE
+Proof
+  Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
+QED
+
+Triviality abstract_cpu_approx:
+  (abstract_cpu c).rcp32 x =
+    (case c of CpuApprox rcp rsqrt => ALOOKUP rcp x | _ => NONE) ∧
+  (abstract_cpu c).rsqrt32 x =
+    (case c of CpuApprox rcp rsqrt => ALOOKUP rsqrt x | _ => NONE)
 Proof
   Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
 QED
@@ -513,6 +524,15 @@ Definition cv_execute_fp_arithmetic_def:
     execute_fp_arithmetic finite_storage fmt op d src len s
 End
 
+Definition cv_fp_approx_lane_def:
+  cv_fp_approx_lane c op a = fp_approx_lane (abstract_cpu c) op a
+End
+
+Definition cv_fp_approx_result_def:
+  cv_fp_approx_result c op scalar dst src =
+    fp_approx_result (abstract_cpu c) op scalar dst src
+End
+
 Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
@@ -523,7 +543,8 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
                cv_write_operand_def, cv_write_sized_def, cv_push_def, cv_enter_frames_eq,
-               cv_string_step_def, cv_execute_fp_arithmetic_def, cv_execute_def, step_cv_def];
+               cv_string_step_def, cv_execute_fp_arithmetic_def, cv_fp_approx_lane_def,
+               cv_fp_approx_result_def, cv_execute_def, step_cv_def];
 
 Triviality finite_storage_apply:
   finite_storage.get_reg f r = lookup_word 0w f r ∧
@@ -543,18 +564,22 @@ fun specialise_clause th =
     val args = snd (strip_comb (lhs (concl eq)))
     val arg = hd args
     val storage = ``finite_storage``
-    val theta = match_type (type_of arg) (type_of storage)
+    val cpu_only = type_of arg = ``:x86_cpu``
+    val theta = if cpu_only then []
+                else match_type (type_of arg) (type_of storage)
+    val storage_inst = if cpu_only then []
+                       else [inst theta arg |-> storage]
     val cpu = mk_var ("c", ``:finite_cpu``)
     val cpu_term = mk_comb (``abstract_cpu``, cpu)
     val cpu_inst = case List.find (fn a => type_of a = ``:x86_cpu``) args of
                      NONE => []
                    | SOME a => [a |-> cpu_term]
   in
-    INST (cpu_inst @ [inst theta arg |-> storage]) (INST_TYPE theta eq)
+    INST (cpu_inst @ storage_inst) (INST_TYPE theta eq)
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
     |> SIMP_RULE (srw_ss()) [finite_storage_apply, abstract_cpu_def,
                               abstract_cpu_bit_scan_zero, abstract_cpu_shld16_over,
-                              abstract_cpu_bswap16]
+                              abstract_cpu_bswap16, abstract_cpu_approx]
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
   end;
 
@@ -646,4 +671,6 @@ val () = app translate_specialised
   [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, maskmov_def, write_sized_def,
    read_operand_def, write_operand_def, push_def];
 val () = translate cv_enter_frames_def;
-val () = app translate_specialised [string_step_def, execute_fp_arithmetic_def, execute_with_def, step_with_def];
+val () = app translate_specialised
+  [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,
+   execute_with_def, step_with_def];

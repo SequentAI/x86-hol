@@ -701,6 +701,7 @@ class ExecCase:
     expected_xmm: tuple[int, int] | None = None  # register number, value
     expected_data: tuple[int, bytes] | None = None  # DATA_BASE offset, bytes
     mxcsr: int = MXCSR_RESET
+    xmm0_approximations: tuple[tuple[float, int], ...] = ()  # ideal, captured per low lane
 
 
 class CaseBuilder:
