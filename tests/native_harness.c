@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <ucontext.h>
 
@@ -133,10 +134,27 @@ static void load_page(uintptr_t base, const uint8_t *bytes, int prot) {
   if (mprotect((void *)base, PAGE, prot)) fail("mprotect");
 }
 
+/* XCR0 says whether the OS saves XMM and YMM state; HWCAP2 whether the
+   kernel enabled CR4.FSGSBASE for user code. */
+static void print_features(void) {
+  unsigned brand[12], a, b, c, d, b7, c7;
+  for (unsigned i = 0; i < 3; i++)
+    __cpuid(0x80000002 + i, brand[4 * i], brand[4 * i + 1], brand[4 * i + 2], brand[4 * i + 3]);
+  fprintf(stderr, "CPU model %.48s\n", (char *)brand);
+  __cpuid(1, a, b, c, d);
+  __cpuid_count(7, 0, a, b7, c7, d);
+  unsigned xcr0 = 0;
+  if (c >> 27 & 1) __asm__("xgetbv" : "=a"(xcr0) : "c"(0) : "edx");
+  fprintf(stderr, "CPU features avx %u avx2 %u fma %u f16c %u aes %u vaes %u fsgsbase %u "
+          "xcr0 %x hwcap2_fsgsbase %lu\n", c >> 28 & 1, b7 >> 5 & 1, c >> 12 & 1, c >> 29 & 1,
+          c >> 25 & 1, c7 >> 9 & 1, b7 & 1, xcr0, getauxval(AT_HWCAP2) >> 1 & 1);
+}
+
 int main(void) {
   unsigned eax, ebx, ecx, edx;
   __cpuid(0, eax, ebx, ecx, edx);
   fprintf(stderr, "CPU vendor %.4s%.4s%.4s\n", (char *)&ebx, (char *)&edx, (char *)&ecx);
+  print_features();
   /* A line per case, so a run that stalls shows the case it stalled on. */
   setvbuf(stdout, NULL, _IOLBF, 0);
   /* Each page is followed by an inaccessible one, as in the model's test
