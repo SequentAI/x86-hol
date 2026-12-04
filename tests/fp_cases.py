@@ -114,8 +114,8 @@ def add_approximation_cases(add: Callable[..., None]) -> None:
     three, negative_three = f32(3), f32(-3)
     sticky = 0x25
 
-    # The replay compares other state exactly and checks these lanes against the
-    # architectural error bound. The committed values are from AMD EPYC 9V74.
+    # Generation and replay both check the error bound and render the
+    # recorded AMD EPYC 9V74 approximation bits.
     for op, opcode, normals, approximations in (
         ("rcp", "53", (three, negative_three, 0x7F7FFFFF, 0xFF7FFFFF),
          ((1 / 3, 0x3EAAA800), (-1 / 3, 0xBEAAA800))),

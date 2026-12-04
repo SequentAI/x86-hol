@@ -41,17 +41,19 @@ val () =
   | names => raise Fail ("the model disagrees with the observed FP outcome of " ^
                          String.concatWith ", " names)
 
-fun check_unsupported_xmm name code mxcsr data xmm =
+fun check_unsupported_on cpu name code mxcsr data xmm =
   let
     val state = ``(test_state ^code (0x100100w, 0x200000w :: REPLICATE 15 0w,
                   ^xmm, 0w, ^data, 0w, perm T T F, perm T T F))
                   with mxcsr := ^mxcsr``
-    val result = cv_eval ``step_cv CpuFault (word_flags 0w) ^state``
+    val result = cv_eval ``step_cv ^cpu (word_flags 0w) ^state``
   in
     if aconv (rhs (concl result)) ``Fault Unsupported : finite_state x86_result``
     then ignore (save_thm (name, result))
     else raise Fail (name ^ ": expected Fault Unsupported")
   end;
+
+val check_unsupported_xmm = check_unsupported_on ``CpuFault``;
 
 fun check_unsupported name code mxcsr data =
   check_unsupported_xmm name code mxcsr data ``REPLICATE 16 (0w:word128)``;
@@ -65,8 +67,21 @@ val () = List.app (fn (instruction, code) =>
    ("rsqrtss", ``[0xF3w; 0x0Fw; 0x52w; 0xC1w]:word8 list``),
    ("rsqrtps", ``[0x0Fw; 0x52w; 0xC1w]:word8 list``)];
 
+val partial_rcp_cpu = ``CpuApprox [(0x40400000w, 0x3EAAA800w)] []``;
+
+Theorem rcpss_accepts_low_lane_profile:
+  case fp_case_504 of (mxcsr, expected, c) =>
+    agrees_mxcsr ^partial_rcp_cpu mxcsr expected c
+Proof
+  REWRITE_TAC[fp_case_504_def] >> CONV_TAC cv_eval
+QED
+
+val () = check_unsupported_on partial_rcp_cpu "rcpps_requires_an_answer_for_the_top_lane"
+  ``[0x0Fw; 0x53w; 0xC1w]:word8 list`` ``0x1F80w:word32`` ``[]:word8 list``
+  ``0w :: 0x40800000404000004040000040400000w :: REPLICATE 14 (0w:word128)``;
+
 Theorem rcp_flushes_a_cpu_supplied_subnormal:
-  fp_approx_lane (abstract_cpu (CpuApprox [(0xFF7FFFFFw, 0x80000001w)] []))
+  fp_approx_lane (abstract_cpu (CpuApprox [(0xFF7FFFFFw, 0x00000001w)] []))
     Rcp 0xFF7FFFFFw = SOME 0x80000000w
 Proof
   REWRITE_TAC[GSYM cv_fp_approx_lane_def] >> CONV_TAC cv_eval

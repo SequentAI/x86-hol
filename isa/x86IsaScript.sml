@@ -3648,7 +3648,7 @@ Definition fp_approx_lane_def:
                 else if f32_is_zero x then x ‖ f32_inf
                 else if op = Rsqrt ∧ f32_sign x then 0xFFC00000w
                 else if f32_is_inf x then x && 0x80000000w
-                else if op = Rcp ∧ f32_is_subnormal w then w && 0x80000000w
+                else if op = Rcp ∧ f32_is_subnormal w then x && 0x80000000w
                 else w)
 End
 
