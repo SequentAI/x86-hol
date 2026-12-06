@@ -265,7 +265,15 @@ Triviality abstract_read_vex_vec:
   read_vex_vec functional_storage (abstract_state s) len vl src =
     read_vex_vec finite_storage s len vl src
 Proof
-  Cases_on `src` >> simp[read_vex_vec_def, abstract_reads, abstract_address_of, abstract_load128]
+  Cases_on `src` >> simp[read_vex_vec_def, abstract_reads, abstract_address_of, abstract_load, abstract_load128]
+QED
+
+Triviality abstract_store_vex_vec:
+  store_vex_vec functional_storage vl a lo hi (abstract_state s) =
+    abstract_result (store_vex_vec finite_storage vl a lo hi s)
+Proof
+  rw[store_vex_vec_def, abstract_store128] >>
+  rpt CASE_TAC >> gvs[abstract_result_def, abstract_store128]
 QED
 
 Triviality abstract_read_vec:
@@ -375,7 +383,7 @@ Proof
    (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
-         abstract_read_vec, abstract_read_vex_vec, write_vex_vec_def,
+         abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, write_vex_vec_def,
          abstract_maskmov, abstract_segment_base,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
          abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
@@ -386,7 +394,7 @@ Proof
          asm_simp_tac bool_ss
            [abstract_result_def, abstract_updates, abstract_reads, case_abstract_result]) >>
     rpt (pairarg_tac >> gvs[]) >>
-    rw[abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
+    rw[pcmpstr_result_def, write_vex_vec_def, abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
        next_rip_def, abstract_reads, abstract_write_sized, abstract_push] >>
     gvs[case_abstract_result] >> rpt CASE_TAC >>
     gvs[abstract_result_def, abstract_write_operand, abstract_next_rip, abstract_access_ok] >>
@@ -588,6 +596,15 @@ Definition cv_read_vex_vec_def:
   cv_read_vex_vec s len vl src = read_vex_vec finite_storage s len vl src
 End
 
+Definition cv_store_vex_vec_def:
+  cv_store_vex_vec vl a lo hi s = store_vex_vec finite_storage vl a lo hi s
+End
+
+Definition cv_pcmpstr_result_def:
+  cv_pcmpstr_result vex lsz index d b imm len s =
+    pcmpstr_result finite_storage vex lsz index d b imm len s
+End
+
 Definition cv_zero_vec_regs_def:
   cv_zero_vec_regs 0 (xs:word128 spt) = xs ∧
   cv_zero_vec_regs (SUC n) xs = insert_word (n2w n : word4) (0w:word128) (cv_zero_vec_regs n xs)
@@ -601,6 +618,7 @@ QED
 
 val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_def,
                cv_read_ymmh_def, cv_write_ymmh_def, cv_write_vex_vec_def, cv_read_vex_vec_def,
+               cv_store_vex_vec_def, cv_pcmpstr_result_def,
                cv_zero_vec_regs_eq, cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
@@ -700,7 +718,9 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             str_elem_def, str_le_def, str_any_def, str_ranges_def, str_ordered_def,
                             str_bit_def, str_mask_def, str_elen_def, str_ilen_def, str_index_def,
                             expand_mask_def,
-                            pbinop_bytes_def, pimm_bytes_def, pshufd_def, word16_at_def, pshufw_def,
+                            pbinop_bytes_def, pimm_bytes_def, vex_bytes_def, vex_pbinop_bytes_def,
+                            vex_pbinop_high_def, vex_high_imm_def, vex_imm_src_def, blend_mask_def,
+                            vex_aligned_def, vstr_size_def, pshufd_def, word16_at_def, pshufw_def,
                             pshufb_def, pshift_def, psrad_def,
                             ptest_flags_def, crc32c_bit_def, crc32c_bits_def, pshiftdq_def,
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,
@@ -736,7 +756,7 @@ val () = app translate [address_offset_def, add_address_disp_def, segment_base_d
 val () = translate cv_address_of_def;
 val () = app translate_specialised
   [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, read_vex_vec_def, maskmov_def, write_sized_def,
-   read_operand_def, write_operand_def, push_def];
+   store_vex_vec_def, pcmpstr_result_def, read_operand_def, write_operand_def, push_def];
 val () = translate cv_enter_frames_def;
 val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,

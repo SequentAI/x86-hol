@@ -182,6 +182,14 @@ Datatype:
   vl = V128 | V256
 End
 
+Datatype:
+  vstr_len = VImplicit | VExplicit32 | VExplicit64
+End
+
+Datatype:
+  packed_shift = Srlw | Srld | Srlq | Sraw | Srad | Sllw | Slld | Sllq | Srldq | Slldq
+End
+
 (* Mem: base (if any) + index << scale (if any) + displacement. RipRel: the
    displacement from the end of the instruction. Addr32: the address,
    truncated to 32 bits and zero-extended (a 67 address-size prefix). *)
@@ -372,6 +380,16 @@ Datatype:
   | WriteSegBase segment bool word4     (* F3 0F AE /2,/3, REX.W selects 64 bits *)
   | VPbinop vl pbinop word4 word4 rm
   | VPbinopImm vl pimm word4 word4 rm word8
+  | VPshiftImm vl packed_shift word4 word4 word8
+  | VAesRound aes_round word4 word4 rm
+  | VBlendv vl size word4 word4 rm word4
+  | VPtest word4 rm
+  | VVecLoad vl bool word4 address
+  | VVecStore vl bool address word4
+  | VVecMov vl word4 word4
+  | VMovdXmm size word4 rm
+  | VPinsr size word4 word4 rm word8
+  | VPcmpstr vstr_len bool word4 rm word8
   | Vzeroupper
   | Vzeroall
 End
@@ -657,15 +675,27 @@ Definition pimm_0f3a_def:
              (0x21w, INSERTPS); (0x42w, MPSADBW); (0x44w, PCLMULQDQ); (0xDFw, AESKEYGENASSIST)] b
 End
 
+Definition pshuf_opcode_def:
+  pshuf_opcode (p:word8) =
+    if p = 0x66w then PSHUFD else if p = 0xF2w then PSHUFLW else PSHUFHW
+End
+
 (* The shift of 66 0F 71, 72 or 73 /d ib. *)
 Definition pshift_digit_def:
-  pshift_digit (b:word8) (d:word3) : pbinop option =
-    if d = 2w then SOME (if b = 0x71w then PSRLW else if b = 0x72w then PSRLD else PSRLQ)
-    else if d = 4w ∧ b ≠ 0x73w then SOME (if b = 0x71w then PSRAW else PSRAD)
-    else if d = 6w then SOME (if b = 0x71w then PSLLW else if b = 0x72w then PSLLD else PSLLQ)
-    else if b = 0x73w ∧ d = 3w then SOME PSRLDQ
-    else if b = 0x73w ∧ d = 7w then SOME PSLLDQ
+  pshift_digit (b:word8) (d:word3) : packed_shift option =
+    if d = 2w then SOME (if b = 0x71w then Srlw else if b = 0x72w then Srld else Srlq)
+    else if d = 4w ∧ b ≠ 0x73w then SOME (if b = 0x71w then Sraw else Srad)
+    else if d = 6w then SOME (if b = 0x71w then Sllw else if b = 0x72w then Slld else Sllq)
+    else if b = 0x73w ∧ d = 3w then SOME Srldq
+    else if b = 0x73w ∧ d = 7w then SOME Slldq
     else NONE
+End
+
+Definition packed_shift_op_def:
+  packed_shift_op Srlw = PSRLW ∧ packed_shift_op Srld = PSRLD ∧ packed_shift_op Srlq = PSRLQ ∧
+  packed_shift_op Sraw = PSRAW ∧ packed_shift_op Srad = PSRAD ∧
+  packed_shift_op Sllw = PSLLW ∧ packed_shift_op Slld = PSLLD ∧ packed_shift_op Sllq = PSLLQ ∧
+  packed_shift_op Srldq = PSRLDQ ∧ packed_shift_op Slldq = PSLLDQ
 End
 
 Definition aes_opcode_def:
@@ -674,6 +704,33 @@ Definition aes_opcode_def:
     if b = 0xDDw then SOME AESENCLAST else
     if b = 0xDEw then SOME AESDEC else
     if b = 0xDFw then SOME AESDECLAST else NONE
+End
+
+(* Direction, alignment, and whether ModRM must name memory. *)
+Definition vec_move_opcode_def:
+  vec_move_opcode (p:word8) (op:word8) =
+    let ps = (p = 0w ∨ p = 0x66w); dq = (p = 0x66w ∨ p = 0xF3w) in
+      if ps ∧ (op = 0x10w ∨ op = 0x28w) ∨ dq ∧ op = 0x6Fw ∨ p = 0xF2w ∧ op = 0xF0w then
+        SOME (F, op = 0x28w ∨ p = 0x66w ∧ op = 0x6Fw, op = 0xF0w)
+      else if ps ∧ (op = 0x11w ∨ op = 0x29w ∨ op = 0x2Bw) ∨ dq ∧ op = 0x7Fw ∨
+              p = 0x66w ∧ op = 0xE7w then
+        SOME (T, op ≠ 0x11w ∧ p ≠ 0xF3w, op = 0x2Bw ∨ op = 0xE7w)
+      else NONE
+End
+
+Definition decode_vec_move_def:
+  decode_vec_move load_inst store_inst copy_inst bits save aligned mem_only rest =
+    case decode_modrm bits rest of
+      Decoded (x, RmMem a) n => Decoded (if save then store_inst aligned a x else load_inst aligned x a) n
+    | Decoded (x, RmReg y) n =>
+        if mem_only then Rejected else Decoded (if save then copy_inst y x else copy_inst x y) n
+    | other => unmatched other
+End
+
+Definition lane_move_opcode_def:
+  lane_move_opcode sz (op:word8) =
+    ALOOKUP [(0x14w, S8); (0x15w, S16); (0x16w, sz); (0x17w, S32);
+             (0x20w, S8); (0x22w, sz)] op
 End
 
 (* The vector forms 0F b after the mandatory prefix p (0w when absent), the
@@ -689,6 +746,7 @@ Definition decode_sse_def:
     let bits = modrm_bits pf;
         sz = if word_bit 3 pf.rex then S64 else S32;
         ps = (p = 0w ∨ p = 0x66w);
+        mov = vec_move_opcode p b;
         sd = ALOOKUP [(0x58w, AddSD); (0x5Cw, SubSD); (0x59w, MulSD);
                      (0x5Ew, DivSD); (0x51w, SqrtSD)] b;
         fp = if p = 0w then PS else if p = 0x66w then PD else if p = 0xF3w then SS else SD
@@ -752,23 +810,15 @@ Definition decode_sse_def:
       else if b = 0x70w ∧ p ≠ 0w then
         (case modrm_imm bits 1 rest of
            Decoded (d, src, imm) n =>
-             Decoded (PbinopImm (if p = 0x66w then PSHUFD else if p = 0xF2w then PSHUFLW
-                                 else PSHUFHW) d src (w2w imm)) (2 + n)
+             Decoded (PbinopImm (pshuf_opcode p) d src (w2w imm)) (2 + n)
          | other => unmatched other)
-      else if ps ∧ (b = 0x10w ∨ b = 0x28w) ∨ (p = 0xF3w ∨ p = 0x66w) ∧ b = 0x6Fw ∨
-              p = 0xF2w ∧ b = 0xF0w then
-        (case decode_modrm bits rest of
-           Decoded (x, RmMem a) n => Decoded (VecLoad (b = 0x28w ∨ p = 0x66w ∧ b = 0x6Fw) x a) (2 + n)
-         | Decoded (x, RmReg y) n => if b = 0xF0w then Rejected else Decoded (VecMov x y) (2 + n)
-         | other => unmatched other)
-      else if ps ∧ (b = 0x11w ∨ b = 0x29w ∨ b = 0x2Bw) ∨ (p = 0xF3w ∨ p = 0x66w) ∧ b = 0x7Fw ∨
-              p = 0x66w ∧ b = 0xE7w then
-        (case decode_modrm bits rest of
-           Decoded (x, RmMem a) n =>
-             Decoded (VecStore (b ≠ 0x11w ∧ p ≠ 0xF3w) a x) (2 + n)
-         | Decoded (x, RmReg y) n =>
-             if b = 0x2Bw ∨ b = 0xE7w then Rejected else Decoded (VecMov y x) (2 + n)
-         | other => unmatched other)
+      else if IS_SOME mov then
+        (case mov of
+           SOME (save, aligned, mem_only) =>
+             (case decode_vec_move VecLoad VecStore VecMov bits save aligned mem_only rest of
+                Decoded i n => Decoded i (2 + n)
+              | other => unmatched other)
+         | NONE => Rejected)
       else if (p = 0xF3w ∨ p = 0xF2w) ∧ (b = 0x10w ∨ b = 0x11w) then
         (let ssz = if p = 0xF3w then S32 else S64; op = if p = 0xF3w then MOVSS else MOVSD in
            case decode_modrm bits rest of
@@ -803,7 +853,7 @@ Definition decode_sse_def:
                 NONE => Rejected
               | SOME op =>
                   (case DROP n rest of
-                     imm::_ => Decoded (PshiftImm op x imm) (3 + n)
+                     imm::_ => Decoded (PshiftImm (packed_shift_op op) x imm) (3 + n)
                    | [] => Truncated))
          | other => unmatched other)
       else if p = 0x66w ∧ b = 0x6Ew then
@@ -862,8 +912,7 @@ Definition decode_sse_def:
         (case rest of
            [] => Truncated
          | op::rest' =>
-             let lane_sz = ALOOKUP [(0x14w, S8); (0x15w, S16); (0x16w, sz); (0x17w, S32);
-                                    (0x20w, S8); (0x22w, sz)] op
+             let lane_sz = lane_move_opcode sz op
              in
                if 0x08w ≤₊ op ∧ op ≤₊ 0x0Bw ∨ op = 0x40w ∨ op = 0x41w then
                  (case modrm_imm bits 1 rest' of
@@ -1078,6 +1127,7 @@ Definition decode_vex_bmi_def:
          else case modrm_imm bits 1 modrm of
                 Decoded (d, src, imm) n => Decoded (Rorx sz d src (w2w imm)) n
               | other => unmatched other)
+      else if vex.mmap ≠ 2w then Rejected
       else if op = 0xF6w ∧ pp = 3w ∨ op = 0xF7w ∨ op = 0xF5w ∧ pp ≠ 1w ∨
               op = 0xF2w ∧ pp = 0w then
         (case modrm_imm bits 0 modrm of
@@ -1105,25 +1155,196 @@ Definition decode_vex_bmi_def:
       else Rejected
 End
 
+Definition vex_vl_def:
+  vex_vl vex = if vex.l then V256 else V128
+End
+
+Definition vex_pp_def:
+  vex_pp (pp:word2) : word8 =
+    if pp = 1w then 0x66w else if pp = 2w then 0xF3w else if pp = 3w then 0xF2w else 0w
+End
+
+Definition vex_widen_def:
+  vex_widen op ⇔
+    op = PMOVSXBW ∨ op = PMOVSXBD ∨ op = PMOVSXBQ ∨
+    op = PMOVSXWD ∨ op = PMOVSXWQ ∨ op = PMOVSXDQ ∨
+    op = PMOVZXBW ∨ op = PMOVZXBD ∨ op = PMOVZXBQ ∨
+    op = PMOVZXWD ∨ op = PMOVZXWQ ∨ op = PMOVZXDQ
+End
+
+Definition vex_pbinop_unary_def:
+  vex_pbinop_unary op ⇔
+    vex_widen op ∨ op = PABSB ∨ op = PABSW ∨ op = PABSD ∨ op = PHMINPOSUW ∨
+    op = AESIMC ∨ op = MOVQ ∨ op = MOVDDUP ∨ op = MOVSLDUP ∨ op = MOVSHDUP
+End
+
+Definition vex_pbinop_xmm_def:
+  vex_pbinop_xmm op ⇔
+    op = PHMINPOSUW ∨ op = AESIMC ∨ op = MOVQ ∨ op = MOVSS ∨ op = MOVSD ∨
+    op = MOVHLPS ∨ op = MOVLHPS
+End
+
+Definition vex_pimm_xmm_def:
+  vex_pimm_xmm op ⇔ op = PCLMULQDQ ∨ op = AESKEYGENASSIST ∨ op = INSERTPS
+End
+
+Definition vex_rm_def:
+  vex_rm make bits rest =
+    case decode_modrm bits rest of
+      Decoded (d, src) n => Decoded (make d src) n
+    | other => unmatched other
+End
+
+Definition vex_imm_def:
+  vex_imm make bits rest =
+    case modrm_imm bits 1 rest of
+      Decoded (d, src, imm) n => Decoded (make d src (w2w imm:word8)) n
+    | other => unmatched other
+End
+
+Definition decode_vex_packed_def:
+  decode_vex_packed vex bits op rest =
+    let vl = vex_vl vex; v = vex.vvvv; p = vex_pp vex.pp;
+        bin = if vex.mmap = 1w then pbinop_opcode p op
+              else if vex.mmap = 2w ∧ p = 0x66w then pbinop_0f38 op else NONE;
+        imm = if vex.mmap = 1w then
+                (if op = 0x70w ∧ p ≠ 0w then SOME (pshuf_opcode p)
+                 else if op = 0xC6w ∧ (p = 0w ∨ p = 0x66w) then
+                   SOME (if p = 0w then SHUFPS else SHUFPD) else NONE)
+              else if vex.mmap = 3w ∧ p = 0x66w then pimm_0f3a op else NONE
+    in
+      case bin of
+        SOME bop =>
+          if vex.l ∧ vex_pbinop_xmm bop ∨ vex_pbinop_unary bop ∧ v ≠ 0w then Rejected
+          else vex_rm (λd src. VPbinop vl bop d v src) bits rest
+      | NONE =>
+          case imm of
+            SOME iop =>
+              if vex.l ∧ vex_pimm_xmm iop ∨
+                 (iop = PSHUFD ∨ iop = PSHUFLW ∨ iop = PSHUFHW ∨ iop = AESKEYGENASSIST) ∧ v ≠ 0w
+              then Rejected
+              else vex_imm (λd src imm8. VPbinopImm vl iop d v src imm8) bits rest
+          | NONE =>
+              if vex.mmap = 1w ∧ p = 0x66w ∧ (op = 0x71w ∨ op = 0x72w ∨ op = 0x73w) then
+                (case decode_reg_modrm bits rest of
+                   Decoded (group, RmReg src) n =>
+                     (case pshift_digit op (w2w group) of
+                        SOME sh =>
+                          (case DROP n rest of
+                             imm8::_ => Decoded (VPshiftImm vl sh v src imm8) (n + 1)
+                           | [] => Truncated)
+                      | NONE => Rejected)
+                 | other => unmatched other)
+              else if vex.mmap = 2w ∧ p = 0x66w then
+                (if op = 0x17w ∧ ¬vex.l ∧ v = 0w then vex_rm VPtest bits rest
+                 else case aes_opcode op of
+                        SOME aes =>
+                          if vex.l then Rejected
+                          else vex_rm (λd src. VAesRound aes d v src) bits rest
+                      | NONE => Rejected)
+              else if vex.mmap = 3w ∧ p = 0x66w ∧ ¬vex.w ∧
+                      (op = 0x4Aw ∨ op = 0x4Bw ∨ op = 0x4Cw) then
+                vex_imm (λd src imm8.
+                           VBlendv vl (if op = 0x4Aw then S32 else if op = 0x4Bw then S64 else S8)
+                             d v src ((7 >< 4) imm8)) bits rest
+              else Rejected
+End
+
+Definition decode_vex_scalar_move_def:
+  decode_vex_scalar_move vex bits p op rest =
+    let v = vex.vvvv; sz = if p = 0xF3w then S32 else S64;
+        scalar = if p = 0xF3w then MOVSS else MOVSD;
+        direction = word_bit 0 op; high = word_bit 2 op;
+        half = if high then 1w else 0w
+    in
+      case decode_modrm bits rest of
+        Decoded (x, RmMem a) n =>
+          if p = 0xF2w ∨ p = 0xF3w then
+            (if v ≠ 0w then Rejected else
+               Decoded (if direction then Pextr sz (RmMem a) x 0w
+                        else VMovdXmm sz x (RmMem a)) n)
+          else if direction then
+            (if v ≠ 0w then Rejected else Decoded (Pextr S64 (RmMem a) x half) n)
+          else Decoded (VPinsr S64 x v (RmMem a) half) n
+      | Decoded (x, RmReg y) n =>
+          if p = 0xF2w ∨ p = 0xF3w then
+            Decoded (if direction then VPbinop V128 scalar y v (RmReg x)
+                     else VPbinop V128 scalar x v (RmReg y)) n
+          else if p = 0x66w ∨ direction then Rejected
+          else Decoded (VPbinop V128 (if high then MOVLHPS else MOVHLPS) x v (RmReg y)) n
+      | other => unmatched other
+End
+
+Definition decode_vex_moves_0f_def:
+  decode_vex_moves_0f vex bits p op rest =
+    let vl = vex_vl vex; v = vex.vvvv; sz = if vex.w then S64 else S32;
+        ps = (p = 0w ∨ p = 0x66w)
+    in
+      case vec_move_opcode p op of
+        SOME (save, aligned, mem_only) =>
+          if v ≠ 0w then Rejected
+          else decode_vec_move (VVecLoad vl) (VVecStore vl) (VVecMov vl) bits save aligned mem_only rest
+      | NONE =>
+          if (p = 0xF2w ∨ p = 0xF3w) ∧ (op = 0x10w ∨ op = 0x11w) ∨
+             ps ∧ ¬vex.l ∧ (op = 0x12w ∨ op = 0x13w ∨ op = 0x16w ∨ op = 0x17w) then
+            decode_vex_scalar_move vex bits p op rest
+          else if (ps ∧ op = 0x50w ∨ p = 0x66w ∧ op = 0xD7w) ∧ ¬vex.l ∧ v = 0w then
+            (case decode_reg_modrm bits rest of
+               Decoded (r, RmReg x) n =>
+                 Decoded (Movmsk (if op = 0xD7w then S8 else if p = 0w then S32 else S64) r x) n
+             | other => unmatched other)
+          else if p ≠ 0x66w ∨ vex.l then Rejected
+          else if op = 0xC4w then vex_imm (λd src imm8. VPinsr S16 d v src imm8) bits rest
+          else if v ≠ 0w then Rejected
+          else if op = 0x6Ew then vex_rm (VMovdXmm sz) bits rest
+          else if op = 0x7Ew then vex_rm (λx dst. Pextr sz dst x 0w) bits rest
+          else if op = 0xD6w then
+            (case decode_modrm bits rest of
+               Decoded (x, RmReg y) n => Decoded (VPbinop V128 MOVQ y 0w (RmReg x)) n
+             | Decoded (x, RmMem a) n => Decoded (Pextr S64 (RmMem a) x 0w) n
+             | other => unmatched other)
+          else if op = 0xC5w then
+            (case decode_reg_modrm bits rest of
+               Decoded (r, RmReg x) n =>
+                 (case DROP n rest of
+                    imm8::_ => Decoded (Pextr S16 (RmReg r) x imm8) (n + 1)
+                  | [] => Truncated)
+             | other => unmatched other)
+          else Rejected
+End
+
+Definition decode_vex_moves_def:
+  decode_vex_moves vex bits op rest =
+    if vex.mmap = 1w then decode_vex_moves_0f vex bits (vex_pp vex.pp) op rest
+    else if vex.pp ≠ 1w then Rejected
+    else if vex.mmap = 2w ∧ op = 0x2Aw ∧ vex.vvvv = 0w then
+      decode_vec_move (VVecLoad (vex_vl vex)) (VVecStore (vex_vl vex)) (VVecMov (vex_vl vex)) bits F T T rest
+    else if vex.mmap = 3w ∧ ¬vex.l then
+      (let v = vex.vvvv; sz = if vex.w then S64 else S32 in
+         if 0x60w ≤₊ op ∧ op ≤₊ 0x63w ∧ v = 0w then
+           vex_imm (VPcmpstr (if word_bit 1 op then VImplicit
+                             else if vex.w then VExplicit64 else VExplicit32) (word_bit 0 op)) bits rest
+         else case lane_move_opcode sz op of
+                SOME s =>
+                  if op = 0x20w ∨ op = 0x22w then vex_imm (λd src imm8. VPinsr s d v src imm8) bits rest
+                  else if v = 0w then vex_imm (λx dst imm8. Pextr s dst x imm8) bits rest
+                  else Rejected
+              | NONE => Rejected)
+    else Rejected
+End
+
 Definition decode_vex_op_def:
   decode_vex_op pf vex op rest =
-    let bits = (vex.r, vex.x, vex.b, pf.addr32, pf.seg);
-        vl = if vex.l then V256 else V128
-    in
-      if vex.mmap = 1w then
-        (if op = 0x77w ∧ vex.pp = 0w ∧ vex.vvvv = 0w then
-           Decoded (if vex.l then Vzeroall else Vzeroupper) 0
-         else if vex.pp = 1w ∧ op = 0xEFw then
-           (case decode_modrm bits rest of
-              Decoded (d, src) n =>
-                Decoded (VPbinop vl PXOR d vex.vvvv src) n
-            | other => unmatched other)
-         else Rejected)
-      else if vex.mmap = 3w ∧ vex.pp = 1w ∧ pimm_0f3a op = SOME PBLENDW then
-        (case modrm_imm bits 1 rest of
-           Decoded (d, src, imm) n => Decoded (VPbinopImm vl PBLENDW d vex.vvvv src (w2w imm)) n
-         | other => unmatched other)
-      else decode_vex_bmi vex bits op rest
+    let bits = (vex.r, vex.x, vex.b, pf.addr32, pf.seg) in
+      if vex.mmap = 1w ∧ op = 0x77w ∧ vex.pp = 0w ∧ vex.vvvv = 0w then
+        Decoded (if vex.l then Vzeroall else Vzeroupper) 0
+      else
+        case decode_vex_packed vex bits op rest of
+          Rejected =>
+            (case decode_vex_moves vex bits op rest of
+               Rejected => decode_vex_bmi vex bits op rest
+             | res => res)
+        | res => res
 End
 
 Definition decode_vex_def:
@@ -1131,7 +1352,7 @@ Definition decode_vex_def:
     case decode_vex_prefix short bytes of
       Decoded vex p =>
         (case DROP (p - 1) bytes of
-           [] => if vex.mmap = 2w ∧ vex.l then Rejected else Truncated
+           [] => Truncated
          | op::rest =>
              case decode_vex_op pf vex op rest of
                Decoded i n => Decoded i (p + 1 + n)
@@ -3050,20 +3271,76 @@ Definition store128_def:
     else Fault Store
 End
 
-(* An unaligned full-width source, split into its 128-bit halves. *)
+Definition vex_bytes_def:
+  vex_bytes vl = if vl = V128 then 16n else 32n
+End
+
+(* Read an unaligned memory operand of its encoded width. *)
 Definition read_vex_vec_def:
-  read_vex_vec ops s len vl (RmReg r) =
-    Next (read_xmm ops s r, if vl = V128 then 0w else read_ymmh ops s r) ∧
-  read_vex_vec ops s len vl (RmHigh _) = Fault Unsupported ∧
-  read_vex_vec ops s len vl (RmMem a) =
+  read_vex_vec ops s len bytes (RmReg r) =
+    Next (read_xmm ops s r, if bytes = 32 then read_ymmh ops s r else 0w) ∧
+  read_vex_vec ops s len bytes (RmHigh _) = Fault Unsupported ∧
+  read_vex_vec ops s len bytes (RmMem a) =
     let addr = address_of ops s len a in
-      case load128 ops addr s of
-        NONE => Fault Load
-      | SOME lo =>
-          if vl = V128 then Next (lo, 0w)
-          else case load128 ops (addr + 16w) s of
+      if bytes ≤ 8 then
+        (case load ops bytes addr s of
+           NONE => Fault Load
+         | SOME lo => Next (w2w lo, 0w))
+      else
+        case load128 ops addr s of
+          NONE => Fault Load
+        | SOME lo =>
+            if bytes = 32 then
+              (case load128 ops (addr + 16w) s of
                  NONE => Fault Load
-               | SOME hi => Next (lo, hi)
+               | SOME hi => Next (lo, hi))
+            else Next (lo, 0w)
+End
+
+Definition store_vex_vec_def:
+  store_vex_vec ops vl a lo hi s =
+    case store128 ops a lo s of
+      Fault f => Fault f
+    | Next t => if vl = V128 then Next t else store128 ops (a + 16w) hi t
+End
+
+Definition vex_aligned_def:
+  vex_aligned vl (addr:word64) ⇔ addr && n2w (vex_bytes vl - 1) = 0w
+End
+
+Definition vex_pbinop_bytes_def:
+  vex_pbinop_bytes vl op =
+    if vex_widen op then (if vl = V128 then 1 else 2) * pbinop_bytes op
+    else if op = MOVQ then 8
+    else if op = MOVDDUP ∧ vl = V128 then 8
+    else if op = PSLLW ∨ op = PSLLD ∨ op = PSLLQ ∨ op = PSRLW ∨ op = PSRLD ∨ op = PSRLQ ∨
+            op = PSRAW ∨ op = PSRAD then 16
+    else vex_bytes vl
+End
+
+Definition vex_pbinop_high_def:
+  vex_pbinop_high op (lo:word128) hi =
+    if vex_widen op then lo >>> (8 * pbinop_bytes op)
+    else if vex_pbinop_bytes V256 op = 16 then lo
+    else hi
+End
+
+Definition vex_high_imm_def:
+  vex_high_imm op (imm:word8) =
+    if op = MPSADBW then imm >>> 3
+    else if op = BLENDPS then imm >>> 4
+    else if op = BLENDPD ∨ op = SHUFPD then imm >>> 2
+    else imm
+End
+
+Definition vex_imm_src_def:
+  vex_imm_src op src (imm:word8) =
+    case src of RmMem _ => if op = INSERTPS then imm && 0x3Fw else imm | _ => imm
+End
+
+Definition blend_mask_def:
+  blend_mask sz m =
+    if sz = S8 then m else lanewise LaneGt (8 * size_bytes sz) (16 DIV size_bytes sz) 0w m
 End
 
 (* A register or a legacy SIMD memory operand that requires alignment. *)
@@ -3843,6 +4120,29 @@ QED
 (* One instruction of len bytes at s.rip. Operand addresses are computed in
    s, before RIP moves past the instruction. Results the SDM leaves
    undefined are selected by the run's x86_cpu parameter. *)
+Definition pcmpstr_result_def:
+  pcmpstr_result ops vex lsz index d b imm len s =
+    let a = read_xmm ops s d;
+        n = if word_bit 0 imm then 8 else 16;
+        la = (case lsz of SOME sz => str_elen sz n (read_reg ops s 0w)
+                        | NONE => str_ilen imm a n);
+        lb = (case lsz of SOME sz => str_elen sz n (read_reg ops s 2w)
+                        | NONE => str_ilen imm b n);
+        m = str_mask imm a la b lb n n;
+        t = s with <| flags := <| CF := (m ≠ 0w); PF := F; AF := F; ZF := (lb < n);
+                                 SF := (la < n); OF := word_bit 0 m |>;
+                      rip := s.rip + n2w len |>
+    in
+      (if index then write_reg ops 1w (n2w (str_index (word_bit 6 imm) m n n)) t
+            else
+               let mask = if word_bit 6 imm then expand_mask (128 DIV n) n m else w2w m in
+                 if vex then write_vex_vec ops V128 0w mask 0w t else write_xmm ops 0w mask t)
+End
+
+Definition vstr_size_def:
+  vstr_size VImplicit = NONE ∧ vstr_size VExplicit32 = SOME S32 ∧ vstr_size VExplicit64 = SOME S64
+End
+
 Definition execute_with_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
@@ -4411,29 +4711,73 @@ Definition execute_with_def:
   execute_with ops cpu u (PbinopImm op d src imm) len s =
     (case read_vec ops s len (pimm_bytes op) src of
        Next v =>
-         (* INSERTPS from memory inserts the loaded dword: imm[7:6] then
-            selects nothing. *)
-         let imm = (case src of RmMem _ => if op = INSERTPS then imm && 0x3Fw else imm | _ => imm) in
-           Next (write_xmm ops d (pimm_result op (read_xmm ops s d) v imm) s
-                 with rip := s.rip + n2w len)
+         Next (write_xmm ops d (pimm_result op (read_xmm ops s d) v (vex_imm_src op src imm)) s
+               with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (VPbinop vl op d v src) len s =
-    (if op ≠ PXOR then Fault Unsupported
-     else case read_vex_vec ops s len vl src of
+    (if vl = V256 ∧ vex_pbinop_xmm op then Fault Unsupported
+     else case read_vex_vec ops s len (vex_pbinop_bytes vl op) src of
        Fault f => Fault f
      | Next (lo, hi) =>
          Next (write_vex_vec ops vl d
                  (pbinop_result op (read_xmm ops s v) lo)
-                 (pbinop_result op (read_ymmh ops s v) hi) s
+                 (pbinop_result op (read_ymmh ops s v) (vex_pbinop_high op lo hi)) s
                with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VPbinopImm vl op d v src imm) len s =
-    (if op ≠ PBLENDW then Fault Unsupported
-     else case read_vex_vec ops s len vl src of
+    (if vl = V256 ∧ vex_pimm_xmm op then Fault Unsupported
+     else case read_vex_vec ops s len (if vl = V128 then pimm_bytes op else 32) src of
        Fault f => Fault f
      | Next (lo, hi) =>
          Next (write_vex_vec ops vl d
-                 (pimm_result op (read_xmm ops s v) lo imm)
-                 (pimm_result op (read_ymmh ops s v) hi imm) s
+                 (pimm_result op (read_xmm ops s v) lo (vex_imm_src op src imm))
+                 (pimm_result op (read_ymmh ops s v) hi (vex_high_imm op imm)) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VPshiftImm vl sh d src imm) len s =
+    (let op = packed_shift_op sh in
+       Next (write_vex_vec ops vl d (pbinop_result op (read_xmm ops s src) (w2w imm))
+                                    (pbinop_result op (read_ymmh ops s src) (w2w imm)) s
+             with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VAesRound op d v src) len s =
+    (case read_vex_vec ops s len 16 src of
+       Fault f => Fault f
+     | Next (lo, _) =>
+         Next (write_vex_vec ops V128 d (aes_round_result op (read_xmm ops s v) lo) 0w s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VBlendv vl sz d v src m) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d (pblendvb 16 (read_xmm ops s v) lo (blend_mask sz (read_xmm ops s m)))
+                                      (pblendvb 16 (read_ymmh ops s v) hi (blend_mask sz (read_ymmh ops s m))) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VPtest d src) len s =
+    (case read_vex_vec ops s len 16 src of
+       Fault f => Fault f
+     | Next (lo, _) =>
+         Next (s with <| flags := ptest_flags (read_xmm ops s d) lo;
+                         rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (VVecLoad vl aligned d a) len s =
+    (if aligned ∧ ¬vex_aligned vl (address_of ops s len a) then Fault Alignment
+     else case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
+            Next (lo, hi) => Next (write_vex_vec ops vl d lo hi s with rip := s.rip + n2w len)
+          | Fault f => Fault f) ∧
+  execute_with ops cpu u (VVecStore vl aligned a x) len s =
+    (let addr = address_of ops s len a in
+       if aligned ∧ ¬vex_aligned vl addr then Fault Alignment
+       else next_rip len (store_vex_vec ops vl addr (read_xmm ops s x) (read_ymmh ops s x) s)) ∧
+  execute_with ops cpu u (VVecMov vl d x) len s =
+    Next (write_vex_vec ops vl d (read_xmm ops s x) (read_ymmh ops s x) s with rip := s.rip + n2w len) ∧
+  execute_with ops cpu u (VMovdXmm sz d src) len s =
+    (case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v => Next (write_vex_vec ops V128 d (w2w v) 0w s with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VPinsr sz d v src imm) len s =
+    (case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME x =>
+         Next (write_vex_vec ops V128 d
+                 (insert_lane (8 * size_bytes sz) (w2n imm MOD (16 DIV size_bytes sz))
+                    (read_xmm ops s v) (w2w x)) 0w s
                with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u Vzeroupper len s =
     Next (s with <| ymmh := zero_vec_regs ops 16 s.ymmh; rip := s.rip + n2w len |>) ∧
@@ -4446,12 +4790,8 @@ Definition execute_with_def:
   execute_with ops cpu u (Pblendvb sz d src) len s =
     (case read_aligned_xmm ops s len src of
        Next v =>
-         let m = read_xmm ops s 0w;
-             sel = if sz = S8 then m
-                   else lanewise LaneGt (8 * size_bytes sz) (16 DIV size_bytes sz) 0w m
-         in
-           Next (write_xmm ops d (pblendvb 16 (read_xmm ops s d) v sel) s
-                 with rip := s.rip + n2w len)
+         Next (write_xmm ops d (pblendvb 16 (read_xmm ops s d) v (blend_mask sz (read_xmm ops s 0w))) s
+               with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (Ptest d src) len s =
     (case read_aligned_xmm ops s len src of
@@ -4459,27 +4799,12 @@ Definition execute_with_def:
                                  rip := s.rip + n2w len |>)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (Pcmpstr lsz index d src imm) len s =
-    (* The memory operand needs no alignment. *)
-    (case (case src of
-             RmMem m => (case load128 ops (address_of ops s len m) s of
-                           NONE => Fault Load
-                         | SOME v => Next v)
-           | _ => read_aligned_xmm ops s len src) of
-       Next b =>
-         let a = read_xmm ops s d;
-             n = if word_bit 0 imm then 8 else 16;
-             la = (case lsz of SOME sz => str_elen sz n (read_reg ops s 0w)
-                             | NONE => str_ilen imm a n);
-             lb = (case lsz of SOME sz => str_elen sz n (read_reg ops s 2w)
-                             | NONE => str_ilen imm b n);
-             m = str_mask imm a la b lb n n;
-             t = s with <| flags := <| CF := (m ≠ 0w); PF := F; AF := F; ZF := (lb < n);
-                                      SF := (la < n); OF := word_bit 0 m |>;
-                           rip := s.rip + n2w len |>
-         in
-           Next (if index then write_reg ops 1w (n2w (str_index (word_bit 6 imm) m n n)) t
-                 else write_xmm ops 0w (if word_bit 6 imm then expand_mask (128 DIV n) n m
-                                        else w2w m) t)
+    (case read_vex_vec ops s len 16 src of
+       Next (b, _) => Next (pcmpstr_result ops F lsz index d b imm len s)
+     | Fault f => Fault f) ∧
+  execute_with ops cpu u (VPcmpstr lengths index d src imm) len s =
+    (case read_vex_vec ops s len 16 src of
+       Next (b, _) => Next (pcmpstr_result ops T (vstr_size lengths) index d b imm len s)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (AesRound op d src) len s =
     (case read_aligned_xmm ops s len src of
