@@ -723,6 +723,7 @@ val () = app translate_specialised
   [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def, read_ymmh_def, write_ymmh_def,
    write_vex_vec_def];
 val () = translate cv_zero_vec_regs_def;
+val () = translate address_offset_def;
 val () = translate cv_address_of_def;
 val () = app translate_specialised
   [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, read_vex_vec_def, maskmov_def, write_sized_def,

@@ -35,3 +35,23 @@ Theorem vex_trial_scope:
 Proof
   simp[execute_with_def]
 QED
+
+Theorem lea_ignores_segment:
+  execute_with ops cpu u (Lea sz r (Segment seg a)) len s =
+  execute_with ops cpu u (Lea sz r a) len s ∧
+  execute_with ops cpu u (Lea sz r (Addr32 (Segment seg a))) len s =
+  execute_with ops cpu u (Lea sz r (Addr32 a)) len s
+Proof
+  simp[execute_with_def]
+QED
+
+Theorem segment_addresses:
+  ∀s:finite_state.
+    s.fs_base = 0x200000w ∧ s.gs_base = 0x300000w ⇒
+    address_of finite_storage s 0 (Segment FS (Addr32 (Mem NONE NONE 0w 0x100000010w))) = 0x200010w ∧
+    address_of finite_storage s 0 (Segment GS (Addr32 (Mem NONE NONE 0w 0x100000010w))) = 0x300010w ∧
+    cv_address_of s 0 (Segment FS (Addr32 (Mem NONE NONE 0w 0x100000010w))) = 0x200010w ∧
+    cv_address_of s 0 (Segment GS (Addr32 (Mem NONE NONE 0w 0x100000010w))) = 0x300010w
+Proof
+  simp[address_of_def, cv_address_of_def]
+QED

@@ -2888,6 +2888,13 @@ Definition condition_def:
     in if word_bit 0 cc then ¬base else base
 End
 
+Definition address_offset_def[simp]:
+  address_offset (Mem b i z d) = Mem b i z d ∧
+  address_offset (RipRel d) = RipRel d ∧
+  address_offset (Addr32 a) = Addr32 (address_offset a) ∧
+  address_offset (Segment seg a) = address_offset a
+End
+
 (* The address of a memory operand of an instruction of len bytes at s.rip. *)
 Definition address_of_def:
   address_of ops s len (Mem base index scale disp) =
@@ -3808,7 +3815,7 @@ Definition execute_with_def:
     Next (write_sized ops sz 2w (if sign_bit sz (read_reg ops s 0w) then size_mask sz else 0w) s
           with rip := s.rip + n2w len) ∧
   execute_with ops cpu u (Lea sz r a) len s =
-    Next (write_sized ops sz r (address_of ops s len a && size_mask sz) s
+    Next (write_sized ops sz r (address_of ops s len (address_offset a) && size_mask sz) s
           with rip := s.rip + n2w len) ∧
   execute_with ops cpu u (Not sz d) len s =
     (case read_operand ops sz s len d of
