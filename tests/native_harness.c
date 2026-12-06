@@ -6,7 +6,7 @@
    jumps to the entry point, and stops at the first int3 (the code page is
    filled with 0xCC) or fault. Prints one line per case:
      reached <rip> <rax> ... <r15> <flags> <xmm0> ... <xmm15> <mxcsr> <data> <stack>
-     fault fetch|load|store|divide|alignment|unsupported <mxcsr> <data> <stack>
+     fault fetch|load|store|divide|simd|alignment|unsupported <mxcsr> <data> <stack>
    in hex, where rip is the int3's address, flags keeps CF PF AF ZF SF DF OF,
    data is the DATA_SIZE bytes at DATA_BASE and stack the STACK_WINDOW bytes
    at the top of the stack page, where the case stopped. */
@@ -317,6 +317,8 @@ int main(void) {
       printf("fault alignment"); /* the #GP of a misaligned legacy SIMD read or CMPXCHG16B */
     } else if (caught_signal == SIGFPE && caught_context.gregs[REG_TRAPNO] == 0) {
       printf("fault divide"); /* the divide error (#DE) of DIV and IDIV */
+    } else if (caught_signal == SIGFPE && caught_context.gregs[REG_TRAPNO] == 19) {
+      printf("fault simd"); /* an unmasked SIMD floating-point exception (#XM) */
     } else if (caught_signal == SIGILL && caught_context.gregs[REG_TRAPNO] == 6) {
       printf("fault unsupported"); /* invalid opcode (#UD) */
     } else {

@@ -733,6 +733,7 @@ class ExecCase:
     expected_reg: tuple[int, int] | None = None  # register number, value
     expected_xmm: tuple[int, int] | None = None  # register number, value
     expected_data: tuple[int, bytes] | None = None  # DATA_BASE offset, bytes
+    expected_fault: str | None = None  # native fault tag
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
     avx_features: AvxFeature = AvxFeature(0)

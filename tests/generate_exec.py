@@ -9,7 +9,8 @@ same file; CI checks the committed one against native hardware. Flags are
 recorded only where the architecture defines them. Where a case stops, at
 an int3 or a fault, its data window and the watched bytes at the top of the
 stack page are recorded too. --fp records MXCSR and --avx records the YMM
-upper halves and segment bases. Both use the native backend.
+upper halves and segment bases. --avx-fp records both MXCSR and the
+extended vector state. These suites use the native backend.
 """
 import argparse
 from dataclasses import dataclass, replace
@@ -21,13 +22,14 @@ import tempfile
 from cases import (CODE_BASE, DATA_BASE, DATA_SIZE, ENTRY, M32, MXCSR_RESET, OUTCOME_MASK, RSP,
                    STACK_BASE, STACK_TOP, STACK_WINDOW, AvxFeature, AvxState, ExecCase, exec_cases)
 from avx_cases import avx_cases
+from avx_fp_cases import avx_fp_cases
 from fp_cases import fp_cases
 
 PAGE = 4096
 TIMEOUT = 60  # seconds for all native cases; each takes microseconds
 PROT_BITS = {"r": 1, "w": 2, "x": 4}  # PROT_READ, PROT_WRITE, PROT_EXEC
 FAULTS = {"fetch": "Fetch", "load": "Load", "store": "Store", "divide": "Divide",
-          "alignment": "Alignment", "unsupported": "Unsupported"}
+          "alignment": "Alignment", "unsupported": "Unsupported", "simd": "Unsupported"}
 
 
 @dataclass
@@ -499,23 +501,35 @@ def avx_term(avx: AvxState) -> str:
     return f"({words(avx.ymmh)}, 0x{avx.fs_base:x}w, 0x{avx.gs_base:x}w)"
 
 
-def render_avx(cases: list[ExecCase], outcomes: list[Outcome]) -> str:
+def render_avx(cases: list[ExecCase], outcomes: list[Outcome], *, floating_point: bool = False) -> str:
     lines = ["(* The trial and FS/GS cases are native x86-64 captures. The packed",
              "   integer, vector move, and lane operation cases use model-seeded expectations.",
              "   Replay every case on x86-64 with generate_exec.py --avx --check. *)",
              "Theory x86AvxCases", "Ancestors x86ExecCases", "",
              "Type avx_state = ``:word128 list # word64 # word64``",
              "Type avx_case = ``:avx_state # avx_state option # exec_case``", ""]
+    stem = "avx_case"
+    if floating_point:
+        stem = "avx_fp_case"
+        lines = ["(* Inputs in avx_fp_cases.py. Replay on x86-64 with generate_exec.py --avx-fp --check. *)",
+                 "Theory x86AvxFpCases", "Ancestors x86AvxCases", "",
+                 "Type avx_fp_case = ``:word32 # word32 # avx_case``", ""]
     for number, (case, outcome) in enumerate(zip(cases, outcomes, strict=True)):
         assert case.avx is not None
+        if floating_point:
+            outcome = check_approximation(case, outcome)
         observed = "NONE" if outcome.avx is None else f"SOME {avx_term(outcome.avx)}"
-        lines += [f"(* {case.name} *)", f"Definition avx_case_{number}_def:",
-                  f"  avx_case_{number} : avx_case =",
-                  f"    ({avx_term(case.avx)},", f"     {observed},"]
+        lines += [f"(* {case.name} *)", f"Definition {stem}_{number}_def:",
+                  f"  {stem}_{number} : {stem} ="]
+        if floating_point:
+            # Faults carry no post-state in the model.
+            mxcsr = case.mxcsr if outcome.fault else outcome.mxcsr
+            lines += [f"    (0x{case.mxcsr:x}w, 0x{mxcsr:x}w,"]
+        lines += [f"    ({avx_term(case.avx)},", f"     {observed},"]
         lines += [" " + line for row in render_case(case, outcome) for line in row.splitlines()]
-        lines[-1] += ")"
+        lines[-1] += "))" if floating_point else ")"
         lines += ["End", ""]
-    lines += ["Definition avx_case_count_def:", f"  avx_case_count = {len(cases)}n", "End", ""]
+    lines += [f"Definition {stem}_count_def:", f"  {stem}_count = {len(cases)}n", "End", ""]
     return "\n".join(lines)
 
 
@@ -540,16 +554,22 @@ def main() -> None:
     suites = parser.add_mutually_exclusive_group()
     suites.add_argument("--fp", action="store_true", help="generate native floating-point cases")
     suites.add_argument("--avx", action="store_true", help="generate native AVX cases")
+    suites.add_argument("--avx-fp", action="store_true", help="generate native AVX floating-point cases")
     parser.add_argument("--check", action="store_true",
                         help="fail if the committed theory differs instead of writing it")
     args = parser.parse_args()
-    if (args.fp or args.avx) and args.backend != "native":
-        parser.error("--fp and --avx require the native backend")
+    if (args.fp or args.avx or args.avx_fp) and args.backend != "native":
+        parser.error("--fp, --avx and --avx-fp require the native backend")
     directory = Path(__file__).resolve().parent
-    cases = avx_cases() if args.avx else fp_cases() if args.fp else exec_cases()
+    if args.avx_fp:
+        cases = avx_fp_cases()
+    else:
+        cases = avx_cases() if args.avx else fp_cases() if args.fp else exec_cases()
     outcomes = (capture_native(cases, args.cc, avx=args.avx)
                 if args.backend == "native" else run_unicorn(cases))
     for case, outcome in zip(cases, outcomes, strict=True):
+        if case.expected_fault is not None and outcome.fault != case.expected_fault:
+            raise SystemExit(f"{case.name}: expected {case.expected_fault} fault, got {outcome.fault}")
         if case.expected_reg is not None:
             register, value = case.expected_reg
             if outcome.fault is not None or outcome.regs[register] != value:
@@ -562,7 +582,10 @@ def main() -> None:
             offset, expected = case.expected_data
             if outcome.fault is not None or outcome.data[offset:offset + len(expected)] != expected:
                 raise SystemExit(f"{case.name}: {args.backend} did not write {expected.hex()}")
-    if args.avx:
+    if args.avx_fp:
+        output = directory / "x86AvxFpCasesScript.sml"
+        rebuilt = render_avx(cases, outcomes, floating_point=True)
+    elif args.avx:
         output = directory / "x86AvxCasesScript.sml"
         rebuilt = render_avx(cases, outcomes)
     elif args.fp:

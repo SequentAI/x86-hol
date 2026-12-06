@@ -29,12 +29,18 @@ DPPS and DPPD also fault when a selected input or intermediate is NaN.
 The decoder rejects MMX-register forms.
 
 The AVX subset covers VEX-encoded SSE integer operations, vector moves,
-permutes, broadcasts, 128-bit insertion and extraction, variable lane
-shifts, VPBLENDD, VTESTPS/PD, masked moves, VEX.128 AES and PCLMULQDQ,
-VZEROUPPER and VZEROALL. Legacy SSE preserves the upper YMM halves.
-VEX.128 register writes clear the destination's upper half, and VEX.256
-vector writes set both halves. Aligned vector moves check the address at
-the vector width.
+floating-point arithmetic, comparisons, conversions, rounding,
+approximations and MXCSR operations. It also covers permutes, broadcasts,
+128-bit insertion and extraction, variable lane shifts, VPBLENDD,
+VTESTPS/PD, masked moves, VEX.128 AES and PCLMULQDQ, VZEROUPPER and
+VZEROALL.
+
+Packed floating-point operations generally apply the SSE kernels to each
+128-bit half. VEX compares use all 32 predicates. Scalar FP instructions
+merge their untouched XMM lanes from the first source register. Legacy
+SSE preserves the upper YMM halves. VEX.128 register writes and VEX.256
+conversions that narrow to an XMM destination clear the upper half.
+Aligned vector loads and stores check the address at the vector width.
 
 VMASKMOVPS/PD and VPMASKMOVD/Q require readable permissions across the
 whole memory operand. Stores also require writable permissions and
@@ -100,6 +106,7 @@ python3 tests/generate_decode.py --check
 python3 tests/generate_exec.py --check
 python3 tests/generate_exec.py --fp --check
 python3 tests/generate_exec.py --avx --check
+python3 tests/generate_exec.py --avx-fp --check
 ```
 
 Omit `--check` to regenerate the case theories. `--fp` requires native
@@ -110,6 +117,8 @@ Native CI compares the rest of each outcome bit-for-bit.
 The separate `--avx` suite records the upper YMM halves and FS/GS bases.
 It requires native x86-64 Linux with AVX, AVX2, AES, PCLMULQDQ, XSAVE
 and user-mode FSGSBASE.
+`--avx-fp` also checks the FP result, rounding, comparison flags,
+MXCSR and unmasked SIMD faults on the native CPU.
 
 ## Coverage
 
