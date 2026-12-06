@@ -185,6 +185,16 @@ def masked_page_probes() -> list[MaskedPageProbe]:
     return probes
 
 
+def capture_native(cases: list[ExecCase], cc: str, *, avx: bool) -> list[Outcome]:
+    if not avx:
+        return run_native(cases, cc)
+    probes = masked_page_probes()
+    captured = run_native(cases + [probe.case for probe in probes], cc)
+    for probe, outcome in zip(probes, captured[len(cases):], strict=True):
+        probe.check(outcome)
+    return captured[:len(cases)]
+
+
 # The legacy SSE forms whose 16-byte memory operand must be 16-byte
 # aligned (#GP otherwise), by opcode after 0F and mandatory prefix: none,
 # F2, F3, or 66 (with the 0F 38 and 0F 3A maps). The PS and PD forms are
@@ -537,14 +547,8 @@ def main() -> None:
         parser.error("--fp and --avx require the native backend")
     directory = Path(__file__).resolve().parent
     cases = avx_cases() if args.avx else fp_cases() if args.fp else exec_cases()
-    probes = masked_page_probes() if args.avx else []
-    if args.backend == "native":
-        captured = run_native(cases + [probe.case for probe in probes], args.cc)
-        outcomes = captured[:len(cases)]
-        for probe, outcome in zip(probes, captured[len(cases):], strict=True):
-            probe.check(outcome)
-    else:
-        outcomes = run_unicorn(cases)
+    outcomes = (capture_native(cases, args.cc, avx=args.avx)
+                if args.backend == "native" else run_unicorn(cases))
     for case, outcome in zip(cases, outcomes, strict=True):
         if case.expected_reg is not None:
             register, value = case.expected_reg
