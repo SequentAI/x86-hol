@@ -229,6 +229,26 @@ Datatype:
                 | CvtDQ2PS | CvtPS2DQ bool
 End
 
+Datatype:
+  permil_width = PermilD | PermilQ
+End
+
+Datatype:
+  broadcast_width = BroadcastB | BroadcastW | BroadcastD | BroadcastQ
+End
+
+Datatype:
+  vector_shift = ShlvD | ShlvQ | ShrvD | ShrvQ | SarvD
+End
+
+Datatype:
+  vtest_width = TestD | TestQ
+End
+
+Datatype:
+  vmask_width = MaskD | MaskQ
+End
+
 (* Instructions take the destination first. A size is the operand size:
    S8 for byte forms, S16 with a 66 prefix, S64 with REX.W, S32 otherwise
    (S64 by default for stack and branch operands). Immediates are held
@@ -390,6 +410,20 @@ Datatype:
   | VMovdXmm size word4 rm
   | VPinsr size word4 word4 rm word8
   | VPcmpstr vstr_len bool word4 rm word8
+  | VPerm2 word4 word4 rm word8
+  | VPerm32 word4 word4 rm
+  | VPerm64 word4 rm word8
+  | VPermil vl permil_width word4 word4 rm
+  | VPermilImm vl permil_width word4 rm word8
+  | VBroadcast vl broadcast_width word4 rm
+  | VBroadcast128 word4 address
+  | VInsert128 word4 word4 rm word8
+  | VExtract128 rm word4 word8
+  | VShiftVar vl vector_shift word4 word4 rm
+  | VPblendd vl word4 word4 rm word8
+  | VTest vl vtest_width word4 rm
+  | VMaskLoad vl vmask_width word4 word4 address
+  | VMaskStore vl vmask_width address word4 word4
   | Vzeroupper
   | Vzeroall
 End
@@ -1202,6 +1236,71 @@ Definition vex_imm_def:
     | other => unmatched other
 End
 
+Definition vex_mem_def:
+  vex_mem make bits rest =
+    case decode_modrm bits rest of
+      Decoded (r, RmMem a) n => Decoded (make r a) n
+    | other => unmatched other
+End
+
+Definition decode_vex_broadcast_def:
+  decode_vex_broadcast vex bits op rest =
+    let vl = vex_vl vex in
+      if vex.w ∨ vex.vvvv ≠ 0w then Rejected
+      else if op = 0x78w then vex_rm (VBroadcast vl BroadcastB) bits rest
+      else if op = 0x79w then vex_rm (VBroadcast vl BroadcastW) bits rest
+      else if op = 0x18w ∨ op = 0x58w then vex_rm (VBroadcast vl BroadcastD) bits rest
+      else if op = 0x59w ∨ op = 0x19w ∧ vex.l then vex_rm (VBroadcast vl BroadcastQ) bits rest
+      else if (op = 0x1Aw ∨ op = 0x5Aw) ∧ vex.l then vex_mem VBroadcast128 bits rest
+      else Rejected
+End
+
+Definition decode_vex_lanes_0f38_def:
+  decode_vex_lanes_0f38 vex bits op rest =
+    let vl = vex_vl vex; v = vex.vvvv; w = vex.w in
+      if (op = 0x16w ∨ op = 0x36w) ∧ vex.l ∧ ¬w then
+        vex_rm (λd src. VPerm32 d v src) bits rest
+      else if (op = 0x0Cw ∨ op = 0x0Dw) ∧ ¬w then
+        vex_rm (λd src. VPermil vl (if word_bit 0 op then PermilQ else PermilD) d v src) bits rest
+      else if (op = 0x0Ew ∨ op = 0x0Fw) ∧ ¬w ∧ v = 0w then
+        vex_rm (VTest vl (if word_bit 0 op then TestQ else TestD)) bits rest
+      else if op = 0x45w ∨ op = 0x47w ∨ op = 0x46w ∧ ¬w then
+        let sh = if op = 0x46w then SarvD
+                 else if op = 0x47w then (if w then ShlvQ else ShlvD)
+                 else if w then ShrvQ else ShrvD in
+          vex_rm (λd src. VShiftVar vl sh d v src) bits rest
+      else if (op = 0x8Cw ∨ op = 0x8Ew) ∨ (op && 0xFCw = 0x2Cw ∧ ¬w) then
+        let width = if w ∨ word_bit 0 op then MaskQ else MaskD in
+          vex_mem (λr a. if word_bit 1 op then VMaskStore vl width a v r
+                         else VMaskLoad vl width r v a) bits rest
+      else decode_vex_broadcast vex bits op rest
+End
+
+Definition decode_vex_lanes_0f3a_def:
+  decode_vex_lanes_0f3a vex bits op rest =
+    let vl = vex_vl vex; v = vex.vvvv in
+      if vex.w then
+        (if vex.l ∧ v = 0w ∧ (op = 0w ∨ op = 1w) then vex_imm VPerm64 bits rest
+         else Rejected)
+      else if op = 2w then vex_imm (λd src. VPblendd vl d v src) bits rest
+      else if (op = 4w ∨ op = 5w) ∧ v = 0w then
+        vex_imm (VPermilImm vl (if word_bit 0 op then PermilQ else PermilD)) bits rest
+      else if ¬vex.l then Rejected
+      else if op = 0x06w ∨ op = 0x46w then vex_imm (λd src. VPerm2 d v src) bits rest
+      else if op = 0x18w ∨ op = 0x38w then vex_imm (λd src. VInsert128 d v src) bits rest
+      else if (op = 0x19w ∨ op = 0x39w) ∧ v = 0w then
+        vex_imm (λr dst imm. VExtract128 dst r imm) bits rest
+      else Rejected
+End
+
+Definition decode_vex_lanes_def:
+  decode_vex_lanes vex bits op rest =
+    if vex.pp ≠ 1w then Rejected
+    else if vex.mmap = 2w then decode_vex_lanes_0f38 vex bits op rest
+    else if vex.mmap = 3w then decode_vex_lanes_0f3a vex bits op rest
+    else Rejected
+End
+
 Definition decode_vex_packed_def:
   decode_vex_packed vex bits op rest =
     let vl = vex_vl vex; v = vex.vvvv; p = vex_pp vex.pp;
@@ -1342,7 +1441,10 @@ Definition decode_vex_op_def:
         case decode_vex_packed vex bits op rest of
           Rejected =>
             (case decode_vex_moves vex bits op rest of
-               Rejected => decode_vex_bmi vex bits op rest
+               Rejected =>
+                 (case decode_vex_lanes vex bits op rest of
+                    Rejected => decode_vex_bmi vex bits op rest
+                  | res => res)
              | res => res)
         | res => res
 End
@@ -3343,6 +3445,103 @@ Definition blend_mask_def:
     if sz = S8 then m else lanewise LaneGt (8 * size_bytes sz) (16 DIV size_bytes sz) 0w m
 End
 
+Definition vperm2_half_def:
+  vperm2_half (imm:word8) (alo:word128) ahi blo bhi =
+    if word_bit 3 imm then 0w
+    else if word_bit 1 imm then (if word_bit 0 imm then bhi else blo)
+    else if word_bit 0 imm then ahi else alo
+End
+
+Definition vperm_lane_def:
+  vperm_lane w i lo hi =
+    if i < 128 DIV w then lane w i lo else lane w (i - 128 DIV w) hi
+End
+
+Definition vperm32_half_def:
+  vperm32_half 0 (ctl:word128) lo hi = 0w ∧
+  vperm32_half (SUC n) ctl lo hi =
+    vperm32_half n ctl lo hi ‖
+    (vperm_lane 32 (w2n (lane32 n ctl) MOD 8) lo hi << (32 * n))
+End
+
+Definition vperm64_half_def:
+  vperm64_half (imm:word8) lo hi =
+    lanes64 (w2w (vperm_lane 64 (w2n ((1 >< 0) imm : word2)) lo hi))
+            (w2w (vperm_lane 64 (w2n ((3 >< 2) imm : word2)) lo hi))
+End
+
+Definition vpermil_lanes_def:
+  vpermil_lanes width 0 (src:word128) (ctl:word128) = 0w ∧
+  vpermil_lanes width (SUC n) src ctl =
+    let w = if width = PermilD then 32 else 64;
+        sel = lane w n ctl;
+        i = if width = PermilD then w2n sel MOD 4 else if word_bit 1 sel then 1 else 0
+    in
+      vpermil_lanes width n src ctl ‖ (lane w i src << (w * n))
+End
+
+Definition vpermil_half_def:
+  vpermil_half width src ctl =
+    vpermil_lanes width (if width = PermilD then 4 else 2) src ctl
+End
+
+Definition vpermil_imm_half_def:
+  vpermil_imm_half width high src (imm:word8) =
+    if width = PermilD then pshufd src imm
+    else
+      let ctl = if high then imm >>> 2 else imm in
+        lanes64 (lane64 (if word_bit 0 ctl then 1 else 0) src)
+                (lane64 (if word_bit 1 ctl then 1 else 0) src)
+End
+
+Definition broadcast_bytes_def:
+  broadcast_bytes BroadcastB = 1n ∧ broadcast_bytes BroadcastW = 2 ∧
+  broadcast_bytes BroadcastD = 4 ∧ broadcast_bytes BroadcastQ = 8
+End
+
+Definition broadcast_lanes_def:
+  broadcast_lanes w 0 (x:word128) = 0w ∧
+  broadcast_lanes w (SUC n) x =
+    broadcast_lanes w n x ‖ (x << (w * n))
+End
+
+Definition broadcast_half_def:
+  broadcast_half width src =
+    let bytes = broadcast_bytes width; w = 8 * bytes in
+      broadcast_lanes w (16 DIV bytes) (lane w 0 src)
+End
+
+Definition vshift_lanes_def:
+  vshift_lanes sh w 0 (src:word128) (ctl:word128) = 0w ∧
+  vshift_lanes sh w (SUC n) src ctl =
+    vshift_lanes sh w n src ctl ‖
+    ((lane_shift sh w (lane w n src) (w2n (lane w n ctl)) && lane_mask w) << (w * n))
+End
+
+Definition vshift_half_def:
+  vshift_half op src ctl =
+    let (sh, w) = case op of ShlvD => (SHL, 32n) | ShlvQ => (SHL, 64)
+                 | ShrvD => (SHR, 32) | ShrvQ => (SHR, 64) | SarvD => (SAR, 32)
+    in
+      vshift_lanes sh w (128 DIV w) src ctl
+End
+
+Definition vtest_flags_def:
+  vtest_flags vl width alo ahi blo bhi =
+    let mask = if width = TestD then 0x80000000800000008000000080000000w
+               else 0x80000000000000008000000000000000w;
+        lo = ptest_flags (alo && mask) (blo && mask);
+        hi = ptest_flags (ahi && mask) (bhi && mask)
+    in
+      lo with <| CF := (lo.CF ∧ (vl = V128 ∨ hi.CF));
+                 ZF := (lo.ZF ∧ (vl = V128 ∨ hi.ZF)) |>
+End
+
+Definition vmask_merge_def:
+  vmask_merge width old src mask =
+    pblendvb 16 old src (blend_mask (if width = MaskD then S32 else S64) mask)
+End
+
 (* A register or a legacy SIMD memory operand that requires alignment. *)
 Definition read_aligned_xmm_def:
   read_aligned_xmm ops s len (RmReg r) = Next (read_xmm ops s r) ∧
@@ -4756,6 +4955,99 @@ Definition execute_with_def:
      | Next (lo, _) =>
          Next (s with <| flags := ptest_flags (read_xmm ops s d) lo;
                          rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (VPerm2 d v src imm) len s =
+    (case read_vex_vec ops s len 32 src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         let a = read_xmm ops s v; b = read_ymmh ops s v in
+           next_rip len (Next (write_vex_vec ops V256 d
+             (vperm2_half imm a b lo hi) (vperm2_half (imm >>> 4) a b lo hi) s))) ∧
+  execute_with ops cpu u (VPerm32 d v src) len s =
+    (case read_vex_vec ops s len 32 src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops V256 d
+           (vperm32_half 4 (read_xmm ops s v) lo hi)
+           (vperm32_half 4 (read_ymmh ops s v) lo hi) s))) ∧
+  execute_with ops cpu u (VPerm64 d src imm) len s =
+    (case read_vex_vec ops s len 32 src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops V256 d
+           (vperm64_half imm lo hi) (vperm64_half (imm >>> 4) lo hi) s))) ∧
+  execute_with ops cpu u (VPermil vl width d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vpermil_half width (read_xmm ops s v) lo)
+           (vpermil_half width (read_ymmh ops s v) hi) s))) ∧
+  execute_with ops cpu u (VPermilImm vl width d src imm) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vpermil_imm_half width F lo imm) (vpermil_imm_half width T hi imm) s))) ∧
+  execute_with ops cpu u (VBroadcast vl width d src) len s =
+    (case read_vex_vec ops s len (broadcast_bytes width) src of
+       Fault f => Fault f
+     | Next (lo, _) =>
+         let x = broadcast_half width lo in
+           next_rip len (Next (write_vex_vec ops vl d x x s))) ∧
+  execute_with ops cpu u (VBroadcast128 d a) len s =
+    (case load128 ops (address_of ops s len a) s of
+       NONE => Fault Load
+     | SOME x => next_rip len (Next (write_vex_vec ops V256 d x x s))) ∧
+  execute_with ops cpu u (VInsert128 d v src imm) len s =
+    (case read_vex_vec ops s len 16 src of
+       Fault f => Fault f
+     | Next (x, _) =>
+         let high = word_bit 0 imm in
+           next_rip len (Next (write_vex_vec ops V256 d
+             (if high then read_xmm ops s v else x)
+             (if high then x else read_ymmh ops s v) s))) ∧
+  execute_with ops cpu u (VExtract128 dst v imm) len s =
+    (let x = if word_bit 0 imm then read_ymmh ops s v else read_xmm ops s v in
+       case dst of
+         RmReg d => next_rip len (Next (write_vex_vec ops V128 d x 0w s))
+       | RmMem a => next_rip len (store128 ops (address_of ops s len a) x s)
+       | RmHigh _ => Fault Unsupported) ∧
+  execute_with ops cpu u (VShiftVar vl sh d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vshift_half sh (read_xmm ops s v) lo)
+           (vshift_half sh (read_ymmh ops s v) hi) s))) ∧
+  execute_with ops cpu u (VPblendd vl d v src imm) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (blend_lanes 32 4 (read_xmm ops s v) lo imm)
+           (blend_lanes 32 4 (read_ymmh ops s v) hi (imm >>> 4)) s))) ∧
+  execute_with ops cpu u (VTest vl width v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (s with <| flags := vtest_flags vl width (read_xmm ops s v) (read_ymmh ops s v) lo hi;
+                         rip := s.rip + n2w len |>)) ∧
+  (* The AMD APM permits faults on masked-off lanes. Require access to the
+     whole operand and preserve the old bytes of unselected store lanes. *)
+  execute_with ops cpu u (VMaskLoad vl width d m a) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vmask_merge width 0w lo (read_xmm ops s m))
+           (vmask_merge width 0w hi (read_ymmh ops s m)) s))) ∧
+  execute_with ops cpu u (VMaskStore vl width a m v) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
+       Fault _ => Fault Store
+     | Next (lo, hi) =>
+         next_rip len (store_vex_vec ops vl (address_of ops s len a)
+           (vmask_merge width lo (read_xmm ops s v) (read_xmm ops s m))
+           (vmask_merge width hi (read_ymmh ops s v) (read_ymmh ops s m)) s)) ∧
   execute_with ops cpu u (VVecLoad vl aligned d a) len s =
     (if aligned ∧ ¬vex_aligned vl (address_of ops s len a) then Fault Alignment
      else case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of

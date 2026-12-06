@@ -251,6 +251,10 @@ HOL_FORMS: dict[str, set[str]] = {
     "Pinsr S8": {"PINSRB"}, "Pinsr S16": {"PINSRW"}, "Pinsr S32": {"PINSRD"},
     "Pinsr S64": {"PINSRQ", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
     "Vzeroupper": {"VZEROUPPER"}, "Vzeroall": {"VZEROALL"},
+    "VPerm2": {"VPERM2F128", "VPERM2I128"}, "VPerm32": {"VPERMD", "VPERMPS"},
+    "VPerm64": {"VPERMQ", "VPERMPD"}, "VBroadcast128": {"VBROADCASTF128", "VBROADCASTI128"},
+    "VInsert128": {"VINSERTF128", "VINSERTI128"}, "VExtract128": {"VEXTRACTF128", "VEXTRACTI128"},
+    "VPblendd": {"VPBLENDD"},
     "Pextr S8": {"PEXTRB"}, "Pextr S16": {"PEXTRW", "PEXTRW_SSE4"},
     "Pextr S32": {"PEXTRD", "MOVD", "MOVSS", "EXTRACTPS"},
     "Pextr S64": {"PEXTRQ", "MOVQ", "MOVSD_XMM", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
@@ -312,6 +316,18 @@ for _v in ("V128", "V256"):
         HOL_FORMS[f"VPshiftImm {_v} {_sh}"] = {f"VP{_sh.upper()}"}
     for _sz in ("S8", "S32", "S64"):
         HOL_FORMS[f"VBlendv {_v} {_sz}"] = vex_classes(HOL_FORMS[f"Pblendvb {_sz}"])
+    for _width, _suffix in (("D", "PS"), ("Q", "PD")):
+        HOL_FORMS[f"VPermil {_v} Permil{_width}"] = {f"VPERMIL{_suffix}"}
+        HOL_FORMS[f"VPermilImm {_v} Permil{_width}"] = {f"VPERMIL{_suffix}"}
+        HOL_FORMS[f"VTest {_v} Test{_width}"] = {f"VTEST{_suffix}"}
+        for _access in ("Load", "Store"):
+            HOL_FORMS[f"VMask{_access} {_v} Mask{_width}"] = {f"VMASKMOV{_suffix}", f"VPMASKMOV{_width}"}
+    for _width, _classes in (("B", {"VPBROADCASTB"}), ("W", {"VPBROADCASTW"}),
+                             ("D", {"VPBROADCASTD", "VBROADCASTSS"}), ("Q", {"VPBROADCASTQ", "VBROADCASTSD"})):
+        HOL_FORMS[f"VBroadcast {_v} Broadcast{_width}"] = _classes
+    for _shift, _iclass in (("ShlvD", "VPSLLVD"), ("ShlvQ", "VPSLLVQ"), ("ShrvD", "VPSRLVD"),
+                            ("ShrvQ", "VPSRLVQ"), ("SarvD", "VPSRAVD")):
+        HOL_FORMS[f"VShiftVar {_v} {_shift}"] = {_iclass}
 for _sz in ("S8", "S32", "S64"):
     HOL_FORMS[f"Movmsk {_sz}"] |= vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
 for _op in ("AESENC", "AESENCLAST", "AESDEC", "AESDECLAST"):
@@ -334,7 +350,8 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:3])
     if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ", "ReadSegBase", "WriteSegBase"):
         return " ".join(words[:2])
-    if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr"):
+    if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr", "VPermil", "VPermilImm",
+                    "VBroadcast", "VShiftVar", "VTest", "VMaskLoad", "VMaskStore"):
         return " ".join(words[:3])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")
