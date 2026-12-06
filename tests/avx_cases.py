@@ -20,6 +20,9 @@ def avx_cases() -> list[ExecCase]:
     blend_mask_hi = negative_low_dword | (negative_qword << 64)
     byte_mask = int.from_bytes(bytes((0, 0x80)) * 8, "little")
     blend_xmm = [*xmm[:11], byte_mask, *xmm[12:]]
+    shuffle_control = int.from_bytes(bytes(15 - i if i % 2 else 0x80 for i in range(16)), "little")
+    store_lo = xmm[2].to_bytes(16, "little")
+    store_hi = ymmh[2].to_bytes(16, "little")
 
     def case(name: str, code: str, *, features: AvxFeature = AvxFeature(0),
              page_tail: int = 0, invalid: bool = False, string_lengths: bool = False) -> ExecCase:
@@ -46,7 +49,8 @@ def avx_cases() -> list[ExecCase]:
         case("vzeroupper leaves the lower halves intact", "c5f877"),
         case("vzeroall clears both halves", "c5fc77"),
         case("vpaddw reads both source registers", "c5e9fdc3"),
-        case("vpshufb ymm stays in each 128-bit lane", "c4e26d00c3", features=avx2),
+        replace(case("vpshufb ymm shuffles and zeroes bytes within the upper lane", "c4e26d00c3", features=avx2),
+                avx=replace(state, ymmh=(*ymmh[:3], shuffle_control, *ymmh[4:]))),
         replace(case("vpsrlw ymm uses the XMM count for both halves", "c5edd14701", features=avx2),
                 data=bytes(counts)),
         case("vpsllw xmm takes its destination from vvvv", "c5e971f303"),
@@ -55,7 +59,8 @@ def avx_cases() -> list[ExecCase]:
         replace(case("vpmovsxbq xmm sign-extends two distinct bytes at the page boundary", "c4e27922442406"),
                 ret_addr=0x2281000000000000, expected_xmm=(0, 0x22FFFFFFFFFFFFFF81)),
         case("vpmovzxbd ymm widens all eight bytes of one XMM", "c4e27d31c3", features=avx2),
-        case("vpmovzxbw ymm needs just sixteen source bytes", "c4e27d3007", features=avx2, page_tail=16),
+        replace(case("vpmovzxbw ymm widens sixteen source bytes at the page boundary", "c4e27d304424f8",
+                     features=avx2), ret_addr=0x8877665544332211),
         case("vpshuflw ignores the first source field", "c5fb70c335"),
         case("vmpsadbw ymm consumes different immediate bits in each lane", "c4e36d42c335", features=avx2),
         case("vblendps ymm consumes four immediate bits in each lane", "c4e36d0cc35a"),
@@ -86,14 +91,16 @@ def avx_cases() -> list[ExecCase]:
         case("vmovd xmm takes a scalar from an integer register", "c5f96ec7"),
         case("vmovq xmm register form clears bits 255:64", "c5fa7ec3"),
         case("vmovss xmm register form merges from vvvv", "c5ea10c3"),
-        case("vmovss xmm register store opcode merges from vvvv", "c5ea11da"),
+        case("vmovss xmm register store opcode merges from vvvv", "c5f211da"),
         case("vmovsd xmm memory form clears bits 255:64", "c5fb104701"),
         case("vmovsd to unaligned memory leaves vector registers alone", "c5fb115701"),
         case("vmovhps takes its low half from vvvv", "c5e8164701"),
         case("vmovhlps takes the high source lane into the low destination lane", "c5e812c3"),
         case("vmovddup ymm duplicates a qword independently in each half", "c5ff124701"),
         case("vpinsrb from memory takes the preserved bytes from vvvv", "c4e3692047010a"),
-        case("vpmovmskb xmm clears the upper 32 destination bits", "c5f9d7c3", string_lengths=True),
+        replace(case("vpmovmskb xmm extracts mixed sign bits and clears the high GPR bits", "c5f9d7c3",
+                     string_lengths=True), xmm=[*xmm[:3], byte_mask, *xmm[4:]],
+                expected_reg=(RAX, 0xAAAA)),
         replace(case("vmovmskpd xmm extracts two sign bits", "c5f950c3"),
                 xmm=[*xmm[:3], blend_mask_lo, *xmm[4:]]),
         case("vpclmulqdq xmm selects different source qwords", "c4e36944c310", features=pclmul),
@@ -116,6 +123,11 @@ def avx_cases() -> list[ExecCase]:
         case("vmovss memory store with a non-reserved vvvv faults", "c5ea115701", invalid=True),
         case("vpsllw immediate with a memory source faults", "c5e9713703", invalid=True),
         case("vmovdqa xmm rejects an unaligned source", "c5f96f4701"),
+        replace(case("vmovdqa xmm stores at a 16-byte aligned address at offset 16", "c5f97f5710"),
+                expected_data=(16, store_lo)),
+        replace(case("vmovdqa ymm stores both halves at a 32-byte aligned address", "c5fd7f17"),
+                expected_data=(0, store_lo + store_hi)),
+        case("vmovdqa xmm rejects an unaligned destination", "c5f97f5701"),
         # LLVM reports DS for the first order and rejects 66-prefixed EAX.
         # Check those sequences against native execution.
         replace(case("DS after FS on MOV", "643e8a0790"),
