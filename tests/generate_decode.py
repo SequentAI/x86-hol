@@ -40,7 +40,7 @@ STRING_OPS = {"movs": "MOVS", "cmps": "CMPS", "stos": "STOS", "lods": "LODS", "s
 FLAG_OPS = {"clc": "CLC", "stc": "STC", "cmc": "CMC", "cld": "CLD", "std": "STD"}
 LOOPS = {"loop": "LOOP", "loope": "LOOPE", "loopne": "LOOPNE", "jrcxz": "JRCXZ", "jecxz": "JRCXZ"}
 SIZES = {"b": "S8", "w": "S16", "l": "S32", "q": "S64"}
-LEGACY_PREFIXES = {0x66, 0x67, 0xF0, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36}
+LEGACY_PREFIXES = {0x66, 0x67, 0xF0, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36, 0x64, 0x65}
 BITS = {"S8": 8, "S16": 16, "S32": 32, "S64": 64}
 HIGH = ["ah", "ch", "dh", "bh"]
 # The Pbinop ops by mnemonic, the PS and PD forms by the integer op they
@@ -125,7 +125,7 @@ def signed(value: int, bits: int) -> int:
     return value & (1 << 64) - 1
 
 
-MEMORY = re.compile(r"(%[cdes]s:)?(-?0x[0-9a-f]+|-?\d+)?(\((%\w+)?(?:,(%\w+)(?:,(\d))?)?\))?")
+MEMORY = re.compile(r"(%[cdefgs]s:)?(-?0x[0-9a-f]+|-?\d+)?(\((%\w+)?(?:,(%\w+)(?:,(\d))?)?\))?")
 A32 = "a32:"  # marks a memory operand under a 32-bit address size
 
 
@@ -134,14 +134,14 @@ def is_memory(text: str) -> bool:
     return bool(match and (match.group(2) or match.group(3)))
 
 
-def memory(text: str) -> str:
+def memory(text: str, *, ignore_segment: bool = False) -> str:
     """The model's address for an AT&T memory operand, marked with A32 under
     a 32-bit address size."""
     a32 = text.startswith(A32)
     match = MEMORY.fullmatch(text.removeprefix(A32))
     if not is_memory(text) or not match:
         raise ValueError(f"unexpected memory operand {text}")
-    _, disp, _, base, index, scale = match.groups()
+    seg, disp, _, base, index, scale = match.groups()
     if index == ("%eiz" if a32 else "%riz"):
         index = None  # llvm-objdump's name for a SIB byte with no index
     displacement = signed(int(disp, 0) if disp else 0, 32 if a32 else 64)
@@ -157,7 +157,11 @@ def memory(text: str) -> str:
         index_term = "NONE" if index is None else f"(SOME {register(index)[0]}w)"
         log_scale = {None: 0, "1": 0, "2": 1, "4": 2, "8": 3}[scale]
         address = f"(Mem {base_term} {index_term} {log_scale}w 0x{displacement:x}w)"
-    return f"(Addr32 {address})" if a32 else address
+    if a32:
+        address = f"(Addr32 {address})"
+    if not ignore_segment and seg in ("%fs:", "%gs:"):
+        address = f"(Segment {seg[1:3].upper()} {address})"
+    return address
 
 
 def operand(text: str) -> tuple[str, str | None]:
@@ -205,9 +209,10 @@ def address_size_32(d: Disassembled) -> bool:
     32-bit address register, EIP or EIZ, or a 4-byte offset of MOV A0..A3 (8
     bytes, and named movabs, otherwise)."""
     registers = [r for o in d.operands if is_memory(o.removeprefix("*"))
-                 for r in re.findall(r"%(\w+)", o) if not re.fullmatch(r"[cdes]s", r)]
+                 for r in re.findall(r"%(\w+)", o) if not re.fullmatch(r"[cdefgs]s", r)]
     opcode = d.raw[prefix_length(d.raw)]
     return (d.addr32 or any(r in ("eip", "eiz") or r in REG32 for r in registers)
+            or d.mnemonic in ("xlatb", "maskmovdqu") and 0x67 in d.raw[:prefix_length(d.raw)]
             or 0xA0 <= opcode <= 0xA3 and not d.mnemonic.startswith("movabs"))
 
 
@@ -425,7 +430,7 @@ def legacy_instruction(d: Disassembled) -> str:
         size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
         return f"Movmsk {size} {reg(ops[1])} {vector_reg(ops[0])}w"
     if m == "maskmovdqu":
-        return f"Maskmov {flag(d.addr32)} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
+        return f"Maskmov {flag(d.addr32)} {implicit_segment(d)} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
     return integer_instruction(d)
 
 
@@ -435,6 +440,16 @@ def prefix_length(raw: bytes) -> int:
     while raw[n] in LEGACY_PREFIXES or raw[n] & 0xF0 == 0x40:
         n += 1
     return n
+
+
+def implicit_segment(d: Disassembled) -> str:
+    # LLVM omits segment text for some implicit addresses.
+    for prefix in reversed(d.raw[:prefix_length(d.raw)]):
+        if prefix == 0x64:
+            return "(SOME FS)"
+        if prefix == 0x65:
+            return "(SOME GS)"
+    return "NONE"
 
 
 def stack_size(raw: bytes) -> str:
@@ -455,10 +470,13 @@ def integer_instruction(d: Disassembled) -> str:
         if inner[:-1] in STRING_OPS and inner[-1] in SIZES:
             op = STRING_OPS[inner[:-1]]
             rep = "RepNE" if m == "repne" and op in ("CMPS", "SCAS") else "RepE"
-            return f"StringOp {op} {SIZES[inner[-1]]} {rep} {flag(address_size_32(d))}"
+            seg = "NONE" if op in ("STOS", "SCAS") else implicit_segment(d)
+            return f"StringOp {op} {SIZES[inner[-1]]} {rep} {flag(address_size_32(d))} {seg}"
         return instruction(d)
     if m[:-1] in STRING_OPS and m[-1] in SIZES and len(m) == 5:
-        return f"StringOp {STRING_OPS[m[:-1]]} {SIZES[m[-1]]} NoRep {flag(d.addr32)}"
+        op = STRING_OPS[m[:-1]]
+        seg = "NONE" if op in ("STOS", "SCAS") else implicit_segment(d)
+        return f"StringOp {op} {SIZES[m[-1]]} NoRep {flag(d.addr32)} {seg}"
     stack = stack_size(d.raw)
     if m in ("leave", "leaveq", "leavew"):
         return f"Leave {stack}"
@@ -479,7 +497,12 @@ def integer_instruction(d: Disassembled) -> str:
     if m in FLAG_OPS:
         return f"FlagOp {FLAG_OPS[m]}"
     if m == "xlatb":
-        return f"Xlat {flag(d.addr32)}"
+        return f"Xlat {flag(d.addr32)} {implicit_segment(d)}"
+    segbase = re.fullmatch(r"(rd|wr)(fs|gs)base[lq]", m)
+    if segbase:
+        kind = "ReadSegBase" if segbase[1] == "rd" else "WriteSegBase"
+        register_number, size = register(ops[0])
+        return f"{kind} {segbase[2].upper()} {flag(size == 'S64')} {register_number}w"
     simple = {"lahf": "Lahf", "sahf": "Sahf", "pushfq": "Pushf S64",
               "pushfw": "Pushf S16", "popfq": "Popf S64", "popfw": "Popf S16",
               "cbtw": "Cbw S16", "cwtl": "Cbw S32", "cltq": "Cbw S64",
@@ -511,7 +534,7 @@ def integer_instruction(d: Disassembled) -> str:
         return (f"Movx {'T' if signed_ == 's' else 'F'} {SIZES[dst]} {SIZES[src]} "
                 f"{reg(ops[1])} {rm(ops[0])}")
     if (p := sized(m, ("lea",))):
-        return f"Lea {p[1]} {reg(ops[1])} {memory(ops[0])}"
+        return f"Lea {p[1]} {reg(ops[1])} {memory(ops[0], ignore_segment=True)}"
     if (p := sized(m, ("mul", "imul", "div", "idiv"))) and len(ops) == 1:
         base, size = p
         kind = "MulWide" if base.endswith("mul") else "Div"

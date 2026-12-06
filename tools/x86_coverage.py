@@ -219,6 +219,8 @@ HOL_FORMS: dict[str, set[str]] = {
                  "MOVNTDQ"},
     "VecMov": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQA", "MOVDQU"}, "Ptest": {"PTEST"},
     "Ldmxcsr": {"LDMXCSR"}, "Stmxcsr": {"STMXCSR"},
+    "ReadSegBase FS": {"RDFSBASE"}, "ReadSegBase GS": {"RDGSBASE"},
+    "WriteSegBase FS": {"WRFSBASE"}, "WriteSegBase GS": {"WRGSBASE"},
     **{f"FpBinary {fmt} FpMin": {f"MIN{fmt}"} for fmt in ("PS", "PD", "SS", "SD")},
     **{f"FpBinary {fmt} FpMax": {f"MAX{fmt}"} for fmt in ("PS", "PD", "SS", "SD")},
     "FpBinary PS FpCmp": {"CMPPS"}, "FpBinary PD FpCmp": {"CMPPD"},
@@ -330,7 +332,7 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:4])
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
-    if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ"):
+    if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ", "ReadSegBase", "WriteSegBase"):
         return " ".join(words[:2])
     if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr"):
         return " ".join(words[:3])

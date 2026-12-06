@@ -439,8 +439,8 @@ def avx_term(avx: AvxState) -> str:
 
 
 def render_avx(cases: list[ExecCase], outcomes: list[Outcome]) -> str:
-    lines = ["(* The original ten cases are native x86-64 captures. The expanded",
-             "   fixture set was initially seeded with the executable model.",
+    lines = ["(* The trial and FS/GS cases are native x86-64 captures. The new",
+             "   packed integer and vector move cases were seeded with the executable model.",
              "   Replay every case on x86-64 with generate_exec.py --avx --check. *)",
              "Theory x86AvxCases", "Ancestors x86ExecCases", "",
              "Type avx_state = ``:word128 list # word64 # word64``",

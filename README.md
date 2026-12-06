@@ -34,7 +34,12 @@ integer operations apply the SSE kernels to each 128-bit lane. Legacy
 SSE preserves the upper YMM halves. VEX.128 register writes clear the
 destination's upper half, and VEX.256 vector writes set both halves.
 Aligned vector loads and stores check the address at the vector width.
-The decoder does not yet accept FS or GS overrides.
+
+FS and GS overrides add the selected base after effective-address
+calculation, including 32-bit truncation. LEA, the implicit stack access,
+and ES string destinations retain their unsegmented addresses.
+RDFSBASE, RDGSBASE, WRFSBASE, and WRGSBASE assume CR4.FSGSBASE is enabled.
+REX.W selects the 64-bit forms. Base writes use 48-bit canonicality.
 
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, 16-bit BSWAP, and the

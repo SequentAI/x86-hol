@@ -470,7 +470,7 @@ NOPS = [bytes.fromhex(h) for h in [
     "66662e0f1f840000000000", "66" * 6 + "2e0f1f840000000000"]]
 
 # Encodings the model rejects (Unsupported) although llvm-objdump reads
-# them: forms outside the model (system, I/O, FS/GS, x87, MMX and SSE
+# them: forms outside the model (system, I/O, x87, MMX and SSE
 # beyond the slice), near branches with a 66 prefix, which Intel and AMD
 # execute differently, and prefix orders the CPU faults on.
 REJECTED = {name: bytes.fromhex(h) for name, h in [
@@ -478,8 +478,8 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("je rel8 with a 66 prefix", "667400"),
     ("call rel32 with a 66 prefix", "66e800000000"),
     ("ret with a 66 prefix", "66c3"),
-    ("mov from an FS address", "648b07"),
-    ("mov from a GS address", "658b07"),
+    ("F3 0F AE /0 with a memory operand", "f30fae00"),
+    ("F3 0F AE /4 with a register operand", "f30faee0"),
     ("add with both F2 and F3", "f2f301c0"),
     ("lock addq to a register", "f04801c7"),
     ("lock add with a memory source and register destination", "f0480307"),
@@ -613,6 +613,7 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
 # Encodings the model decodes, each checked whole by llvm-objdump; every
 # proper prefix of one is a decode vector that expects Truncated.
 TRUNCATED = {name: bytes.fromhex(h) for name, h in [
+    ("rdfsbase with extended register", "f3490faec0"),
     ("vpshufb ymm with a map-2 VEX prefix", "c4e26d00c3"),
     ("pblendvb with high registers", "66450f3810f9"),
     ("pblendvb with SIB and disp32", "66470f3810bc8c00010000"),
