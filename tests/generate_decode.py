@@ -251,18 +251,8 @@ def sse_conversion_instruction(m: str, ops: list[str]) -> str | None:
     return None
 
 
-def vex_instruction(d: Disassembled) -> str:
-    m, ops = d.mnemonic.removeprefix("v"), d.operands
-    if m in ("zeroupper", "zeroall"):
-        return d.mnemonic.capitalize()
-    vl = "V256" if any(op.startswith("%ymm") for op in ops) else "V128"
-    if m in VECTOR_MOVES:
-        aligned = flag(m in ALIGNED_MOVES)
-        if is_memory(ops[0]):
-            return f"VVecLoad {vl} {aligned} {vector_reg(ops[1])}w {memory(ops[0])}"
-        if is_memory(ops[1]):
-            return f"VVecStore {vl} {aligned} {memory(ops[1])} {vector_reg(ops[0])}w"
-        return f"VVecMov {vl} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
+def vex_scalar_move(d: Disassembled, m: str) -> str | None:
+    ops = d.operands
     if m in ("movss", "movsd") and len(ops) == 2:
         size = "S32" if m == "movss" else "S64"
         if is_memory(ops[0]):
@@ -273,15 +263,27 @@ def vex_instruction(d: Disassembled) -> str:
         if len(ops) == 3:
             return f"VPinsr S64 {vector_reg(ops[2])}w {vector_reg(ops[1])}w {vector_source(ops[0])} 0x{lane}w"
         return f"Pextr S64 {vector_source(ops[1])} {vector_reg(ops[0])}w 0x{lane}w"
-    if m in ("movd", "movq"):
-        size = "S32" if m == "movd" else "S64"
-        if ops[1].startswith("%xmm"):
-            vex_start = prefix_length(d.raw)
-            vex_last = vex_start + (1 if d.raw[vex_start] == 0xC5 else 2)
-            if ops[0].startswith("%xmm") or d.raw[vex_last] & 3 == 2:
-                return f"VPbinop V128 MOVQ {vector_reg(ops[1])}w 0w {vector_source(ops[0])}"
-            return f"VMovdXmm {size} {vector_reg(ops[1])}w {rm(ops[0])}"
+    if m not in ("movd", "movq"):
+        return None
+    size = "S32" if m == "movd" else "S64"
+    if not ops[1].startswith("%xmm"):
         return f"Pextr {size} {rm(ops[1])} {vector_reg(ops[0])}w 0x0w"
+    vex_start = prefix_length(d.raw)
+    vex_last = vex_start + (1 if d.raw[vex_start] == 0xC5 else 2)
+    if ops[0].startswith("%xmm") or d.raw[vex_last] & 3 == 2:
+        return f"VPbinop V128 MOVQ {vector_reg(ops[1])}w 0w {vector_source(ops[0])}"
+    return f"VMovdXmm {size} {vector_reg(ops[1])}w {rm(ops[0])}"
+
+
+def vex_moves(d: Disassembled, m: str, vl: str) -> str | None:
+    ops = d.operands
+    if m in VECTOR_MOVES:
+        aligned = flag(m in ALIGNED_MOVES)
+        if is_memory(ops[0]):
+            return f"VVecLoad {vl} {aligned} {vector_reg(ops[1])}w {memory(ops[0])}"
+        if is_memory(ops[1]):
+            return f"VVecStore {vl} {aligned} {memory(ops[1])} {vector_reg(ops[0])}w"
+        return f"VVecMov {vl} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
     if m[:-1] in ("pinsr", "pextr") and m[-1] in LANE_SIZES:
         size = LANE_SIZES[m[-1]]
         if m.startswith("pinsr"):
@@ -293,6 +295,16 @@ def vex_instruction(d: Disassembled) -> str:
     if m in ("pmovmskb", "movmskps", "movmskpd"):
         size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
         return f"VMovmsk {vl} {size} {reg(ops[1])} {vector_reg(ops[0])}w"
+    return vex_scalar_move(d, m)
+
+
+def vex_instruction(d: Disassembled) -> str:
+    m, ops = d.mnemonic.removeprefix("v"), d.operands
+    if m in ("zeroupper", "zeroall"):
+        return d.mnemonic.capitalize()
+    vl = "V256" if any(op.startswith("%ymm") for op in ops) else "V128"
+    if move := vex_moves(d, m, vl):
+        return move
     if m in BLENDV:
         mask, src, vvvv, dest = ops
         return (f"VBlendv {vl} {BLENDV[m]} {vector_reg(dest)}w {vector_reg(vvvv)}w "
@@ -325,6 +337,12 @@ def instruction(d: Disassembled) -> str:
         mark = lambda o: ("*" + A32 + o[1:] if o.startswith("*") else A32 + o)
         d = replace(d, addr32=True, operands=[mark(o) if is_memory(o.removeprefix("*")) else o
                                               for o in d.operands])
+    if d.mnemonic.startswith("v"):
+        return vex_instruction(d)
+    return legacy_instruction(d)
+
+
+def legacy_instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic, d.operands
     # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
     # read as PREFETCHRST2 and PREFETCHIT0.
@@ -332,8 +350,6 @@ def instruction(d: Disassembled) -> str:
                                     "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2",
                                     "lfence", "mfence", "sfence"):
         return "Nop"
-    if m.startswith("v"):
-        return vex_instruction(d)
     if m in VECTOR_MOVES and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
         return f"VecMov {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
     if m in VECTOR_MOVES and ops[1].startswith("%xmm"):
