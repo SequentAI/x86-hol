@@ -1,7 +1,7 @@
 """Inputs for native VEX floating-point conformance tests."""
 import struct
 
-from cases import AvxState, CF, DATA_BASE, ExecCase, MXCSR_RESET, OF, RAX, RDI, RSP, STACK_TOP
+from cases import AvxState, CF, DATA_BASE, ExecCase, LaneApproximation, MXCSR_RESET, OF, RAX, RDI, RSP, STACK_TOP
 
 
 def packed(bits: int, *lanes: float) -> int:
@@ -29,7 +29,7 @@ def avx_fp_cases() -> list[ExecCase]:
     def add(name: str, code: bytes, *, left: int = left_ps, right: int = right_ps,
             mxcsr: int = MXCSR_RESET, data: bytes = b"", page_tail: int = 0,
             rax: int = 0xF1234567FFFFFFFF, fault: str | None = None,
-            approx: tuple[tuple[float, int], ...] = ()) -> None:
+            approx: tuple[LaneApproximation, ...] = ()) -> None:
         regs = [0] * 16
         regs[RSP], regs[RDI], regs[RAX] = STACK_TOP, DATA_BASE, rax
         if page_tail:
@@ -37,7 +37,7 @@ def avx_fp_cases() -> list[ExecCase]:
         xmm = [0xD1, 0xD2, left & low_mask, right & low_mask, *([0] * 12)]
         avx = AvxState((0xBAD, 0xD3, left >> 128, right >> 128, *([0] * 12)))
         cases.append(ExecCase(name, code, regs, CF | OF, data=data, xmm=xmm, mxcsr=mxcsr,
-                              avx=avx, xmm0_approximations=approx, expected_fault=fault))
+                              avx=avx, ymm0_approximations=approx, expected_fault=fault))
 
     for fmt, pp, bits, scalar in (("ps", 0, 32, False), ("pd", 1, 64, False),
                                   ("ss", 2, 32, True), ("sd", 3, 64, True)):
@@ -127,17 +127,25 @@ def avx_fp_cases() -> list[ExecCase]:
     add("vstmxcsr saves rounding and sticky flags", vex(0xAE, 0, modrm=b"\x5F\x01"),
         data=b"\xFF" * 6, mxcsr=0x3F85)
 
-    approx_src = packed(32, 3, 0.0, -0.0, float("inf"), -0.0, float("-inf"), 0.0, float("inf"))
-    for name, op, ideal, observed in (("rcp", 0x53, 1 / 3, 0x3EAAA800),
-                                      ("rsqrt", 0x52, 1 / 3 ** 0.5, 0x3F13C800)):
+    approx_low = packed(32, 3, 0.0, -0.0, float("inf"))
+    for name, op, lower, upper_input, upper in (
+        ("rcp", 0x53, LaneApproximation(0, 1 / 3, 0x3EAAA800), -3,
+         LaneApproximation(4, -1 / 3, 0xBEAAA800)),
+        ("rsqrt", 0x52, LaneApproximation(0, 1 / 3 ** 0.5, 0x3F13C800), 4,
+         LaneApproximation(4, 0.5, 0x3EFFF800)),
+    ):
         for fmt, pp, vl256, source in (("ss", 2, False, 2), ("ps 128", 0, False, 0),
                                        ("ps 256", 0, True, 0)):
+            approx_high = packed(32, upper_input if vl256 else -0.0, float("-inf"), 0.0, float("inf"))
             add(f"v{name}{fmt} preserves MXCSR", vex(op, pp, vl256=vl256, source=source),
-                right=approx_src, mxcsr=0x3F85, approx=((ideal, observed),))
+                right=approx_low | (approx_high << 128), mxcsr=0x3F85,
+                approx=(lower, upper) if vl256 else (lower,))
     add("vdivps ymm combines lower-half precision with upper-half divide-by-zero",
         vex(0x5E, 0, vl256=True, source=2), right=packed(32, 3, 2, 4, 8, 0, 32, 64, 128))
     add("vcvtpd2ps ymm raises precision only in the lower half", vex(0x5A, 1, vl256=True),
         right=packed(64, 1.1, 2, 3, 4))
     add("vcvtpd2ps ymm raises precision only in the upper half", vex(0x5A, 1, vl256=True),
         right=packed(64, 1, 2, 3.3, 4))
+    add("vcmpss sets sticky invalid on a masked signalling comparison of QNaN",
+        vex(0xC2, 2, source=2, immediate=16), right=packed(32, float("nan")))
     return cases

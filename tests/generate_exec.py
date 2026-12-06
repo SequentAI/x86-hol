@@ -534,17 +534,22 @@ def render_avx(cases: list[ExecCase], outcomes: list[Outcome], *, floating_point
 
 
 def check_approximation(case: ExecCase, outcome: Outcome) -> Outcome:
-    if not case.xmm0_approximations or outcome.fault:
+    if not case.ymm0_approximations or outcome.fault:
         return outcome
-    xmm0 = outcome.xmm[0]
-    for lane, (ideal, captured) in enumerate(case.xmm0_approximations):
-        shift = 32 * lane
-        bits = (xmm0 >> shift) & M32
+    avx = outcome.avx
+    ymm0 = outcome.xmm[0] | ((avx.ymmh[0] << 128) if avx is not None else 0)
+    for approximation in case.ymm0_approximations:
+        shift = 32 * approximation.lane
+        bits = (ymm0 >> shift) & M32
         actual = struct.unpack("<f", bits.to_bytes(4, "little"))[0]
-        if not abs(actual - ideal) <= abs(ideal) * (1.5 * 2 ** -12):
-            raise SystemExit(f"{case.name}: XMM0 lane {lane} result {bits:#010x} exceeds the error bound")
-        xmm0 = (xmm0 & ~(M32 << shift)) | (captured << shift)
-    return replace(outcome, xmm=(xmm0, *outcome.xmm[1:]))
+        if not abs(actual - approximation.ideal) <= abs(approximation.ideal) * (1.5 * 2 ** -12):
+            raise SystemExit(
+                f"{case.name}: YMM0 lane {approximation.lane} result {bits:#010x} exceeds the error bound"
+            )
+        ymm0 = (ymm0 & ~(M32 << shift)) | (approximation.captured << shift)
+    if avx is not None:
+        avx = replace(avx, ymmh=(ymm0 >> 128, *avx.ymmh[1:]))
+    return replace(outcome, xmm=(ymm0 & ((1 << 128) - 1), *outcome.xmm[1:]), avx=avx)
 
 
 def main() -> None:

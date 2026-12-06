@@ -710,6 +710,13 @@ class AvxFeature(IntFlag):
     PCLMUL = 1 << 3
 
 
+@dataclass(frozen=True)
+class LaneApproximation:
+    lane: int
+    ideal: float
+    captured: int
+
+
 @dataclass
 class ExecCase:
     name: str
@@ -737,7 +744,7 @@ class ExecCase:
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
     avx_features: AvxFeature = AvxFeature(0)
-    xmm0_approximations: tuple[tuple[float, int], ...] = ()  # ideal, captured per low lane
+    ymm0_approximations: tuple[LaneApproximation, ...] = ()
 
 
 class CaseBuilder:
