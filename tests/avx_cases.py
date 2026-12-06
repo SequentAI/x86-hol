@@ -18,6 +18,8 @@ def avx_cases() -> list[ExecCase]:
     negative_low_dword = 0x80000000
     blend_mask_lo = negative_qword | (negative_low_dword << 64)
     blend_mask_hi = negative_low_dword | (negative_qword << 64)
+    byte_mask = int.from_bytes(bytes((0, 0x80)) * 8, "little")
+    blend_xmm = [*xmm[:11], byte_mask, *xmm[12:]]
 
     def case(name: str, code: str, *, features: AvxFeature = AvxFeature(0),
              page_tail: int = 0, invalid: bool = False, string_lengths: bool = False) -> ExecCase:
@@ -49,7 +51,9 @@ def avx_cases() -> list[ExecCase]:
                 data=bytes(counts)),
         case("vpsllw xmm takes its destination from vvvv", "c5e971f303"),
         case("vpslldq ymm shifts independently in both halves", "c5ed73fb04", features=avx2),
-        case("vpmovsxbq xmm needs just two source bytes", "c4e2792207", page_tail=2),
+        # [RSP+6] reads the last two bytes of the stack page from its initial word.
+        replace(case("vpmovsxbq xmm sign-extends two distinct bytes at the page boundary", "c4e27922442406"),
+                ret_addr=0x2281000000000000, expected_xmm=(0, 0x22FFFFFFFFFFFFFF81)),
         case("vpmovzxbd ymm widens all eight bytes of one XMM", "c4e27d31c3", features=avx2),
         case("vpmovzxbw ymm needs just sixteen source bytes", "c4e27d3007", features=avx2, page_tail=16),
         case("vpshuflw ignores the first source field", "c5fb70c335"),
@@ -58,8 +62,9 @@ def avx_cases() -> list[ExecCase]:
         case("vblendpd ymm consumes two immediate bits in each lane", "c4e36d0dc306"),
         case("vshufpd ymm consumes two immediate bits in each lane", "c5edc6c306"),
         case("vinsertps from m32 ignores the source lane field", "c4e369214701e2"),
-        case("vpblendvb xmm takes the mask register from is4", "c4e3694cc3b7"),
-        case("vpblendvb ymm reads an unaligned memory source", "c4e36d4c4701b0", features=avx2),
+        replace(case("vpblendvb xmm takes mixed mask bits from is4", "c4e3694cc3b7"), xmm=blend_xmm),
+        replace(case("vpblendvb ymm reads an unaligned memory source", "c4e36d4c4701b0", features=avx2),
+                xmm=blend_xmm),
         replace(case("vblendvpd ymm uses the sign bit of each qword", "c4e36d4bc3b0"),
                 xmm=[*xmm[:11], blend_mask_lo, *xmm[12:]],
                 avx=replace(state, ymmh=(*ymmh[:11], blend_mask_hi, *ymmh[12:]))),
@@ -67,7 +72,7 @@ def avx_cases() -> list[ExecCase]:
         case("vpcmpestrm retains explicit length semantics and clears ymmh0", "c4e37960470140", string_lengths=True),
         case("vpcmpestri with W=1 uses full length registers", "c4e3f961c300", string_lengths=True),
         case("vpcmpistri writes ecx and preserves all vector registers", "c4e37963c300"),
-        case("vmovdqa xmm loads from a 16-byte aligned address", "c5f96f07"),
+        case("vmovdqa xmm accepts a 16-byte aligned address at offset 16", "c5f96f4710"),
         case("vmovdqa ymm loads from a 32-byte aligned address", "c5fd6f07"),
         case("vmovaps ymm rejects a 16-byte aligned source", "c5fc284710"),
         case("vmovdqu xmm accepts an unaligned source", "c5fa6f4701"),
@@ -110,6 +115,7 @@ def avx_cases() -> list[ExecCase]:
         case("vblendvpd with W set faults", "c4e3ed4bc3b0", invalid=True),
         case("vmovss memory store with a non-reserved vvvv faults", "c5ea115701", invalid=True),
         case("vpsllw immediate with a memory source faults", "c5e9713703", invalid=True),
+        case("vmovdqa xmm rejects an unaligned source", "c5f96f4701"),
         # LLVM reports DS for the first order and rejects 66-prefixed EAX.
         # Check those sequences against native execution.
         replace(case("DS after FS on MOV", "643e8a0790"),
