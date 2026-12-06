@@ -184,11 +184,11 @@ LOOPS = ["LOOP", "LOOPE", "LOOPNE", "JRCXZ"]
 STRING_OPS = ["MOVS", "CMPS", "STOS", "LODS", "SCAS"]
 KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble", "Adx",
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
-         "PshiftImm", "AesRound", "Pcmpd", "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan",
+         "PshiftImm", "AesRound", "VAesRound", "Pcmpd", "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan",
          "Cmpxchg2", "FlagOp", "Loop"}
 
 # Constructors keyed by a lane size where they have one.
-SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb"}
+SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr"}
 
 HOL_FORMS: dict[str, set[str]] = {
     "MovImm": {"MOV"}, "Mov": {"MOV", "MOVNTI"}, "Movx T": {"MOVSX", "MOVSXD"}, "Movx F": {"MOVZX"},
@@ -250,8 +250,6 @@ HOL_FORMS: dict[str, set[str]] = {
     # Keyed by their lane size.
     "Pinsr S8": {"PINSRB"}, "Pinsr S16": {"PINSRW"}, "Pinsr S32": {"PINSRD"},
     "Pinsr S64": {"PINSRQ", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
-    "VPbinop V128 PXOR": {"VPXOR"}, "VPbinop V256 PXOR": {"VPXOR"},
-    "VPbinopImm V128 PBLENDW": {"VPBLENDW"}, "VPbinopImm V256 PBLENDW": {"VPBLENDW"},
     "Vzeroupper": {"VZEROUPPER"}, "Vzeroall": {"VZEROALL"},
     "Pextr S8": {"PEXTRB"}, "Pextr S16": {"PEXTRW", "PEXTRW_SSE4"},
     "Pextr S32": {"PEXTRD", "MOVD", "MOVSS", "EXTRACTPS"},
@@ -301,6 +299,33 @@ for _p in PIMMS:
     HOL_FORMS[f"PbinopImm {_p}"] = {_p}
 
 
+def vex_classes(classes: set[str]) -> set[str]:
+    return {f"V{iclass.removesuffix('_XMM').removesuffix('_SSE4')}" for iclass in classes}
+
+
+for _v in ("V128", "V256"):
+    for _p in PBINOPS:
+        HOL_FORMS[f"VPbinop {_v} {_p}"] = vex_classes(HOL_FORMS[f"Pbinop {_p}"])
+    for _p in PIMMS:
+        HOL_FORMS[f"VPbinopImm {_v} {_p}"] = {f"V{_p}"}
+    for _sh in ("Srlw", "Srld", "Srlq", "Sraw", "Srad", "Sllw", "Slld", "Sllq", "Srldq", "Slldq"):
+        HOL_FORMS[f"VPshiftImm {_v} {_sh}"] = {f"VP{_sh.upper()}"}
+    for _sz in ("S8", "S32", "S64"):
+        HOL_FORMS[f"VBlendv {_v} {_sz}"] = vex_classes(HOL_FORMS[f"Pblendvb {_sz}"])
+for _sz in ("S8", "S32", "S64"):
+    HOL_FORMS[f"Movmsk {_sz}"] |= vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
+for _op in ("AESENC", "AESENCLAST", "AESDEC", "AESDECLAST"):
+    HOL_FORMS[f"VAesRound {_op}"] = {f"V{_op}"}
+for _key in ("VecLoad", "VecStore", "VecMov", "Ptest", "MovdXmm S32", "MovdXmm S64",
+             "Pinsr S8", "Pinsr S16", "Pinsr S32", "Pinsr S64"):
+    HOL_FORMS[f"V{_key}"] = vex_classes(HOL_FORMS[_key])
+for _sz in ("S8", "S16", "S32", "S64"):
+    HOL_FORMS[f"Pextr {_sz}"] |= vex_classes(HOL_FORMS[f"Pextr {_sz}"])
+for _length, _legacy in (("VImplicit", "NONE"), ("VExplicit32", "S32"), ("VExplicit64", "S64")):
+    for _index in ("T", "F"):
+        HOL_FORMS[f"VPcmpstr {_length} {_index}"] = vex_classes(HOL_FORMS[f"Pcmpstr {_legacy} {_index}"])
+
+
 def hol_key(instruction: str) -> str:
     words = instruction.split()
     if words[0] == "StringOp":  # the width and repeat mode name XED's class
@@ -309,7 +334,7 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:3])
     if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ", "ReadSegBase", "WriteSegBase"):
         return " ".join(words[:2])
-    if words[0] in ("VPbinop", "VPbinopImm"):
+    if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr"):
         return " ".join(words[:3])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")

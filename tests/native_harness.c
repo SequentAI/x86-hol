@@ -36,7 +36,9 @@
 #define XSAVE_MAGIC 0x46505853U
 #define XFEATURE_YMM (1U << 2)
 
-enum vector_mode { LEGACY, AVX, AVX2 };
+enum cpu_feature {
+  AVX = 1U << 0, AVX2 = 1U << 1, AES = 1U << 2, PCLMUL = 1U << 3
+};
 
 struct test_case {
   uint8_t code[PAGE];
@@ -49,7 +51,7 @@ struct test_case {
   uint32_t stack_prot;
   uint8_t xmm[16][16];
   uint32_t mxcsr;
-  uint32_t mode;
+  uint32_t features;
   uint8_t ymmh[16][16];
   uint64_t fs_base;
   uint64_t gs_base;
@@ -61,14 +63,14 @@ struct context {
   uint64_t rip;
   uint8_t ymm[16][32];
   uint32_t mxcsr;
-  uint32_t mode;
+  uint32_t features;
   uint64_t fs_base;
   uint64_t gs_base;
 };
 
 _Static_assert(offsetof(struct context, ymm) == 144 &&
                offsetof(struct context, mxcsr) == 656 &&
-               offsetof(struct context, mode) == 660 &&
+               offsetof(struct context, features) == 660 &&
                offsetof(struct context, fs_base) == 664 &&
                offsetof(struct context, gs_base) == 672, "enter context layout");
 
@@ -199,7 +201,7 @@ static void load_page(uintptr_t base, const uint8_t *bytes, int prot) {
 
 /* XCR0 says whether the OS saves XMM and YMM state; HWCAP2 whether the
    kernel enabled CR4.FSGSBASE for user code. */
-static enum vector_mode print_features(void) {
+static uint32_t print_features(void) {
   unsigned brand[12], a, b, c, d, b7, c7;
   for (unsigned i = 0; i < 3; i++)
     __cpuid(0x80000002 + i, brand[4 * i], brand[4 * i + 1], brand[4 * i + 2], brand[4 * i + 3]);
@@ -212,9 +214,11 @@ static enum vector_mode print_features(void) {
   fprintf(stderr, "CPU features avx %u avx2 %u fma %u f16c %u aes %u vaes %u fsgsbase %u "
           "xcr0 %x hwcap2_fsgsbase %lu\n", c >> 28 & 1, b7 >> 5 & 1, c >> 12 & 1, c >> 29 & 1,
           c >> 25 & 1, c7 >> 9 & 1, b7 & 1, xcr0, fsgsbase);
-  if (!(c >> 28 & 1) || (xcr0 & 6) != 6 || !fsgsbase) return LEGACY;
+  if (!(c >> 28 & 1) || (xcr0 & 6) != 6 || !fsgsbase) return 0;
+  const uint32_t features = AVX | ((b7 >> 5 & 1) ? AVX2 : 0) |
+                           ((c >> 25 & 1) ? AES : 0) | ((c >> 1 & 1) ? PCLMUL : 0);
   __cpuid_count(0xD, 2, a, ymmh_offset, c, d);
-  return b7 >> 5 & 1 ? AVX2 : AVX;
+  return features;
 }
 
 static void print_vectors(const struct _libc_xmmreg regs[16]) {
@@ -228,7 +232,7 @@ int main(void) {
   unsigned eax, ebx, ecx, edx;
   __cpuid(0, eax, ebx, ecx, edx);
   fprintf(stderr, "CPU vendor %.4s%.4s%.4s\n", (char *)&ebx, (char *)&edx, (char *)&ecx);
-  const enum vector_mode available = print_features();
+  const uint32_t available = print_features();
   /* A line per case, so a run that stalls shows the case it stalled on. */
   setvbuf(stdout, NULL, _IOLBF, 0);
   /* Each page is followed by an inaccessible one, as in the model's test
@@ -257,8 +261,12 @@ int main(void) {
                          REG_RSI, REG_RDI, REG_R8,  REG_R9,  REG_R10, REG_R11,
                          REG_R12, REG_R13, REG_R14, REG_R15};
   while (fread(&test, sizeof test, 1, stdin) == 1) {
-    if (test.mode > available) {
-      fprintf(stderr, "case needs %s, XSAVE and user FSGSBASE\n", test.mode == AVX2 ? "AVX2" : "AVX");
+    const uint32_t missing = test.features & ~available;
+    if (missing) {
+      fprintf(stderr, "case requires unavailable features:%s%s%s%s\n",
+              (missing & AVX) ? " AVX with XSAVE and user FSGSBASE" : "",
+              (missing & AVX2) ? " AVX2" : "", (missing & AES) ? " AES" : "",
+              (missing & PCLMUL) ? " PCLMULQDQ" : "");
       return 2;
     }
     load_page(CODE_BASE, test.code, PROT_READ | PROT_EXEC);
@@ -272,18 +280,18 @@ int main(void) {
     context.rflags = 0x202 | (test.rflags & FLAG_MASK);
     context.rip = test.rip;
     context.mxcsr = test.mxcsr;
-    context.mode = test.mode;
+    context.features = test.features;
     context.fs_base = test.fs_base;
     context.gs_base = test.gs_base;
     if (sigsetjmp(resume, 1) == 0) {
-      if (test.mode != LEGACY) {
+      if ((test.features & AVX)) {
         __asm__ volatile ("rdfsbase %0; rdgsbase %1" : "=r"(harness_fs), "=r"(harness_gs));
         avx_active = 1;
       }
       enter(&context);
     }
     avx_active = 0;
-    if (test.mode != LEGACY && !caught_ymmh_valid) {
+    if ((test.features & AVX) && !caught_ymmh_valid) {
       fprintf(stderr, "signal frame has no YMM upper halves\n");
       return 2;
     }
@@ -296,7 +304,7 @@ int main(void) {
         printf(" %llx", (unsigned long long)caught_context.gregs[order[i]]);
       printf(" %llx", (unsigned long long)(caught_context.gregs[REG_EFL] & OUTCOME_MASK));
       print_vectors(caught_xmm);
-      if (test.mode != LEGACY) {
+      if ((test.features & AVX)) {
         print_vectors(caught_ymmh);
         printf(" %llx %llx", (unsigned long long)caught_fs, (unsigned long long)caught_gs);
       }

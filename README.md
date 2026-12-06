@@ -28,10 +28,12 @@ untouched.
 DPPS and DPPD also fault when a selected input or intermediate is NaN.
 The decoder rejects MMX-register forms.
 
-The AVX subset includes VPXOR, VPBLENDW, VZEROUPPER and VZEROALL.
-Legacy SSE leaves the upper YMM halves alone. These VEX.128 register
-writes clear the destination's upper half, and VEX.256 writes both
-halves.
+The AVX subset covers VEX-encoded SSE integer operations, vector moves,
+VEX.128 AES and PCLMULQDQ, VZEROUPPER and VZEROALL. AVX2 packed
+integer operations apply the SSE kernels to each 128-bit lane. Legacy
+SSE preserves the upper YMM halves. VEX.128 register writes clear the
+destination's upper half, and VEX.256 vector writes set both halves.
+Aligned vector loads and stores check the address at the vector width.
 
 FS and GS overrides add the selected base after effective-address
 calculation, including 32-bit truncation. LEA, the implicit stack access,
@@ -98,8 +100,8 @@ generation and replay check the relative error of CPU-dependent RCP
 and RSQRT lanes and render the committed AMD profile for those lanes.
 Native CI compares the rest of each outcome bit-for-bit.
 The separate `--avx` suite records the upper YMM halves and FS/GS bases.
-It requires native x86-64 Linux, AVX and AVX2, XSAVE, and user-mode
-FSGSBASE.
+It requires native x86-64 Linux with AVX, AVX2, AES, PCLMULQDQ, XSAVE
+and user-mode FSGSBASE.
 
 ## Coverage
 

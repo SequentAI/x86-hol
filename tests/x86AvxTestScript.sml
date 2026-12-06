@@ -29,11 +29,11 @@ fun check n =
 val count = numSyntax.int_of_term (rhs (concl avx_case_count_def));
 val () = app check (List.tabulate (count, I));
 
-Theorem vex_trial_scope:
-  execute_with ops cpu u (VPbinop V128 PADDW d v src) len s = Fault Unsupported ∧
-  execute_with ops cpu u (VPbinopImm V256 SHUFPD d v src imm) len s = Fault Unsupported
+Theorem vex_aes_and_pclmul_xmm_only:
+  execute_with ops cpu u (VPbinop V256 AESIMC d v src) len s = Fault Unsupported ∧
+  execute_with ops cpu u (VPbinopImm V256 PCLMULQDQ d v src imm) len s = Fault Unsupported
 Proof
-  simp[execute_with_def]
+  simp[execute_with_def, vex_pbinop_xmm_def, vex_pimm_xmm_def]
 QED
 
 Theorem lea_ignores_segment:

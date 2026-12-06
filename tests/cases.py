@@ -8,6 +8,7 @@ is followed by an inaccessible one. The model's test states in
 x86ExecTestScript.sml use the same layout.
 """
 from dataclasses import dataclass, field
+from enum import IntFlag
 import random
 from typing import Callable
 
@@ -513,9 +514,6 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
     ("pmovmskb with a memory operand (66 0F D7)", "660fd707"),
     ("movq mm, r64 (REX.W 0F 6E without 66)", "480f6ec0"),
-    ("vaesenc (VEX)", "c4e279dcc1"),
-    ("vaeskeygenassist (VEX)", "c4e379dfc101"),
-    ("vpextrq (VEX)", "c4e3f916c001"),
     ("pcmpgtd mmx without 66", "0f66c1"),
     ("pcmpeqd mmx without 66", "0f76c1"),
     ("palignr mmx (0F 3A 0F without 66)", "0f3a0fc104"),
@@ -541,12 +539,17 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("vzeroupper with a 66 prefix", "66c5f877"),
     ("vzeroupper with an F2 prefix", "f2c5f877"),
     ("vzeroupper with an F3 prefix", "f3c5f877"),
+    ("256-bit vptest", "c4e27d17c3"),
+    ("256-bit vmovmskps", "c5fc50c3"),
+    ("256-bit vmovmskpd", "c5fd50c3"),
+    ("256-bit vpmovmskb", "c5fdd7c3"),
 ]}
 
 # Extra LLVM decode cases, including conflicting legacy prefixes where
 # unicorn lets 66 win over F2 or F3.
 DECODED = {name: bytes.fromhex(h) for name, h in [
     ("vzeroupper (C4)", "c4e1f877"),
+    ("vpextrq from xmm0 to rax", "c4e3f916c001"),
     ("roundps (66 0F 3A 08)", "660f3a08c104"),
     ("dpps (66 0F 3A 40)", "660f3a40c1ff"),
     ("pshuflw with 66 before F2", "66f20f70c11b"),
@@ -611,6 +614,7 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
 # proper prefix of one is a decode vector that expects Truncated.
 TRUNCATED = {name: bytes.fromhex(h) for name, h in [
     ("rdfsbase with extended register", "f3490faec0"),
+    ("vpshufb ymm with a map-2 VEX prefix", "c4e26d00c3"),
     ("pblendvb with high registers", "66450f3810f9"),
     ("pblendvb with SIB and disp32", "66470f3810bc8c00010000"),
     ("blendvpd with extended registers", "66450f3815c1"),
@@ -695,6 +699,13 @@ class AvxState:
     gs_base: int = 0
 
 
+class AvxFeature(IntFlag):
+    AVX = 1 << 0
+    AVX2 = 1 << 1
+    AES = 1 << 2
+    PCLMUL = 1 << 3
+
+
 @dataclass
 class ExecCase:
     name: str
@@ -720,7 +731,7 @@ class ExecCase:
     expected_data: tuple[int, bytes] | None = None  # DATA_BASE offset, bytes
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
-    needs_avx2: bool = False
+    avx_features: AvxFeature = AvxFeature(0)
     xmm0_approximations: tuple[tuple[float, int], ...] = ()  # ideal, captured per low lane
 
 
