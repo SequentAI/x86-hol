@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 
 from cases import (CODE_BASE, DATA_BASE, DATA_SIZE, ENTRY, M32, MXCSR_RESET, OUTCOME_MASK, STACK_BASE,
-                   STACK_TOP, STACK_WINDOW, AvxState, ExecCase, exec_cases)
+                   STACK_TOP, STACK_WINDOW, AvxFeature, AvxState, ExecCase, exec_cases)
 from avx_cases import avx_cases
 from fp_cases import fp_cases
 
@@ -106,9 +106,9 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
             payload += struct.pack("<QQII", case.flags, case.entry, prot(case.data_prot),
                                    prot(case.stack_prot))
             payload += b"".join(x.to_bytes(16, "little") for x in case.xmm)
-            mode = (2 if case.needs_avx2 else 1) if case.avx else 0
+            features = case.avx_features | AvxFeature.AVX if case.avx else 0
             avx = case.avx or AvxState()
-            payload += struct.pack("<II", case.mxcsr, mode)
+            payload += struct.pack("<II", case.mxcsr, features)
             payload += b"".join(x.to_bytes(16, "little") for x in avx.ymmh)
             payload += struct.pack("<QQ", avx.fs_base, avx.gs_base)
         try:
