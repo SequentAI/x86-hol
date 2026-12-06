@@ -322,6 +322,33 @@ Proof
   simp[abstract_state_def]
 QED
 
+Triviality abstract_write_vfp:
+  write_vfp functional_storage vl d lo hi raised len (abstract_state s) =
+    abstract_state (write_vfp finite_storage vl d lo hi raised len s)
+Proof
+  Cases_on `vl` >>
+  simp[write_vfp_def, write_vex_vec_def, abstract_reads, abstract_updates, abstract_mxcsr]
+QED
+
+Triviality abstract_execute_vfp:
+  execute_vfp functional_storage layout op d v src len (abstract_state s) =
+    abstract_result (execute_vfp finite_storage layout op d v src len s)
+Proof
+  Cases_on `layout` >>
+  simp[execute_vfp_def, abstract_read_vex_vec, abstract_reads, abstract_mxcsr] >>
+  rpt ((pairarg_tac ORELSE CASE_TAC) >>
+       gvs[abstract_result_def, abstract_write_vfp])
+QED
+
+Triviality abstract_execute_vfp_convert:
+  execute_vfp_convert functional_storage vl op d src len (abstract_state s) =
+    abstract_result (execute_vfp_convert finite_storage vl op d src len s)
+Proof
+  simp[execute_vfp_convert_def, abstract_read_vex_vec, abstract_mxcsr] >>
+  rpt ((pairarg_tac ORELSE CASE_TAC) >>
+       gvs[abstract_result_def, abstract_write_vfp])
+QED
+
 Triviality abstract_execute_fp_arithmetic:
   execute_fp_arithmetic functional_storage fmt op d src len (abstract_state s) =
   abstract_result (execute_fp_arithmetic finite_storage fmt op d src len s)
@@ -382,6 +409,7 @@ Proof
   (ALL_TAC >-
    (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
+         abstract_execute_vfp, abstract_execute_vfp_convert, abstract_write_vfp, abstract_mxcsr,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
          abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, write_vex_vec_def,
          abstract_maskmov, abstract_segment_base,
@@ -392,10 +420,12 @@ Proof
          Q.ISPEC `abstract_result` COND_RAND] >>
     rpt (CASE_TAC >>
          asm_simp_tac bool_ss
-           [abstract_result_def, abstract_updates, abstract_reads, case_abstract_result]) >>
+           [abstract_result_def, abstract_updates, abstract_reads, case_abstract_result,
+            abstract_write_vfp, abstract_mxcsr]) >>
     rpt (pairarg_tac >> gvs[]) >>
     rw[pcmpstr_result_def, write_vex_vec_def, abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
-       next_rip_def, abstract_reads, abstract_write_sized, abstract_push] >>
+       next_rip_def, abstract_reads, abstract_write_sized, abstract_push,
+       abstract_write_vfp, abstract_mxcsr] >>
     gvs[case_abstract_result] >> rpt CASE_TAC >>
     gvs[abstract_result_def, abstract_write_operand, abstract_next_rip, abstract_access_ok] >>
     simp[abstract_state_def, abstract_zero_vec_regs]))
@@ -567,6 +597,19 @@ Definition cv_execute_fp_arithmetic_def:
     execute_fp_arithmetic finite_storage fmt op d src len s
 End
 
+Definition cv_write_vfp_def:
+  cv_write_vfp vl d lo hi raised len s = write_vfp finite_storage vl d lo hi raised len s
+End
+
+Definition cv_execute_vfp_def:
+  cv_execute_vfp layout op d v src len s =
+    execute_vfp finite_storage layout op d v src len s
+End
+
+Definition cv_execute_vfp_convert_def:
+  cv_execute_vfp_convert vl op d src len s = execute_vfp_convert finite_storage vl op d src len s
+End
+
 Definition cv_fp_approx_lane_def:
   cv_fp_approx_lane c op a = fp_approx_lane (abstract_cpu c) op a
 End
@@ -625,6 +668,7 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_read_operand_def,
                cv_write_operand_def, cv_write_sized_def, cv_push_def, cv_enter_frames_eq,
                cv_string_step_def, cv_execute_fp_arithmetic_def, cv_fp_approx_lane_def,
+               cv_write_vfp_def, cv_execute_vfp_def, cv_execute_vfp_convert_def,
                cv_fp_approx_result_def, cv_execute_def, step_cv_def];
 
 Triviality finite_storage_apply:
@@ -738,7 +782,8 @@ val () = cv_auto_trans
       fp64_to_float_def, float_component_equality, word_L_def, word_T_def,
       INT_MIN_def, UINT_MAX_def, LET_THM] fp_operands_def);
 
-val () = app cv_auto_trans [fp_relation_def, fp_lane_def, fp_lanes_def, fp_masked_def];
+val () = app cv_auto_trans
+  [fp_relation_def, fp_cmp_signalling_def, fp_lane_def, fp_lanes_def, fp_masked_def];
 val () = app (cv_auto_trans o SIMP_RULE (srw_ss()) [fp_daz_def, word_L_def, INT_MIN_def])
              [sd_daz_def, ss_daz_def];
 val () = app cv_auto_trans
@@ -749,7 +794,9 @@ val () = app cv_auto_trans
    fp_round_lane_def, fp_vector_size_def, fp_vector_lane_def, fp_vector_lanes_def,
    fp_dot_mul_def, fp_dot_pair_def, fp_dot_mask_def, fp_dot_def, fp_vector_result_def,
    fp_convert_bytes_def, fp_widen_def, fp_narrow_def, fp_convert_lane_def,
-   fp_convert_lanes_def, fp_convert_result_def];
+   fp_convert_lanes_def, fp_convert_result_def,
+   vfp_layout_def, vfp_dot_layout_def, vfp_horizontal_op_def, vfp_approx_layout_def,
+   vfp_lane_result_def, vfp_convert_widens_def, vfp_convert_narrows_def, vfp_convert_half_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def];
 val () = app translate_specialised
@@ -764,4 +811,5 @@ val () = app translate_specialised
 val () = translate cv_enter_frames_def;
 val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,
+   write_vfp_def, execute_vfp_def, execute_vfp_convert_def,
    execute_with_def, step_with_def];
