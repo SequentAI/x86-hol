@@ -310,7 +310,8 @@ for _v in ("V128", "V256"):
         HOL_FORMS[f"VPshiftImm {_v} {_sh}"] = {f"VP{_sh.upper()}"}
     for _sz in ("S8", "S32", "S64"):
         HOL_FORMS[f"VBlendv {_v} {_sz}"] = vex_classes(HOL_FORMS[f"Pblendvb {_sz}"])
-        HOL_FORMS[f"VMovmsk {_v} {_sz}"] = vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
+for _sz in ("S8", "S32", "S64"):
+    HOL_FORMS[f"Movmsk {_sz}"] |= vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
 for _op in ("AESENC", "AESENCLAST", "AESDEC", "AESDECLAST"):
     HOL_FORMS[f"VAesRound {_op}"] = {f"V{_op}"}
 for _key in ("VecLoad", "VecStore", "VecMov", "Ptest", "MovdXmm S32", "MovdXmm S64",
@@ -331,7 +332,7 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:3])
     if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ"):
         return " ".join(words[:2])
-    if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VMovmsk", "VPcmpstr"):
+    if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr"):
         return " ".join(words[:3])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")

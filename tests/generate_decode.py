@@ -294,7 +294,7 @@ def vex_moves(d: Disassembled, m: str, vl: str) -> str | None:
         return f"Pextr S32 {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
     if m in ("pmovmskb", "movmskps", "movmskpd"):
         size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
-        return f"VMovmsk {vl} {size} {reg(ops[1])} {vector_reg(ops[0])}w"
+        return f"Movmsk {size} {reg(ops[1])} {vector_reg(ops[0])}w"
     return vex_scalar_move(d, m)
 
 
@@ -314,7 +314,7 @@ def vex_instruction(d: Disassembled) -> str:
         index = flag(m.rstrip("q").endswith("i"))
         return f"VPcmpstr {lsz} {index} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
     if m == "ptest":
-        return f"VPtest {vl} {vector_reg(ops[1])}w {vector_source(ops[0])}"
+        return f"VPtest {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
         return f"VAesRound {m.upper()} {vector_reg(ops[2])}w {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m in PIMMS:

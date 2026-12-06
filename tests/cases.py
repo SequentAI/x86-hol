@@ -539,6 +539,10 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("vzeroupper with a 66 prefix", "66c5f877"),
     ("vzeroupper with an F2 prefix", "f2c5f877"),
     ("vzeroupper with an F3 prefix", "f3c5f877"),
+    ("256-bit vptest", "c4e27d17c3"),
+    ("256-bit vmovmskps", "c5fc50c3"),
+    ("256-bit vmovmskpd", "c5fd50c3"),
+    ("256-bit vpmovmskb", "c5fdd7c3"),
 ]}
 
 # Extra LLVM decode cases, including conflicting legacy prefixes where

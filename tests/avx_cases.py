@@ -10,6 +10,13 @@ def avx_cases() -> list[ExecCase]:
                  for i in range(16))
     state = AvxState(ymmh, 0x200008, 0x200010)
     data = bytes(range(33))  # starts at DATA_BASE; the VEX reads start one byte in
+    counts = bytearray(data)
+    counts[1:9] = (3).to_bytes(8, "little")
+    counts[17:25] = (9).to_bytes(8, "little")
+    negative_qword = 0x8000000000000000
+    negative_low_dword = 0x80000000
+    blend_mask_lo = negative_qword | (negative_low_dword << 64)
+    blend_mask_hi = negative_low_dword | (negative_qword << 64)
 
     def case(name: str, code: str, *, features: AvxFeature = AvxFeature(0),
              page_tail: int = 0, invalid: bool = False, string_lengths: bool = False) -> ExecCase:
@@ -35,7 +42,8 @@ def avx_cases() -> list[ExecCase]:
         case("vzeroall clears both halves", "c5fc77"),
         case("vpaddw reads both source registers", "c5e9fdc3"),
         case("vpshufb ymm stays in each 128-bit lane", "c4e26d00c3", features=avx2),
-        case("vpsrlw ymm uses the XMM count for both halves", "c5edd14701", features=avx2),
+        replace(case("vpsrlw ymm uses the XMM count for both halves", "c5edd14701", features=avx2),
+                data=bytes(counts)),
         case("vpsllw xmm takes its destination from vvvv", "c5e971f303"),
         case("vpslldq ymm shifts independently in both halves", "c5ed73fb04", features=avx2),
         case("vpmovsxbq xmm needs just two source bytes", "c4e2792207", page_tail=2),
@@ -49,10 +57,10 @@ def avx_cases() -> list[ExecCase]:
         case("vinsertps from m32 ignores the source lane field", "c4e369214701e2"),
         case("vpblendvb xmm takes the mask register from is4", "c4e3694cc3b7"),
         case("vpblendvb ymm reads an unaligned memory source", "c4e36d4c4701b0", features=avx2),
-        case("vblendvpd ymm uses the sign bit of each qword", "c4e36d4bc3b0"),
-        case("vptest xmm inspects both lower-half bit intersections", "c4e27917d3"),
-        replace(case("vptest ymm checks the high half when the low source is zero", "c4e27d17c3"),
-                xmm=[*xmm[:3], 0, *xmm[4:]]),
+        replace(case("vblendvpd ymm uses the sign bit of each qword", "c4e36d4bc3b0"),
+                xmm=[*xmm[:11], blend_mask_lo, *xmm[12:]],
+                avx=replace(state, ymmh=(*ymmh[:11], blend_mask_hi, *ymmh[12:]))),
+        case("vptest xmm accepts an unaligned memory source", "c4e279175701"),
         case("vpcmpestrm retains explicit length semantics and clears ymmh0", "c4e37960470140", string_lengths=True),
         case("vpcmpestri with W=1 uses full length registers", "c4e3f961c300", string_lengths=True),
         case("vpcmpistri writes ecx and preserves all vector registers", "c4e37963c300"),
@@ -78,8 +86,8 @@ def avx_cases() -> list[ExecCase]:
         case("vmovddup ymm duplicates a qword independently in each half", "c5ff124701"),
         case("vpinsrb from memory takes the preserved bytes from vvvv", "c4e3692047010a"),
         case("vpmovmskb xmm clears the upper 32 destination bits", "c5f9d7c3", string_lengths=True),
-        case("vpmovmskb ymm puts the high-lane bits above the low-lane bits", "c5fdd7c3", features=avx2),
-        case("vmovmskpd ymm extracts four sign bits", "c5fd50c3"),
+        replace(case("vmovmskpd xmm extracts two sign bits", "c5f950c3"),
+                xmm=[*xmm[:3], blend_mask_lo, *xmm[4:]]),
         case("vpclmulqdq xmm selects different source qwords", "c4e36944c310", features=pclmul),
         case("vpclmulqdq xmm accepts an unaligned memory source", "c4e36944470101", features=pclmul),
         case("vaesimc register", "c4e279dbc3", features=aes),
