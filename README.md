@@ -31,7 +31,13 @@ The decoder rejects MMX-register forms.
 The AVX subset includes VPXOR, VPBLENDW, VZEROUPPER and VZEROALL.
 Legacy SSE leaves the upper YMM halves alone. These VEX.128 register
 writes clear the destination's upper half, and VEX.256 writes both
-halves. The decoder does not yet accept FS or GS overrides.
+halves.
+
+FS and GS overrides add the selected base after effective-address
+calculation, including 32-bit truncation. LEA, the implicit stack access,
+and ES string destinations retain their unsegmented addresses.
+RDFSBASE, RDGSBASE, WRFSBASE, and WRGSBASE assume CR4.FSGSBASE is enabled.
+REX.W selects the 64-bit forms. Base writes use 48-bit canonicality.
 
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, 16-bit BSWAP, and the
