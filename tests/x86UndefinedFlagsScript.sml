@@ -351,7 +351,7 @@ Theorem vector_flags_unchanged:
    execute_with ops cpu u (Pextr sz dst x imm) len s = Next t ∨
    execute_with ops cpu u (MovdXmm sz x src) len s = Next t ∨
    execute_with ops cpu u (Movmsk msz r x) len s = Next t ∨
-   execute_with ops cpu u (Maskmov a32 x m) len s = Next t) ⇒ t.flags = s.flags
+   execute_with ops cpu u (Maskmov a32 seg x m) len s = Next t) ⇒ t.flags = s.flags
 Proof
   (* One step per instruction, so each gets its own tactic time budget. *)
   rpt strip_tac

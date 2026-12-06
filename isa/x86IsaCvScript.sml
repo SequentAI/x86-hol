@@ -122,6 +122,8 @@ Triviality abstract_updates:
   (abstract_state s with rip := p) = abstract_state (s with rip := p) ∧
   (abstract_state s with flags := f) = abstract_state (s with flags := f) ∧
   (abstract_state s with df := d) = abstract_state (s with df := d) ∧
+  (abstract_state s with fs_base := v) = abstract_state (s with fs_base := v) ∧
+  (abstract_state s with gs_base := v) = abstract_state (s with gs_base := v) ∧
   write_reg functional_storage r v (abstract_state s) =
     abstract_state (write_reg finite_storage r v s) ∧
   write_xmm functional_storage x w (abstract_state s) =
@@ -281,12 +283,19 @@ Proof
   simp[abstract_result_def]
 QED
 
+Triviality abstract_segment_base:
+  segment_base seg (abstract_state s) = segment_base seg s
+Proof
+  Cases_on `seg` >> simp[segment_base_def] >>
+  Cases_on `x` >> simp[segment_base_def, abstract_reads]
+QED
+
 Triviality abstract_string_step:
-  string_step functional_storage u op sz a32 (abstract_state s) =
-    abstract_result (string_step finite_storage u op sz a32 s)
+  string_step functional_storage u op sz a32 seg (abstract_state s) =
+    abstract_result (string_step finite_storage u op sz a32 seg s)
 Proof
   Cases_on `op` >>
-  simp[string_step_def, abstract_reads, abstract_load, abstract_store] >>
+  simp[string_step_def, abstract_reads, abstract_segment_base, abstract_load, abstract_store] >>
   rpt CASE_TAC >>
   gvs[abstract_result_def, abstract_updates, abstract_write_sized, abstract_reads]
 QED
@@ -367,7 +376,7 @@ Proof
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
          abstract_read_vec, abstract_read_vex_vec, write_vex_vec_def,
-         abstract_maskmov,
+         abstract_maskmov, abstract_segment_base,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
          abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
          abstract_next_rip, abstract_result_def, case_abstract_result,
@@ -542,7 +551,7 @@ Proof
 QED
 
 Definition cv_string_step_def:
-  cv_string_step u op sz a32 s = string_step finite_storage u op sz a32 s
+  cv_string_step u op sz a32 seg s = string_step finite_storage u op sz a32 seg s
 End
 
 Definition cv_execute_fp_arithmetic_def:
@@ -723,7 +732,7 @@ val () = app translate_specialised
   [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def, read_ymmh_def, write_ymmh_def,
    write_vex_vec_def];
 val () = translate cv_zero_vec_regs_def;
-val () = translate address_offset_def;
+val () = app translate [address_offset_def, add_address_disp_def, segment_base_def];
 val () = translate cv_address_of_def;
 val () = app translate_specialised
   [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, read_vex_vec_def, maskmov_def, write_sized_def,
