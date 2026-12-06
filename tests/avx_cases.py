@@ -1,4 +1,6 @@
 """Native-only AVX cases. Every register starts with distinct lower and upper halves."""
+from dataclasses import replace
+
 from cases import CF, DATA_BASE, OF, RAX, RDI, RDX, RSP, STACK_TOP, ZF, AvxFeature, AvxState, ExecCase
 
 
@@ -49,7 +51,8 @@ def avx_cases() -> list[ExecCase]:
         case("vpblendvb ymm reads an unaligned memory source", "c4e36d4c4701b0", features=avx2),
         case("vblendvpd ymm uses the sign bit of each qword", "c4e36d4bc3b0"),
         case("vptest xmm inspects both lower-half bit intersections", "c4e27917d3"),
-        case("vptest ymm includes the high half in the flag calculation", "c4e27d17c3"),
+        replace(case("vptest ymm checks the high half when the low source is zero", "c4e27d17c3"),
+                xmm=[*xmm[:3], 0, *xmm[4:]]),
         case("vpcmpestrm retains explicit length semantics and clears ymmh0", "c4e37960470140", string_lengths=True),
         case("vpcmpestri with W=1 uses full length registers", "c4e3f961c300", string_lengths=True),
         case("vpcmpistri writes ecx and preserves all vector registers", "c4e37963c300"),

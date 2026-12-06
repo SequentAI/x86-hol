@@ -13248,7 +13248,7 @@ Definition decode_cases_def:
     (* vptest xmm inspects both lower-half bit intersections: vptest %xmm3,%xmm2 *)
     ([0xc4w; 0xe2w; 0x79w; 0x17w; 0xd3w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Decoded (VPtest V128 2w (RmReg 3w)) 5);
-    (* vptest ymm includes the high half in the flag calculation: vptest %ymm3,%ymm0 *)
+    (* vptest ymm checks the high half when the low source is zero: vptest %ymm3,%ymm0 *)
     ([0xc4w; 0xe2w; 0x7dw; 0x17w; 0xc3w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Decoded (VPtest V256 0w (RmReg 3w)) 5);
     (* vpcmpestrm retains explicit length semantics and clears ymmh0: vpcmpestrm $0x40,0x1(%rdi),%xmm0 *)
