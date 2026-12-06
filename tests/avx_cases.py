@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from cases import (AF, CF, DATA_BASE, OF, PF, RAX, RBX, RDI, RDX, RSI, RSP, SF, STACK_TOP, ZF,
-                   AvxFeature, AvxState, ExecCase)
+                   AvxFeature, AvxState, ExecCase, lanes32, lanes64)
 
 
 def avx_cases() -> list[ExecCase]:
@@ -135,7 +135,88 @@ def avx_cases() -> list[ExecCase]:
         replace(case("DS before FS on MOV", "3e648a07"), avx=fs_offset, expected_reg=(RAX, 8)),
         replace(case("66-prefixed RDFSBASE writes EAX", "66f30faec090"),
                 avx=fs_read, single=False, expected_reg=(RAX, 0xFEDCBA98)),
-    ] + segment_cases()
+    ] + segment_cases() + lane_cases(xmm, state, data)
+
+
+def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
+    regs = [0] * 16
+    regs[RSP], regs[RDI] = STACK_TOP, DATA_BASE
+    avx2 = AvxFeature.AVX2
+
+    def case(name: str, code: str, *, features: AvxFeature = avx2) -> ExecCase:
+        return ExecCase(name, bytes.fromhex(code), regs, CF | ZF | OF | PF | AF | SF,
+                        data=data, xmm=xmm, avx=state, avx_features=features)
+
+    indices = [xmm[0], lanes32([7, 4, 0, 2]), *xmm[2:]]
+    indices_hi = replace(state, ymmh=(state.ymmh[0], lanes32([2, 1, 6, 3]), *state.ymmh[2:]))
+    pd_control = [*xmm[:2], lanes64([1, 2]), *xmm[3:]]
+    pd_control_hi = replace(state, ymmh=(*state.ymmh[:2], lanes64([2, 1]), *state.ymmh[3:]))
+    shift_data = lanes32([0x80000001, 0x7fffffff, 0xfffffff0, 0x11223344])
+    shift_counts = lanes32([1, 33, 2, 0])
+    shifts = [xmm[0], shift_data, shift_counts, *xmm[3:]]
+    shifts_hi = replace(state, ymmh=(state.ymmh[0], shift_data, lanes32([32, 4, 0, 7]), *state.ymmh[3:]))
+    count_data = b"\x00" + (8).to_bytes(8, "little") + (64).to_bytes(8, "little") + data[17:]
+    test_ps = [xmm[0], 0x7fffffff, 0x7fffffff, *xmm[3:]]
+    test_ps_hi = replace(state, ymmh=(state.ymmh[0], 1 << 31, (1 << 31) | (1 << 63), *state.ymmh[3:]))
+    test_pd = [xmm[0], 1 << 31, 1 << 63, *xmm[3:]]
+    mask = [xmm[0], (1 << 31) | (1 << 127), *xmm[2:]]
+    mask_hi = replace(state, ymmh=(state.ymmh[0], (1 << 63) | (1 << 95), *state.ymmh[2:]))
+    avx = AvxFeature.AVX
+    return [
+        case("vperm2f128 selects a high half and zeros the low half", "c4e37506c218", features=avx),
+        case("vperm2i128 crosses the source halves and zeros the high half", "c4e37546c293"),
+        replace(case("vpermd indexes all eight dwords", "c4e27536c2"), xmm=indices, avx=indices_hi),
+        replace(case("vpermps reads all 32 bytes of an unaligned source", "c4e275164701"),
+                xmm=indices, avx=indices_hi),
+        case("vpermq reverses all four qwords", "c4e3fd00c21b"),
+        case("vpermpd selects across unaligned memory halves", "c4e3fd01470127"),
+        case("vpermilps immediate applies the same controls to both halves", "c4e37d04c21b", features=avx),
+        case("vpermilpd immediate uses different high-half controls", "c4e37d05c206", features=avx),
+        replace(case("vpermilps variable stays within each half", "c4e2750cc2", features=avx),
+                xmm=[*xmm[:2], lanes32([3, 0, 2, 1]), *xmm[3:]],
+                avx=replace(state, ymmh=(*state.ymmh[:2], lanes32([1, 3, 0, 2]), *state.ymmh[3:]))),
+        replace(case("vpermilpd variable uses bit one of each qword", "c4e2750dc2", features=avx),
+                xmm=pd_control, avx=pd_control_hi),
+        case("vbroadcastss reads one dword from unaligned memory", "c4e279184701", features=avx),
+        case("vbroadcastss takes the low dword of an XMM source", "c4e27d18c2"),
+        case("vbroadcastsd takes the low qword of an XMM source", "c4e27d19c2"),
+        case("vbroadcastf128 duplicates an unaligned 16-byte source", "c4e27d1a4701", features=avx),
+        case("vbroadcasti128 duplicates sixteen bytes", "c4e27d5a4701"),
+        case("vpbroadcastb uses only the low source byte", "c4e27d78c2"),
+        case("vpbroadcastw reads a word from unaligned memory", "c4e279794701"),
+        case("vpbroadcastd writes both destination halves", "c4e27d58c2"),
+        case("vpbroadcastq writes a clean upper half in its XMM form", "c4e27959c2"),
+        case("vinsertf128 replaces the upper half", "c4e37518c281", features=avx),
+        case("vinserti128 replaces the low half from memory", "c4e37538470180"),
+        case("vextractf128 selects the upper half and clears the destination upper half", "c4e37d19c881",
+             features=avx),
+        case("vextracti128 stores exactly the selected half", "c4e37d394f0101"),
+        replace(case("vpsllvd uses unsigned per-dword counts in both halves", "c4e27547c2"),
+                xmm=shifts, avx=shifts_hi),
+        replace(case("vpsllvq reads two different qword counts", "c4e2f1474701"), data=count_data),
+        replace(case("vpsrlvd shifts negative-looking dwords logically", "c4e27145c2"), xmm=shifts),
+        replace(case("vpsrlvq uses the unmasked qword count", "c4e2f545c2"),
+                xmm=[*xmm[:2], lanes64([8, 64]), *xmm[3:]],
+                avx=replace(state, ymmh=(*state.ymmh[:2], lanes64([4, 65]), *state.ymmh[3:]))),
+        replace(case("vpsravd copies the sign on large counts", "c4e27546c2"), xmm=shifts, avx=shifts_hi),
+        case("vpblendd uses different immediate bits in each half", "c4e37502c2a5"),
+        replace(case("vtestps uses the upper sign bits", "c4e27d0eca", features=avx),
+                xmm=test_ps, avx=test_ps_hi),
+        replace(case("vtestpd ignores dword signs and distinguishes CF and ZF", "c4e2790fca", features=avx),
+                xmm=test_pd),
+        replace(case("vmaskmovps load clears unselected dwords", "c4e2712c4701", features=avx), xmm=mask),
+        replace(case("vmaskmovps store preserves unselected dwords in both halves", "c4e2752e5701",
+                     features=avx), xmm=mask, avx=mask_hi),
+        replace(case("vmaskmovpd load selects the qword sign bits", "c4e2752d4701", features=avx),
+                xmm=mask, avx=mask_hi),
+        replace(case("vmaskmovpd store leaves a qword with only its low dword sign set", "c4e2712f5701",
+                     features=avx), xmm=mask),
+        replace(case("vpmaskmovd load checks the upper mask independently", "c4e2758c4701"),
+                xmm=mask, avx=mask_hi),
+        replace(case("vpmaskmovd store leaves zero-mask dwords untouched", "c4e2718e5701"), xmm=mask),
+        replace(case("vpmaskmovq load clears unselected qwords", "c4e2f18c4701"), xmm=mask),
+        replace(case("vpmaskmovq store masks both halves", "c4e2f58e5701"), xmm=mask, avx=mask_hi),
+    ]
 
 
 def segment_cases() -> list[ExecCase]:

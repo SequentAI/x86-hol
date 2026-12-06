@@ -303,6 +303,45 @@ def vex_moves(d: Disassembled, m: str, vl: str) -> str | None:
     return vex_scalar_move(d, m)
 
 
+def vex_lanes(m: str, ops: list[str], vl: str) -> str | None:
+    if m in ("maskmovps", "maskmovpd", "pmaskmovd", "pmaskmovq"):
+        width = "MaskD" if m in ("maskmovps", "pmaskmovd") else "MaskQ"
+        mask = f"{vector_reg(ops[1])}w"
+        if is_memory(ops[2]):
+            return f"VMaskStore {vl} {width} {memory(ops[2])} {mask} {vector_reg(ops[0])}w"
+        return f"VMaskLoad {vl} {width} {vector_reg(ops[2])}w {mask} {memory(ops[0])}"
+    if m in ("broadcastf128", "broadcasti128"):
+        return f"VBroadcast128 {vector_reg(ops[1])}w {memory(ops[0])}"
+    if m in ("broadcastss", "broadcastsd", "pbroadcastb", "pbroadcastw", "pbroadcastd", "pbroadcastq"):
+        width = "D" if m == "broadcastss" else "Q" if m == "broadcastsd" else m[-1].upper()
+        return f"VBroadcast {vl} Broadcast{width} {vector_reg(ops[1])}w {vector_source(ops[0])}"
+    if m in ("extractf128", "extracti128"):
+        return f"VExtract128 {vector_source(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
+    if m in ("perm2f128", "perm2i128", "insertf128", "inserti128", "pblendd"):
+        head = ("VPerm2" if m.startswith("perm") else f"VPblendd {vl}" if m == "pblendd" else "VInsert128")
+        imm, src, vvvv, dst = ops
+        return f"{head} {vector_reg(dst)}w {vector_reg(vvvv)}w {vector_source(src)} 0x{number(imm):x}w"
+    if m in ("permq", "permpd"):
+        return f"VPerm64 {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
+    if m in ("permilps", "permilpd") and ops[0].startswith("$"):
+        width = "PermilD" if m.endswith("ps") else "PermilQ"
+        return f"VPermilImm {vl} {width} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
+    if m in ("testps", "testpd"):
+        width = "TestD" if m == "testps" else "TestQ"
+        return f"VTest {vl} {width} {vector_reg(ops[1])}w {vector_source(ops[0])}"
+    if m in ("permd", "permps"):
+        head = "VPerm32"
+    elif m in ("permilps", "permilpd"):
+        head = f"VPermil {vl} Permil{'D' if m == 'permilps' else 'Q'}"
+    elif m in ("psllvd", "psllvq", "psrlvd", "psrlvq", "psravd"):
+        shift = {"psllvd": "ShlvD", "psllvq": "ShlvQ", "psrlvd": "ShrvD", "psrlvq": "ShrvQ", "psravd": "SarvD"}
+        head = f"VShiftVar {vl} {shift[m]}"
+    else:
+        return None
+    src, vvvv, dst = ops
+    return f"{head} {vector_reg(dst)}w {vector_reg(vvvv)}w {vector_source(src)}"
+
+
 def vex_instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic.removeprefix("v"), d.operands
     if m in ("zeroupper", "zeroall"):
@@ -310,6 +349,8 @@ def vex_instruction(d: Disassembled) -> str:
     vl = "V256" if any(op.startswith("%ymm") for op in ops) else "V128"
     if move := vex_moves(d, m, vl):
         return move
+    if lanes := vex_lanes(m, ops, vl):
+        return lanes
     if m in BLENDV:
         mask, src, vvvv, dest = ops
         return (f"VBlendv {vl} {BLENDV[m]} {vector_reg(dest)}w {vector_reg(vvvv)}w "

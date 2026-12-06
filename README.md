@@ -29,11 +29,19 @@ DPPS and DPPD also fault when a selected input or intermediate is NaN.
 The decoder rejects MMX-register forms.
 
 The AVX subset covers VEX-encoded SSE integer operations, vector moves,
-VEX.128 AES and PCLMULQDQ, VZEROUPPER and VZEROALL. AVX2 packed
-integer operations apply the SSE kernels to each 128-bit lane. Legacy
-SSE preserves the upper YMM halves. VEX.128 register writes clear the
-destination's upper half, and VEX.256 vector writes set both halves.
-Aligned vector loads and stores check the address at the vector width.
+permutes, broadcasts, 128-bit insertion and extraction, variable lane
+shifts, VPBLENDD, VTESTPS/PD, masked moves, VEX.128 AES and PCLMULQDQ,
+VZEROUPPER and VZEROALL. Legacy SSE preserves the upper YMM halves.
+VEX.128 register writes clear the destination's upper half, and VEX.256
+vector writes set both halves. Aligned vector moves check the address at
+the vector width.
+
+VMASKMOVPS/PD and VPMASKMOVD/Q require readable permissions across the
+whole memory operand. Stores also require writable permissions and
+preserve the unselected lanes. This models the faults permitted by
+AMD's architecture manual. An access that crosses into a protected
+page can fault in the model even when the mask would let it complete
+on Intel hardware.
 
 FS and GS overrides add the selected base after effective-address
 calculation, including 32-bit truncation. LEA, the implicit stack access,

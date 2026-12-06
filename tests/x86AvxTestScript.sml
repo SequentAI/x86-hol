@@ -29,6 +29,19 @@ fun check n =
 val count = numSyntax.int_of_term (rhs (concl avx_case_count_def));
 val () = app check (List.tabulate (count, I));
 
+Theorem masked_moves_require_full_operand_access:
+  step_cv CpuFault (word_flags 0w)
+    (test_state [0xC4w; 0xE2w; 0x71w; 0x2Cw; 0x07w]
+       (0x100100w, REPLICATE 7 0w ++ [0x200FF8w], [0w; 0x80000000w],
+        0w, [], 0w, perm T T F, perm T T F)) = Fault Load ∧
+  step_cv CpuFault (word_flags 0w)
+    (test_state [0xC4w; 0xE2w; 0xF5w; 0x8Ew; 0x07w]
+       (0x100100w, REPLICATE 7 0w ++ [0x200FF8w], [0w; 0x8000000000000000w],
+        0w, [], 0w, perm T T F, perm T T F)) = Fault Store
+Proof
+  CONV_TAC cv_eval
+QED
+
 Theorem vex_aes_and_pclmul_xmm_only:
   execute_with ops cpu u (VPbinop V256 AESIMC d v src) len s = Fault Unsupported ∧
   execute_with ops cpu u (VPbinopImm V256 PCLMULQDQ d v src imm) len s = Fault Unsupported

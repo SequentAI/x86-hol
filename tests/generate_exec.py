@@ -151,7 +151,7 @@ class MaskedPageProbe:
             raise SystemExit(f"{self.case.name}: unexpected stack word")
         if self.case.expected_xmm is not None:
             _, expected = self.case.expected_xmm
-            if outcome.xmm[0] != expected or outcome.avx.ymmh[0] != 0:
+            if outcome.xmm[0] != expected or outcome.avx is None or outcome.avx.ymmh[0] != 0:
                 raise SystemExit(f"{self.case.name}: unexpected destination vector")
 
 
@@ -490,8 +490,8 @@ def avx_term(avx: AvxState) -> str:
 
 
 def render_avx(cases: list[ExecCase], outcomes: list[Outcome]) -> str:
-    lines = ["(* The trial and FS/GS cases are native x86-64 captures. The new",
-             "   packed integer and vector move cases were seeded with the executable model.",
+    lines = ["(* The trial and FS/GS cases are native x86-64 captures. The packed",
+             "   integer, vector move, and lane operation cases use model-seeded expectations.",
              "   Replay every case on x86-64 with generate_exec.py --avx --check. *)",
              "Theory x86AvxCases", "Ancestors x86ExecCases", "",
              "Type avx_state = ``:word128 list # word64 # word64``",
