@@ -451,14 +451,14 @@ End
 
 (* Prefixes in 64-bit mode: 66 (operand size, or a vector form's mandatory
    prefix), 67 (32-bit address size), F2 and F3 (repeat, or mandatory
-   prefixes), the null segment overrides 2E, 3E, 26 and 36, which are
+   prefixes), LOCK (F0), the null segment overrides 2E, 3E, 26 and 36, which are
    ignored, and REX bytes (40-4F), which count only right before the opcode.
-   LOCK and the FS and GS overrides are not modelled. *)
+   The FS and GS overrides are not modelled. *)
 Definition split_prefixes_def:
   split_prefixes [] = ([], []) ∧
   split_prefixes (b::bs) =
     if b = 0x66w ∨ b = 0x67w ∨ b = 0xF2w ∨ b = 0xF3w ∨ b = 0x2Ew ∨ b = 0x3Ew ∨ b = 0x26w ∨
-       b = 0x36w ∨ b && 0xF0w = 0x40w then
+       b = 0x36w ∨ b = 0xF0w ∨ b && 0xF0w = 0x40w then
       (let (ps, rest) = split_prefixes bs in (b::ps, rest))
     else ([], b::bs)
 End
@@ -926,10 +926,13 @@ Definition decode_0f_def:
                       Decoded _ n => Decoded Nop (2 + n)
                     | other => unmatched other)
       else if b = 0xAEw ∧ ¬pf.opsize ∧ pf.rep = 0w then
-        (case reg_field rest of
-           NONE => Truncated
-         | SOME d =>
-             if d ≠ 2w ∧ d ≠ 3w then Rejected
+        (case rest of
+           [] => Truncated
+         | m::_ =>
+             let d = (5 >< 3) m : word3 in
+             if (7 >< 6) m = (3w:word2) then
+               if 5w ≤₊ d then Decoded Nop 3 else Rejected
+             else if d ≠ 2w ∧ d ≠ 3w then Rejected
              else case decode_modrm bits rest of
                     Decoded (_, RmMem a) n =>
                       Decoded (if d = 2w then Ldmxcsr a else Stmxcsr a) (2 + n)
@@ -1240,6 +1243,25 @@ Definition decode_one_def:
       else Rejected
 End
 
+(* LOCK has the same effect as the unlocked instruction in a single thread. *)
+Definition lockable_def:
+  lockable i =
+    case i of
+      Binop op _ (RmMem _) _ => op ≠ CMP ∧ op ≠ TEST
+    | BinopImm op _ (RmMem _) _ => op ≠ CMP ∧ op ≠ TEST
+    | Not _ (RmMem _) => T
+    | Neg _ (RmMem _) => T
+    | Inc _ (RmMem _) => T
+    | Dec _ (RmMem _) => T
+    | Xchg _ (RmMem _) _ => T
+    | Xadd _ (RmMem _) _ => T
+    | Cmpxchg _ (RmMem _) _ => T
+    | Cmpxchg2 _ _ => T
+    | Bt op _ (RmMem _) _ => op ≠ BT
+    | BtImm op _ (RmMem _) _ => op ≠ BT
+    | _ => F
+End
+
 (* An instruction and its length in bytes, at most 15: prefixes, at most one
    of F2 and F3, then the opcode; a REX byte counts only as the last prefix.
    A VEX form after any REX byte is rejected, as QEMU does, rather than
@@ -1247,7 +1269,8 @@ End
 Definition decode_def:
   decode bytes =
     let (prefixes, body) = split_prefixes bytes;
-        p = LENGTH prefixes
+        p = LENGTH prefixes;
+        locked = has_prefix 0xF0w prefixes
     in
       if has_prefix 0xF2w prefixes ∧ has_prefix 0xF3w prefixes ∨
          has_rex prefixes ∧ (case body of b::_ => b = 0xC4w | [] => F) then Rejected
@@ -1263,8 +1286,12 @@ Definition decode_def:
           case body of
             [] => Truncated
           | op::more =>
-              case decode_one pf op more of
-                Decoded i n => if p + n ≤ 15 then Decoded i (p + n) else Rejected
+              if locked ∧ (op = 0xC4w ∨ op = 0xC5w) then Rejected
+              else case decode_one pf op more of
+                Decoded i n =>
+                  if p + n ≤ 15 ∧ (¬locked ∨ lockable i) then
+                    Decoded i (p + n)
+                  else Rejected
               | other => other
 End
 

@@ -39,7 +39,7 @@ STRING_OPS = {"movs": "MOVS", "cmps": "CMPS", "stos": "STOS", "lods": "LODS", "s
 FLAG_OPS = {"clc": "CLC", "stc": "STC", "cmc": "CMC", "cld": "CLD", "std": "STD"}
 LOOPS = {"loop": "LOOP", "loope": "LOOPE", "loopne": "LOOPNE", "jrcxz": "JRCXZ", "jecxz": "JRCXZ"}
 SIZES = {"b": "S8", "w": "S16", "l": "S32", "q": "S64"}
-LEGACY_PREFIXES = {0x66, 0x67, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36}
+LEGACY_PREFIXES = {0x66, 0x67, 0xF0, 0xF2, 0xF3, 0x2E, 0x3E, 0x26, 0x36}
 BITS = {"S8": 8, "S16": 16, "S32": 32, "S64": 64}
 HIGH = ["ah", "ch", "dh", "bh"]
 # The Pbinop ops by mnemonic, the PS and PD forms by the integer op they
@@ -260,7 +260,8 @@ def instruction(d: Disassembled) -> str:
     # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
     # read as PREFETCHRST2 and PREFETCHIT0.
     if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0",
-                                    "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2"):
+                                    "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2",
+                                    "lfence", "mfence", "sfence"):
         return "Nop"
     if m in VECTOR_MOVES and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
         return f"VecMov {xmm(ops[1])}w {xmm(ops[0])}w"
@@ -543,8 +544,13 @@ def disassemble(symbols: dict[str, bytes], zig: str, objdump: str) -> dict[str, 
                 and re.fullmatch(r"(0x)?[0-9a-f]+", operands[0])):
             target = int(operands[0], 16)
             operands = []
-        current.append(Disassembled(int(offset, 16), len(raw.split()), mnemonic, operands, target,
-                                    bytes.fromhex(raw.replace(" ", "")), addr32))
+        address = int(offset, 16)
+        encoded = bytes.fromhex(raw)
+        if current and current[-1].mnemonic == "lock":
+            prefix = current.pop()
+            address, encoded = prefix.offset, prefix.raw + encoded
+        current.append(Disassembled(address, len(encoded), mnemonic, operands, target,
+                                    encoded, addr32))
     return result
 
 

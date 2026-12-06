@@ -18,10 +18,11 @@ Each iform is put in a tier by its XED ISA set and instruction class:
   3    256-bit AVX, AVX2 and FMA; LOCK forms, fences, FS/GS base, SYSCALL
   out  system and I/O, x87 and MMX, AVX-512, and everything newer
 
-Words with a LOCK, FS or GS segment prefix are reported in rows of their
-own and do not count towards their iform, as are VEX words after a REX, 66,
-F2 or F3 byte, which the SDM makes #UD (XED reads some of them, such as
-40 2E C4 ..., as the VEX instruction).
+Words with an FS or GS segment prefix or a LOCK prefix on a non-`*_LOCK`
+iform are reported in rows of their own and do not count towards their
+iform. So are VEX words after a REX, 66, F2 or F3 byte, which the SDM
+makes #UD (XED reads some of them, such as 40 2E C4 ..., as the VEX
+instruction).
 
 Tier-1 iforms the sweep can't reach are XED's forms for other modes (32-bit
 operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
@@ -212,7 +213,7 @@ HOL_FORMS: dict[str, set[str]] = {
     "Cmpxchg2 F": {"CMPXCHG8B"}, "Cmpxchg2 T": {"CMPXCHG16B"}, "BitScan F": {"BSF"},
     "BitScan T": {"BSR"}, "Xlat": {"XLAT"},
     "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32", "PREFETCHNTA", "PREFETCHT0", "PREFETCHT1",
-            "PREFETCHT2"},
+            "PREFETCHT2", "LFENCE", "MFENCE", "SFENCE"},
     "VecLoad": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "LDDQU", "MOVNTDQA"},
     "VecStore": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "MOVNTPS", "MOVNTPD",
                  "MOVNTDQ"},
@@ -379,9 +380,9 @@ def heads() -> list[bytes]:
     return out
 
 
-def row_of(word: bytes) -> str:
+def row_of(word: bytes, iform: Iform) -> str:
     for i, b in enumerate(word):
-        if b in ROWS:
+        if b in ROWS and not (b == 0xF0 and iform.iclass.endswith("_LOCK")):
             return ROWS[b]
         if b in (0xC4, 0xC5):
             return BEFORE_VEX if any(p in (0x66, 0xF2, 0xF3) or p & 0xF0 == 0x40
@@ -475,7 +476,7 @@ def sweep(probe: Path, rng: random.Random, iforms: dict[str, Iform]) -> None:
                     continue  # the same word as with byte 00
                 word = (head + bytes([int(byte, 16)]) + tails[int(index)])[:int(length)]
                 iform = iforms[name]
-                row = row_of(word)
+                row = row_of(word, iform)
                 iform.words += not row
                 group = (row, head[:-1], int(byte, 16) >> 6)
                 n = iform.seen[group]
@@ -607,12 +608,15 @@ def llvm_decodes(words: list[bytes], llvm: Path | None) -> list[Reading]:
             order.append(address)
     following = dict(zip(order, order[1:] + [len(words) * SLOT]))
     readings = []
-    for k in range(len(words)):
-        text = starts.get(k * SLOT)
+    for start in range(0, len(words) * SLOT, SLOT):
+        text = starts.get(start)
         if text is None:
-            raise SystemExit(f"llvm-objdump does not start an instruction at word {k}")
-        length = following[k * SLOT] - k * SLOT
-        readings.append(Reading(None if text == "<unknown>" else length, text))
+            raise SystemExit(f"llvm-objdump does not start an instruction at word {start // SLOT}")
+        end = following[start]
+        if text == "lock":
+            text = starts[end]
+            end = following[end]
+        readings.append(Reading(None if text == "<unknown>" else end - start, text))
     return readings
 
 
@@ -686,13 +690,14 @@ def main() -> None:
     for (iform, row, word), h, l in zip(picked, hol, llvm):
         xed_length = len(word) if iform else None
         allowed = HOL_FORMS.get(hol_key(h.text), set()) if h.length else set()
+        xed_class_matches = iform is not None and iform.iclass.removesuffix("_LOCK") in allowed
         if h.length is not None:
             reasons = [why for why, bad in (
                 ("XED rejects", xed_length is None),
                 ("llvm-objdump rejects", l.length is None),
                 ("XED length", xed_length is not None and h.length != xed_length),
                 ("llvm-objdump length", l.length is not None and h.length != l.length),
-                ("class", iform is not None and iform.iclass not in allowed),
+                ("class", iform is not None and not xed_class_matches),
                 ("vendor-defined", iform is not None and vendor_defined(iform.iclass, word)))
                 if bad]
             llvm_only = {"llvm-objdump rejects", "llvm-objdump length"}
@@ -713,7 +718,7 @@ def main() -> None:
         counts["samples"] += 1
         if not vendor_defined(iform.iclass, word):
             counts["in scope"] += 1
-            counts["decoded"] += h.length == xed_length and iform.iclass in allowed
+            counts["decoded"] += h.length == xed_length and xed_class_matches
 
     report = []
     for iform in iforms.values():

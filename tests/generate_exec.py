@@ -26,7 +26,7 @@ PAGE = 4096
 TIMEOUT = 60  # seconds for all native cases; each takes microseconds
 PROT_BITS = {"r": 1, "w": 2, "x": 4}  # PROT_READ, PROT_WRITE, PROT_EXEC
 FAULTS = {"fetch": "Fetch", "load": "Load", "store": "Store", "divide": "Divide",
-          "alignment": "Alignment"}
+          "alignment": "Alignment", "unsupported": "Unsupported"}
 
 
 @dataclass
@@ -326,14 +326,14 @@ def run_unicorn(cases: list[ExecCase]) -> list[Outcome]:
         except unicorn.UcError as error:
             kinds = {unicorn.UC_ERR_FETCH_PROT: "fetch", unicorn.UC_ERR_FETCH_UNMAPPED: "fetch",
                      unicorn.UC_ERR_READ_PROT: "load", unicorn.UC_ERR_READ_UNMAPPED: "load",
-                     unicorn.UC_ERR_WRITE_PROT: "store", unicorn.UC_ERR_WRITE_UNMAPPED: "store"}
+                     unicorn.UC_ERR_WRITE_PROT: "store", unicorn.UC_ERR_WRITE_UNMAPPED: "store",
+                     unicorn.UC_ERR_INSN_INVALID: "unsupported"}
             if error.errno not in kinds:
                 raise SystemExit(f"{case.name}: unexpected unicorn error {error}")
             fault = kinds[error.errno]
-        if trapped == [0]:  # interrupt 0: the divide error (#DE)
-            fault = "divide"
-        if trapped == [13]:  # the #GP of a misaligned CMPXCHG16B
-            fault = "alignment"
+        fault_traps = {0: "divide", 6: "unsupported", 13: "alignment"}
+        if len(trapped) == 1 and trapped[0] in fault_traps:
+            fault = fault_traps[trapped[0]]
         if misaligned:
             fault = "alignment"
         if fault:

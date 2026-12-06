@@ -469,7 +469,7 @@ NOPS = [bytes.fromhex(h) for h in [
     "66662e0f1f840000000000", "66" * 6 + "2e0f1f840000000000"]]
 
 # Encodings the model rejects (Unsupported) although llvm-objdump reads
-# them: forms outside the model (system, I/O, LOCK, FS/GS, x87, MMX and SSE
+# them: forms outside the model (system, I/O, FS/GS, x87, MMX and SSE
 # beyond the slice), near branches with a 66 prefix, which Intel and AMD
 # execute differently, and prefix orders the CPU faults on.
 REJECTED = {name: bytes.fromhex(h) for name, h in [
@@ -480,6 +480,10 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("mov from an FS address", "648b07"),
     ("mov from a GS address", "658b07"),
     ("add with both F2 and F3", "f2f301c0"),
+    ("lock addq to a register", "f04801c7"),
+    ("lock add with a memory source and register destination", "f0480307"),
+    ("lock cmp with a memory operand", "f0483907"),
+    ("lock bt with a memory operand", "f0480fa307"),
     ("syscall", "0f05"),
     ("cpuid", "0fa2"),
     ("rdtsc", "0f31"),
@@ -799,10 +803,53 @@ class CaseBuilder:
         self.ps_pd_cases()
         self.sse41_cases()
         self.sse42_cases()
+        self.lock_and_fence_cases()
         return self.cases
 
     def data(self) -> bytes:
         return bytes(self.random.getrandbits(8) for _ in range(DATA_SIZE))
+
+    def lock_and_fence_cases(self) -> None:
+        for name, encoding, undefined in [
+                ("addq", "480107", 0), ("orw", "66830f01", AF),
+                ("adcb", "1007", 0), ("sbbq", "481907", 0),
+                ("andq", "48832703", AF), ("subq", "482907", 0),
+                ("xorl", "3107", AF), ("incl", "ff07", 0), ("decb", "fe0f", 0),
+                ("negq", "48f71f", 0), ("notq", "48f717", 0),
+                ("xchgq", "488707", 0), ("xaddq", "480fc107", 0),
+                ("cmpxchgq", "480fb10f", 0),
+                ("cmpxchg8b", "0fc70f", CF | PF | AF | SF | OF),
+                ("cmpxchg16b", "480fc70f", CF | PF | AF | SF | OF)]:
+            regs = self.at_data()
+            data = self.data()
+            if name == "negq":
+                # Unicorn miscomputes SF and PF on LOCK NEG for general inputs.
+                data = data[:64] + (1 << 63).to_bytes(8, "little") + data[72:]
+            elif name == "orw":
+                data = data[:64] + bytes([data[64] & ~1]) + data[65:]
+            elif name.startswith("cmpxchg"):
+                width = 4 if name == "cmpxchg8b" else 8
+                regs[RAX] = int.from_bytes(data[64:64 + width], "little")
+                regs[RDX] = int.from_bytes(data[64 + width:64 + 2 * width], "little")
+            code = bytes.fromhex("f0" + encoding)
+            self.add(f"lock {name} to memory", code, regs, data=data, undefined=undefined)
+            if name == "negq":
+                self.add("lock negq to read-only memory", code, regs, data=data, data_prot="r",
+                         flags=0)
+        regs = self.at_data()
+        regs[RAX] = 3
+        for name, encoding, low_byte in [("btsq", "480fab07", 0), ("btrq", "480fba3703", 8),
+                                         ("btcq", "480fbb07", 0)]:
+            data = self.data()
+            self.add(f"lock {name} to memory", bytes.fromhex("f0" + encoding), regs,
+                     data=data[:64] + bytes([low_byte]) + data[65:], undefined=OF | SF | AF | PF)
+        name = "lock addq to a register"
+        regs = self.regs()
+        regs[RCX] = 0
+        # A decoder that accepts LOCK ADD falls through to DIV ECX and faults differently.
+        self.add(name, REJECTED[name] + b"\xf7\xf1", regs, single=False)
+        for name, modrm in [("lfence", 0xE8), ("mfence", 0xF0), ("sfence", 0xF8)]:
+            self.add(name, bytes([0x0F, 0xAE, modrm]))
 
     def point(self, a: Address, regs: list[int], target: int,
               encode: Callable[[Address], bytes]) -> bytes:
