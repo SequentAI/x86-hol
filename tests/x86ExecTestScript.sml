@@ -57,8 +57,10 @@ End
 
 Definition test_state_def:
   test_state code ((entry, regs, xmm, flag_bits, data, ret, data_perm, stack_perm) : exec_input) =
-    x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) entry (word_flags flag_bits) F 0x1F80w
-      (test_mem code data ret) (test_perms data_perm stack_perm) : finite_state
+    <| regs := put_many 0 regs LN; xmm := put_many 0 xmm LN; ymmh := LN;
+       fs_base := 0w; gs_base := 0w; rip := entry; flags := word_flags flag_bits;
+       df := F; mxcsr := 0x1F80w; mem := test_mem code data ret;
+       perms := test_perms data_perm stack_perm |> : finite_state
 End
 
 (* The fault that stopped the run, if any, and the last state reached:

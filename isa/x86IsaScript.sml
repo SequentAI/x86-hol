@@ -22,6 +22,9 @@ Datatype:
   x86_machine = <|
     regs : 'g;
     xmm : 'x;
+    ymmh : 'x;
+    fs_base : word64;
+    gs_base : word64;
     rip : word64;
     flags : eflags;
     df : bool;
@@ -171,11 +174,20 @@ Datatype:
        | BLENDPS | BLENDPD | PBLENDW | MPSADBW | INSERTPS
 End
 
+Datatype:
+  segment = FS | GS
+End
+
+Datatype:
+  vl = V128 | V256
+End
+
 (* Mem: base (if any) + index << scale (if any) + displacement. RipRel: the
    displacement from the end of the instruction. Addr32: the address,
    truncated to 32 bits and zero-extended (a 67 address-size prefix). *)
 Datatype:
-  address = Mem (word4 option) (word4 option) word2 word64 | RipRel word64 | Addr32 address
+  address = Mem (word4 option) (word4 option) word2 word64 | RipRel word64
+          | Addr32 address | Segment segment address
 End
 
 (* RmHigh r: AH, CH, DH or BH, bits 15:8 of register r (0..3), named by
@@ -356,6 +368,10 @@ Datatype:
                                            the lanes *)
   | Maskmov bool word4 word4            (* 66 0F F7 /r: MASKMOVDQU xmm, xmm to [RDI] ([EDI]
                                            with a 32-bit address size, T) *)
+  | VPbinop vl pbinop word4 word4 rm
+  | VPbinopImm vl pimm word4 word4 rm word8
+  | Vzeroupper
+  | Vzeroall
 End
 
 (* Divide: the divide error (#DE) of DIV and IDIV. Alignment: the general
@@ -1003,58 +1019,99 @@ Definition decode_0f_def:
                       (b::rest)
 End
 
-(* The VEX-encoded BMI1 and BMI2 forms after a C4 byte, with the number of
-   bytes from the C4 on: the first VEX byte holds the inverted R, X and B
-   bits and the opcode map (2: 0F38, 3: 0F3A), the second W (64-bit
-   operands), the inverted register vvvv, L and the implied prefix pp (0:
-   none, 1: 66, 2: F3, 3: F2). Forms with L = 1, other maps, and RORX with
-   vvvv in use are rejected from the byte that holds them. *)
+Datatype:
+  vex_prefix = <| mmap : word5; r : bool; x : bool; b : bool; w : bool;
+                 vvvv : word4; l : bool; pp : word2 |>
+End
+
+(* C5 implies map 0F, W=0, X=B=0. Store the decoded (inverted) vvvv. *)
+Definition decode_vex_prefix_def:
+  decode_vex_prefix short [] = Truncated ∧
+  decode_vex_prefix short (b1::rest) =
+    if short then
+      Decoded <| mmap := 1w; r := ¬word_bit 7 b1; x := F; b := F;
+                 w := F; vvvv := ¬((6 >< 3) b1); l := word_bit 2 b1;
+                 pp := (1 >< 0) b1 |> 2
+    else
+      let mmap = (4 >< 0) b1 : word5 in
+        if mmap ≠ 1w ∧ mmap ≠ 2w ∧ mmap ≠ 3w then Rejected
+        else
+          case rest of
+            [] => Truncated
+          | b2::_ =>
+              Decoded <| mmap := mmap; r := ¬word_bit 7 b1; x := ¬word_bit 6 b1;
+                         b := ¬word_bit 5 b1; w := word_bit 7 b2;
+                         vvvv := ¬((6 >< 3) b2); l := word_bit 2 b2;
+                         pp := (1 >< 0) b2 |> 3
+End
+
+Definition decode_vex_bmi_def:
+  decode_vex_bmi vex bits op modrm =
+    let pp = vex.pp; v = vex.vvvv; sz = if vex.w then S64 else S32 in
+      if vex.l then Rejected
+      else if vex.mmap = 3w then
+        (if op ≠ 0xF0w ∨ pp ≠ 3w ∨ v ≠ 0w then Rejected
+         else case modrm_imm bits 1 modrm of
+                Decoded (d, src, imm) n => Decoded (Rorx sz d src (w2w imm)) n
+              | other => unmatched other)
+      else if op = 0xF6w ∧ pp = 3w ∨ op = 0xF7w ∨ op = 0xF5w ∧ pp ≠ 1w ∨
+              op = 0xF2w ∧ pp = 0w then
+        (case modrm_imm bits 0 modrm of
+           Decoded (d, src, _) n =>
+             Decoded (if op = 0xF6w then Mulx sz d v src
+                      else if op = 0xF7w then
+                        (if pp = 0w then Bextr sz d src v
+                         else ShiftX (if pp = 1w then SHL else if pp = 3w then SHR else SAR)
+                                     sz d src v)
+                      else if op = 0xF5w then
+                        (if pp = 0w then Bzhi sz d src v
+                         else Pdep (if pp = 3w then PDEP else PEXT) sz d v src)
+                      else Andn sz d v src) n
+         | other => unmatched other)
+      else if op = 0xF3w ∧ pp = 0w then
+        (case reg_field modrm of
+           NONE => Truncated
+         | SOME g =>
+             if g ≠ 1w ∧ g ≠ 2w ∧ g ≠ 3w then Rejected
+             else case modrm_imm bits 0 modrm of
+                    Decoded (_, src, _) n =>
+                      Decoded (Bls (if g = 1w then BLSR else if g = 2w then BLSMSK else BLSI)
+                                   sz v src) n
+                  | other => unmatched other)
+      else Rejected
+End
+
+Definition decode_vex_op_def:
+  decode_vex_op a32 vex op rest =
+    let bits = (vex.r, vex.x, vex.b, a32);
+        vl = if vex.l then V256 else V128
+    in
+      if vex.mmap = 1w then
+        (if op = 0x77w ∧ vex.pp = 0w ∧ vex.vvvv = 0w then
+           Decoded (if vex.l then Vzeroall else Vzeroupper) 0
+         else if vex.pp = 1w ∧ pbinop_opcode 0x66w op = SOME PXOR then
+           (case decode_modrm bits rest of
+              Decoded (d, src) n => Decoded (VPbinop vl PXOR d vex.vvvv src) n
+            | other => unmatched other)
+         else Rejected)
+      else if vex.mmap = 3w ∧ vex.pp = 1w ∧ pimm_0f3a op = SOME PBLENDW then
+        (case modrm_imm bits 1 rest of
+           Decoded (d, src, imm) n => Decoded (VPbinopImm vl PBLENDW d vex.vvvv src (w2w imm)) n
+         | other => unmatched other)
+      else decode_vex_bmi vex bits op rest
+End
+
 Definition decode_vex_def:
-  decode_vex (a32:bool) [] = Truncated ∧
-  decode_vex a32 (b1::rest) =
-    let mmap = (4 >< 0) b1 : word5 in
-      if mmap ≠ 2w ∧ mmap ≠ 3w then Rejected
-      else case rest of
-        [] => Truncated
-      | b2::rest' =>
-          let v = ¬((6 >< 3) b2) : word4; pp = (1 >< 0) b2 : word2;
-              bits = (¬word_bit 7 b1, ¬word_bit 6 b1, ¬word_bit 5 b1, a32);
-              sz = if word_bit 7 b2 then S64 else S32
-          in
-            if word_bit 2 b2 ∨ mmap = 3w ∧ (pp ≠ 3w ∨ v ≠ 0w) then Rejected
-            else case rest' of
-              [] => Truncated
-            | op::modrm =>
-                if mmap = 3w then
-                  (if op ≠ 0xF0w then Rejected
-                   else case modrm_imm bits 1 modrm of
-                          Decoded (d, src, imm) n => Decoded (Rorx sz d src (w2w imm)) (4 + n)
-                        | other => unmatched other)
-                else if op = 0xF6w ∧ pp = 3w ∨ op = 0xF7w ∨ op = 0xF5w ∧ pp ≠ 1w ∨
-                        op = 0xF2w ∧ pp = 0w then
-                  (case modrm_imm bits 0 modrm of
-                     Decoded (d, src, _) n =>
-                       Decoded (if op = 0xF6w then Mulx sz d v src
-                                else if op = 0xF7w then
-                                  (if pp = 0w then Bextr sz d src v
-                                   else ShiftX (if pp = 1w then SHL else if pp = 3w then SHR else SAR)
-                                               sz d src v)
-                                else if op = 0xF5w then
-                                  (if pp = 0w then Bzhi sz d src v
-                                   else Pdep (if pp = 3w then PDEP else PEXT) sz d v src)
-                                else Andn sz d v src) (4 + n)
-                   | other => unmatched other)
-                else if op = 0xF3w ∧ pp = 0w then
-                  (case reg_field modrm of
-                     NONE => Truncated
-                   | SOME g =>
-                       if g ≠ 1w ∧ g ≠ 2w ∧ g ≠ 3w then Rejected
-                       else case modrm_imm bits 0 modrm of
-                              Decoded (_, src, _) n =>
-                                Decoded (Bls (if g = 1w then BLSR else if g = 2w then BLSMSK else BLSI)
-                                             sz v src) (4 + n)
-                            | other => unmatched other)
-                else Rejected
+  decode_vex a32 short bytes =
+    case decode_vex_prefix short bytes of
+      Decoded vex p =>
+        (case DROP (p - 1) bytes of
+           [] => if vex.mmap = 2w ∧ vex.l then Rejected else Truncated
+         | op::rest =>
+             case decode_vex_op a32 vex op rest of
+               Decoded i n => Decoded i (p + 1 + n)
+             | other => unmatched other)
+    | other => unmatched other
 End
 
 (* The instruction after the prefixes, from its opcode byte op on, with the
@@ -1235,8 +1292,9 @@ Definition decode_one_def:
                                  else Push ssz rm) (1 + n)
                   | other => unmatched other)
       else if op = 0x0Fw then decode_0f pf rest
-      else if op = 0xC4w then
-        (if pf.opsize ∨ pf.rep ≠ 0w ∨ rex ≠ 0w then Rejected else decode_vex pf.addr32 rest)
+      else if op = 0xC4w ∨ op = 0xC5w then
+        (if pf.opsize ∨ pf.rep ≠ 0w ∨ rex ≠ 0w then Rejected
+         else decode_vex pf.addr32 (op = 0xC5w) rest)
       else Rejected
 End
 
@@ -1250,7 +1308,7 @@ Definition decode_def:
         p = LENGTH prefixes
     in
       if has_prefix 0xF2w prefixes ∧ has_prefix 0xF3w prefixes ∨
-         has_rex prefixes ∧ (case body of b::_ => b = 0xC4w | [] => F) then Rejected
+         has_rex prefixes ∧ (case body of b::_ => b = 0xC4w ∨ b = 0xC5w | [] => F) then Rejected
       else
         let rex = (case REVERSE prefixes of
                      b::_ => if b && 0xF0w = 0x40w then b else 0w
@@ -1284,6 +1342,24 @@ End
 
 Definition write_xmm_def:
   write_xmm ops x v s = s with xmm := ops.put_xmm x v s.xmm
+End
+
+Definition read_ymmh_def:
+  read_ymmh ops s x = ops.get_xmm s.ymmh x
+End
+
+Definition write_ymmh_def:
+  write_ymmh ops x v s = s with ymmh := ops.put_xmm x v s.ymmh
+End
+
+Definition write_vex_vec_def:
+  write_vex_vec ops vl d lo hi s =
+    write_ymmh ops d (if vl = V128 then 0w else hi) (write_xmm ops d lo s)
+End
+
+Definition zero_vec_regs_def:
+  zero_vec_regs ops 0 xs = xs ∧
+  zero_vec_regs ops (SUC n) xs = ops.put_xmm (n2w n) 0w (zero_vec_regs ops n xs)
 End
 
 (* Lane i of four 32-bit lanes, and the vector of four lanes, lane 0 lowest. *)
@@ -2818,7 +2894,9 @@ Definition address_of_def:
     (case index of NONE => 0w | SOME i => read_reg ops s i << w2n scale) +
     disp ∧
   address_of ops s len (RipRel disp) = s.rip + n2w len + disp ∧
-  address_of ops s len (Addr32 a) = address_of ops s len a && 0xFFFFFFFFw
+  address_of ops s len (Addr32 a) = address_of ops s len a && 0xFFFFFFFFw ∧
+  address_of ops s len (Segment seg a) =
+    (if seg = FS then s.fs_base else s.gs_base) + address_of ops s len a
 End
 
 (* The size of the address registers: ECX, EBX, ESI and EDI under a 32-bit
@@ -2897,6 +2975,22 @@ Definition store128_def:
     if access_ok ops Write 16 s a then
       Next (write_bytes ops (le_bytes 8 (w2w v) ++ le_bytes 8 (w2w (v >>> 64))) a s)
     else Fault Store
+End
+
+(* An unaligned full-width source, split into its 128-bit halves. *)
+Definition read_vex_vec_def:
+  read_vex_vec ops s len vl (RmReg r) =
+    Next (read_xmm ops s r, if vl = V128 then 0w else read_ymmh ops s r) ∧
+  read_vex_vec ops s len vl (RmHigh _) = Fault Unsupported ∧
+  read_vex_vec ops s len vl (RmMem a) =
+    let addr = address_of ops s len a in
+      case load128 ops addr s of
+        NONE => Fault Load
+      | SOME lo =>
+          if vl = V128 then Next (lo, 0w)
+          else case load128 ops (addr + 16w) s of
+                 NONE => Fault Load
+               | SOME hi => Next (lo, hi)
 End
 
 (* A register or a legacy SIMD memory operand that requires alignment. *)
@@ -4250,6 +4344,27 @@ Definition execute_with_def:
            Next (write_xmm ops d (pimm_result op (read_xmm ops s d) v imm) s
                  with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
+  execute_with ops cpu u (VPbinop vl op d v src) len s =
+    (case read_vex_vec ops s len vl src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (pbinop_result op (read_xmm ops s v) lo)
+                 (pbinop_result op (read_ymmh ops s v) hi) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VPbinopImm vl op d v src imm) len s =
+    (case read_vex_vec ops s len vl src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (pimm_result op (read_xmm ops s v) lo imm)
+                 (pimm_result op (read_ymmh ops s v) hi imm) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u Vzeroupper len s =
+    Next (s with <| ymmh := zero_vec_regs ops 16 s.ymmh; rip := s.rip + n2w len |>) ∧
+  execute_with ops cpu u Vzeroall len s =
+    Next (s with <| xmm := zero_vec_regs ops 16 s.xmm; ymmh := zero_vec_regs ops 16 s.ymmh;
+                    rip := s.rip + n2w len |>) ∧
   execute_with ops cpu u (PshiftImm op x imm) len s =
     Next (write_xmm ops x (pbinop_result op (read_xmm ops s x) (w2w imm)) s
           with rip := s.rip + n2w len) ∧
