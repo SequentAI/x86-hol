@@ -608,12 +608,15 @@ def llvm_decodes(words: list[bytes], llvm: Path | None) -> list[Reading]:
             order.append(address)
     following = dict(zip(order, order[1:] + [len(words) * SLOT]))
     readings = []
-    for k in range(len(words)):
-        text = starts.get(k * SLOT)
+    for start in range(0, len(words) * SLOT, SLOT):
+        text = starts.get(start)
         if text is None:
-            raise SystemExit(f"llvm-objdump does not start an instruction at word {k}")
-        length = following[k * SLOT] - k * SLOT
-        readings.append(Reading(None if text == "<unknown>" else length, text))
+            raise SystemExit(f"llvm-objdump does not start an instruction at word {start // SLOT}")
+        end = following[start]
+        if text == "lock":
+            text = starts[end]
+            end = following[end]
+        readings.append(Reading(None if text == "<unknown>" else end - start, text))
     return readings
 
 

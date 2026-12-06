@@ -825,20 +825,29 @@ class CaseBuilder:
             if name == "negq":
                 # Unicorn miscomputes SF and PF on LOCK NEG for general inputs.
                 data = data[:64] + (1 << 63).to_bytes(8, "little") + data[72:]
+            elif name == "orw":
+                data = data[:64] + bytes([data[64] & ~1]) + data[65:]
             elif name.startswith("cmpxchg"):
                 width = 4 if name == "cmpxchg8b" else 8
                 regs[RAX] = int.from_bytes(data[64:64 + width], "little")
                 regs[RDX] = int.from_bytes(data[64 + width:64 + 2 * width], "little")
-            self.add(f"lock {name} to memory", bytes.fromhex("f0" + encoding), regs,
-                     data=data, undefined=undefined)
+            code = bytes.fromhex("f0" + encoding)
+            self.add(f"lock {name} to memory", code, regs, data=data, undefined=undefined)
+            if name == "negq":
+                self.add("lock negq to read-only memory", code, regs, data=data, data_prot="r",
+                         flags=0)
         regs = self.at_data()
         regs[RAX] = 3
-        for name, encoding in [("btsq", "480fab07"), ("btrq", "480fba3703"),
-                               ("btcq", "480fbb07")]:
+        for name, encoding, low_byte in [("btsq", "480fab07", 0), ("btrq", "480fba3703", 8),
+                                         ("btcq", "480fbb07", 0)]:
+            data = self.data()
             self.add(f"lock {name} to memory", bytes.fromhex("f0" + encoding), regs,
-                     data=self.data(), undefined=OF | SF | AF | PF)
+                     data=data[:64] + bytes([low_byte]) + data[65:], undefined=OF | SF | AF | PF)
         name = "lock addq to a register"
-        self.add(name, REJECTED[name], single=False)
+        regs = self.regs()
+        regs[RCX] = 0
+        # A decoder that accepts LOCK ADD falls through to DIV ECX and faults differently.
+        self.add(name, REJECTED[name] + b"\xf7\xf1", regs, single=False)
         for name, modrm in [("lfence", 0xE8), ("mfence", 0xF0), ("sfence", 0xF8)]:
             self.add(name, bytes([0x0F, 0xAE, modrm]))
 
