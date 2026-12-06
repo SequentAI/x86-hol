@@ -4404,6 +4404,22 @@ Definition fp_convert_result_def:
     | _ => fp_convert_lanes 4 32 op mxcsr 0w v
 End
 
+Definition fp_dq2pd_result_def:
+  fp_dq2pd_result mxcsr (v:word128) =
+    let m = fp_rounding mxcsr;
+        lo = SND (f64_from_int m (w2i (lane32 0 v)));
+        hi = SND (f64_from_int m (w2i (lane32 1 v)))
+    in (hi @@ lo) : word128
+End
+
+Definition fp_pd2dq_result_def:
+  fp_pd2dq_result truncate mxcsr (v:word128) =
+    let (lo,flo) = sd_to_signed truncate 32 mxcsr (w2w v);
+        (hi,fhi) = sd_to_signed truncate 32 mxcsr (w2w (v >>> 64));
+        r : word64 = (w2w hi : word32) @@ (w2w lo : word32)
+    in (w2w r : word128, flo ‖ fhi)
+End
+
 Definition vfp_layout_def:
   vfp_layout VPs128 = (V128, PS) ∧
   vfp_layout VPs256 = (V256, PS) ∧
@@ -4481,17 +4497,9 @@ Definition vfp_convert_half_def:
     | VCvtDQ2PS => fp_convert_result CvtDQ2PS mxcsr 0w src
     | VCvtPS2DQ => fp_convert_result (CvtPS2DQ F) mxcsr 0w src
     | VCvtTPS2DQ => fp_convert_result (CvtPS2DQ T) mxcsr 0w src
-    | VCvtDQ2PD =>
-        let m = fp_rounding mxcsr;
-            lo = SND (f64_from_int m (w2i (lane32 0 src)));
-            hi = SND (f64_from_int m (w2i (lane32 1 src)))
-        in (hi @@ lo, 0w)
-    | _ =>
-        let truncate = (op = VCvtTPD2DQ);
-            (lo,flo) = sd_to_signed truncate 32 mxcsr (w2w src);
-            (hi,fhi) = sd_to_signed truncate 32 mxcsr (w2w (src >>> 64));
-            r : word64 = (w2w hi : word32) @@ (w2w lo : word32)
-        in (w2w r, flo ‖ fhi)
+    | VCvtDQ2PD => (fp_dq2pd_result mxcsr src, 0w)
+    | VCvtPD2DQ => fp_pd2dq_result F mxcsr src
+    | VCvtTPD2DQ => fp_pd2dq_result T mxcsr src
 End
 
 Definition execute_vfp_convert_def:
@@ -5127,20 +5135,15 @@ Definition execute_with_def:
      else case read_aligned_xmm ops s len src of
        Fault k => Fault k
      | Next v =>
-         let (lo, flo) = sd_to_signed truncate 32 s.mxcsr (w2w v);
-             (hi, fhi) = sd_to_signed truncate 32 s.mxcsr (w2w (v >>> 64));
-             r : word64 = (w2w hi : word32) @@ (w2w lo : word32) in
-         Next (write_xmm ops d (w2w r) s with
-               <| mxcsr := s.mxcsr ‖ flo ‖ fhi; rip := s.rip + n2w len |>)) ∧
+         let (r,raised) = fp_pd2dq_result truncate s.mxcsr v in
+         Next (write_xmm ops d r s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (CvtDQ2PD d src) len s =
     (if ¬fp_masked s.mxcsr then Fault Unsupported
      else case read_vec ops s len 8 src of
        Fault k => Fault k
      | Next v =>
-         let m = fp_rounding s.mxcsr;
-             lo = SND (f64_from_int m (w2i (lane32 0 v)));
-             hi = SND (f64_from_int m (w2i (lane32 1 v))) in
-         Next (write_xmm ops d (hi @@ lo) s with rip := s.rip + n2w len)) ∧
+         Next (write_xmm ops d (fp_dq2pd_result s.mxcsr v) s with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VFpArith fmt op d v src) len s =
     execute_vfp ops (vfp_layout fmt) (INR (FpArith op)) d v src len s ∧
   execute_with ops cpu u (VFpMinMax fmt op d v src) len s =

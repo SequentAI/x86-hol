@@ -794,7 +794,7 @@ val () = app cv_auto_trans
    fp_round_lane_def, fp_vector_size_def, fp_vector_lane_def, fp_vector_lanes_def,
    fp_dot_mul_def, fp_dot_pair_def, fp_dot_mask_def, fp_dot_def, fp_vector_result_def,
    fp_convert_bytes_def, fp_widen_def, fp_narrow_def, fp_convert_lane_def,
-   fp_convert_lanes_def, fp_convert_result_def,
+   fp_convert_lanes_def, fp_convert_result_def, fp_dq2pd_result_def, fp_pd2dq_result_def,
    vfp_layout_def, vfp_dot_layout_def, vfp_horizontal_op_def, vfp_approx_layout_def,
    vfp_lane_result_def, vfp_convert_widens_def, vfp_convert_narrows_def, vfp_convert_half_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,

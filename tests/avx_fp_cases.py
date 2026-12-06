@@ -134,4 +134,10 @@ def avx_fp_cases() -> list[ExecCase]:
                                        ("ps 256", 0, True, 0)):
             add(f"v{name}{fmt} preserves MXCSR", vex(op, pp, vl256=vl256, source=source),
                 right=approx_src, mxcsr=0x3F85, approx=((ideal, observed),))
+    add("vdivps ymm combines lower-half precision with upper-half divide-by-zero",
+        vex(0x5E, 0, vl256=True, source=2), right=packed(32, 3, 2, 4, 8, 0, 32, 64, 128))
+    add("vcvtpd2ps ymm raises precision only in the lower half", vex(0x5A, 1, vl256=True),
+        right=packed(64, 1.1, 2, 3, 4))
+    add("vcvtpd2ps ymm raises precision only in the upper half", vex(0x5A, 1, vl256=True),
+        right=packed(64, 1, 2, 3.3, 4))
     return cases
