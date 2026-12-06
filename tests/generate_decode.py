@@ -23,6 +23,7 @@ import tempfile
 
 from cases import (DECODED, REG8, REG16, REG32, REG64, REJECTED, REJECTED_EARLY, TRUNCATED,
                    UNDECODED, exec_cases)
+from avx_cases import avx_cases
 from fp_cases import fp_cases
 
 WINDOW = 15
@@ -105,10 +106,10 @@ def register(text: str) -> tuple[int, str]:
     raise ValueError(f"unexpected register {text}")
 
 
-def xmm(text: str) -> int:
-    match = re.fullmatch(r"%xmm(\d+)", text)
+def vector_reg(text: str) -> int:
+    match = re.fullmatch(r"%[xy]mm(\d+)", text)
     if not match:
-        raise ValueError(f"unexpected xmm register {text}")
+        raise ValueError(f"unexpected vector register {text}")
     return int(match.group(1))
 
 
@@ -175,8 +176,8 @@ def rm(text: str) -> str:
 
 
 def vector_source(text: str) -> str:
-    """The rm term of an XMM register or memory operand."""
-    return f"(RmReg {xmm(text)}w)" if text.startswith("%xmm") else f"(RmMem {memory(text)})"
+    """The rm term of a vector register or memory operand."""
+    return f"(RmReg {vector_reg(text)}w)" if text.startswith(("%xmm", "%ymm")) else f"(RmMem {memory(text)})"
 
 
 def reg(text: str) -> str:
@@ -213,18 +214,18 @@ def address_size_32(d: Disassembled) -> bool:
 def sse_arithmetic_instruction(m: str, ops: list[str]) -> str | None:
     op, form = m[:-2], m[-2:].upper()
     if form in ("PS", "SS") and op in ("rcp", "rsqrt"):
-        return f"FpApprox {op.capitalize()} {flag(form == 'SS')} {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"FpApprox {op.capitalize()} {flag(form == 'SS')} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if form.lower() in FP_FORMATS and op in ("add", "sub", "mul", "div", "sqrt"):
         arith = f"{op.capitalize()}SD"
-        suffix = f"{xmm(ops[1])}w {vector_source(ops[0])}"
+        suffix = f"{vector_reg(ops[1])}w {vector_source(ops[0])}"
         return f"ScalarSD {arith} {suffix}" if form == "SD" else f"FpArithmetic {form} (FpArith {arith}) {suffix}"
     if form in ("PS", "PD") and op in ("addsub", "hadd", "hsub"):
         arith = "FpAddSub" if op == "addsub" else f"(FpHorizontal {flag(op == 'hsub')})"
-        return f"FpArithmetic {form} {arith} {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"FpArithmetic {form} {arith} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if form.lower() in FP_FORMATS and op in ("round", "dp"):
         arith = "FpRound" if op == "round" else "FpDot"
         return (f"FpArithmetic {form} ({arith} 0x{number(ops[0]):x}w) "
-                f"{xmm(ops[2])}w {vector_source(ops[1])}")
+                f"{vector_reg(ops[2])}w {vector_source(ops[1])}")
     return sse_conversion_instruction(m, ops)
 
 
@@ -234,19 +235,19 @@ def sse_conversion_instruction(m: str, ops: list[str]) -> str | None:
         src, size = operand(ops[0])
         if size is None:
             size = "S64" if m.endswith("q") else "S32"
-        return f"CvtSI2{mnemonic[-2:].upper()} {size} {xmm(ops[1])}w {src}"
+        return f"CvtSI2{mnemonic[-2:].upper()} {size} {vector_reg(ops[1])}w {src}"
     if mnemonic in ("cvtsd2si", "cvttsd2si", "cvtss2si", "cvttss2si"):
         dst, size = register(ops[1])
         return (f"Cvt{mnemonic[-5:-3].upper()}2SI {flag(m.startswith('cvtt'))} "
                 f"{size} {dst}w {vector_source(ops[0])}")
     if m in ("cvtpd2dq", "cvttpd2dq"):
-        return f"CvtPD2DQ {flag(m.startswith('cvtt'))} {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"CvtPD2DQ {flag(m.startswith('cvtt'))} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m == "cvtdq2pd":
-        return f"CvtDQ2PD {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"CvtDQ2PD {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m in ("cvtps2dq", "cvttps2dq"):
-        return f"FpConvert (CvtPS2DQ {flag(m.startswith('cvtt'))}) {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"FpConvert (CvtPS2DQ {flag(m.startswith('cvtt'))}) {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m in ("cvtps2pd", "cvtpd2ps", "cvtss2sd", "cvtsd2ss", "cvtdq2ps"):
-        return f"FpConvert Cvt{m[3:].upper()} {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"FpConvert Cvt{m[3:].upper()} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     return None
 
 
@@ -263,23 +264,32 @@ def instruction(d: Disassembled) -> str:
                                     "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2",
                                     "lfence", "mfence", "sfence"):
         return "Nop"
+    if m in ("vzeroupper", "vzeroall"):
+        return m.capitalize()
+    if m in ("vpxor", "vpblendw"):
+        source, vvvv, dest = ops[-3:]
+        vl = "V256" if dest.startswith("%ymm") else "V128"
+        operands = f"{vector_reg(dest)}w {vector_reg(vvvv)}w {vector_source(source)}"
+        if m == "vpxor":
+            return f"VPbinop {vl} PXOR {operands}"
+        return f"VPbinopImm {vl} PBLENDW {operands} 0x{number(ops[0]):x}w"
     if m in VECTOR_MOVES and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
-        return f"VecMov {xmm(ops[1])}w {xmm(ops[0])}w"
+        return f"VecMov {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
     if m in VECTOR_MOVES and ops[1].startswith("%xmm"):
-        return f"VecLoad {flag(m in ALIGNED_MOVES)} {xmm(ops[1])}w {memory(ops[0])}"
+        return f"VecLoad {flag(m in ALIGNED_MOVES)} {vector_reg(ops[1])}w {memory(ops[0])}"
     if m in VECTOR_MOVES:
-        return f"VecStore {flag(m in ALIGNED_MOVES)} {memory(ops[1])} {xmm(ops[0])}w"
+        return f"VecStore {flag(m in ALIGNED_MOVES)} {memory(ops[1])} {vector_reg(ops[0])}w"
     if m in ("movss", "movsd") and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
-        return f"Pbinop {m.upper()} {xmm(ops[1])}w (RmReg {xmm(ops[0])}w)"
+        return f"Pbinop {m.upper()} {vector_reg(ops[1])}w (RmReg {vector_reg(ops[0])}w)"
     if m in ("movss", "movsd") and ops[1].startswith("%xmm"):
-        return f"MovdXmm {'S32' if m == 'movss' else 'S64'} {xmm(ops[1])}w (RmMem {memory(ops[0])})"
+        return f"MovdXmm {'S32' if m == 'movss' else 'S64'} {vector_reg(ops[1])}w (RmMem {memory(ops[0])})"
     if m in ("movss", "movsd"):
-        return f"Pextr {'S32' if m == 'movss' else 'S64'} (RmMem {memory(ops[1])}) {xmm(ops[0])}w 0x0w"
+        return f"Pextr {'S32' if m == 'movss' else 'S64'} (RmMem {memory(ops[1])}) {vector_reg(ops[0])}w 0x0w"
     if m in ("movlps", "movlpd", "movhps", "movhpd"):
         lane = 1 if m[3] == "h" else 0
         if ops[1].startswith("%xmm"):
-            return f"Pinsr S64 {xmm(ops[1])}w (RmMem {memory(ops[0])}) 0x{lane}w"
-        return f"Pextr S64 (RmMem {memory(ops[1])}) {xmm(ops[0])}w 0x{lane}w"
+            return f"Pinsr S64 {vector_reg(ops[1])}w (RmMem {memory(ops[0])}) 0x{lane}w"
+        return f"Pextr S64 (RmMem {memory(ops[1])}) {vector_reg(ops[0])}w 0x{lane}w"
     if m in ("movntil", "movntiq"):
         number_, size = register(ops[0])
         return f"Mov {size} (RmMem {memory(ops[1])}) (RmReg {number_}w)"
@@ -288,57 +298,57 @@ def instruction(d: Disassembled) -> str:
         n = prefix_length(d.raw)
         f3_load = 0xF3 in d.raw[:n] and d.raw[n + 1] == 0x7E  # F3 0F 7E: MOVQ xmm, xmm/m64
         if ops[0].startswith("%xmm") and ops[1].startswith("%xmm") or f3_load:
-            return f"Pbinop MOVQ {xmm(ops[1])}w {vector_source(ops[0])}"
+            return f"Pbinop MOVQ {vector_reg(ops[1])}w {vector_source(ops[0])}"
         if ops[1].startswith("%xmm"):
-            return f"MovdXmm {size} {xmm(ops[1])}w {rm(ops[0])}"
-        return f"Pextr {size} {rm(ops[1])} {xmm(ops[0])}w 0x0w"
+            return f"MovdXmm {size} {vector_reg(ops[1])}w {rm(ops[0])}"
+        return f"Pextr {size} {rm(ops[1])} {vector_reg(ops[0])}w 0x0w"
     if m in BLENDV:
         if ops[0] != "%xmm0":
             raise ValueError(f"unexpected {m} mask {ops[0]}")
-        return f"Pblendvb {BLENDV[m]} {xmm(ops[2])}w {vector_source(ops[1])}"
+        return f"Pblendvb {BLENDV[m]} {vector_reg(ops[2])}w {vector_source(ops[1])}"
     if m.rstrip("q") in ("pcmpestri", "pcmpestrm", "pcmpistri", "pcmpistrm"):
         lsz = "NONE" if "pcmpi" in m else "(SOME S64)" if m.endswith("q") else "(SOME S32)"
         index = "T" if m.rstrip("q").endswith("i") else "F"
-        return f"Pcmpstr {lsz} {index} {xmm(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
+        return f"Pcmpstr {lsz} {index} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
     if m in ("ldmxcsr", "stmxcsr"):
         return f"{m.capitalize()} {memory(ops[0])}"
     if m[:-1] in ("comis", "ucomis") and m[-1] in ("s", "d"):
-        return f"Comis {flag(m.endswith('d'))} {flag(m.startswith('c'))} {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"Comis {flag(m.endswith('d'))} {flag(m.startswith('c'))} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     fp_arithmetic = sse_arithmetic_instruction(m, ops)
     if fp_arithmetic is not None:
         return fp_arithmetic
     if m[-2:] in FP_FORMATS:
         fmt = m[-2:].upper()
         if m[:-2] in ("min", "max"):
-            return f"FpBinary {fmt} Fp{m[:-2].capitalize()} {xmm(ops[1])}w {vector_source(ops[0])}"
+            return f"FpBinary {fmt} Fp{m[:-2].capitalize()} {vector_reg(ops[1])}w {vector_source(ops[0])}"
         if m.startswith("cmp"):
             if len(ops) == 3:
                 imm, src, dst = number(ops[0]), ops[1], ops[2]
             else:
                 imm, src, dst = CMP_PREDICATES.index(m[3:-2]), ops[0], ops[1]
-            return f"FpBinary {fmt} (FpCmp 0x{imm:x}w) {xmm(dst)}w {vector_source(src)}"
+            return f"FpBinary {fmt} (FpCmp 0x{imm:x}w) {vector_reg(dst)}w {vector_source(src)}"
     if m == "extractps":
-        return f"Pextr S32 {rm(ops[2])} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
+        return f"Pextr S32 {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
     if m in PBINOPS and len(ops) == 2 and ops[0].startswith("$"):
-        return f"PshiftImm {PBINOPS[m]} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
+        return f"PshiftImm {PBINOPS[m]} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
     if m in PBINOPS:
-        return f"Pbinop {PBINOPS[m]} {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"Pbinop {PBINOPS[m]} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
-        return f"AesRound {m.upper()} {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"AesRound {m.upper()} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m == "ptest":
-        return f"Ptest {xmm(ops[1])}w {vector_source(ops[0])}"
+        return f"Ptest {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m in PIMMS:
-        return f"PbinopImm {PIMMS[m]} {xmm(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
+        return f"PbinopImm {PIMMS[m]} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
     if m[:-1] in ("pinsr", "pextr") and m[-1] in LANE_SIZES:
         size = LANE_SIZES[m[-1]]
         if m.startswith("pinsr"):
-            return f"Pinsr {size} {xmm(ops[2])}w {rm(ops[1])} 0x{number(ops[0]):x}w"
-        return f"Pextr {size} {rm(ops[2])} {xmm(ops[1])}w 0x{number(ops[0]):x}w"
+            return f"Pinsr {size} {vector_reg(ops[2])}w {rm(ops[1])} 0x{number(ops[0]):x}w"
+        return f"Pextr {size} {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
     if m in ("pmovmskb", "movmskps", "movmskpd"):
         size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
-        return f"Movmsk {size} {reg(ops[1])} {xmm(ops[0])}w"
+        return f"Movmsk {size} {reg(ops[1])} {vector_reg(ops[0])}w"
     if m == "maskmovdqu":
-        return f"Maskmov {flag(d.addr32)} {xmm(ops[1])}w {xmm(ops[0])}w"
+        return f"Maskmov {flag(d.addr32)} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
     return integer_instruction(d)
 
 
@@ -566,7 +576,7 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
             singles.setdefault(case.code, case.name)
     for name, code in DECODED.items():
         singles.setdefault(code, name)
-    for case in fp_cases():
+    for case in (*fp_cases(), *avx_cases()):
         if case.single:
             singles.setdefault(case.code, case.name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}

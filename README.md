@@ -6,9 +6,10 @@ x86-64-v2 base with BMI1, BMI2, ADX, MOVBE and CRC32) and a subset of
 SIMD and cryptographic instructions, and rejects unsupported encodings.
 
 `x86Isa` defines instruction decoding and execution over a storage
-interface. Its state includes general-purpose and XMM registers, the
+interface. Its state includes general-purpose and vector registers, the
 instruction pointer, six boolean status flags, the direction flag, MXCSR,
-and byte-addressed memory with read, write and execute permissions.
+FS and GS bases, and byte-addressed memory with read, write and execute
+permissions.
 Each step takes its undefined
 flag values from an indexed stream. A REP string instruction does one
 iteration per step, decrementing RCX and leaving the instruction pointer
@@ -26,6 +27,11 @@ MXCSR exception mask is clear. RCP and RSQRT leave MXCSR and EFLAGS
 untouched.
 DPPS and DPPD also fault when a selected input or intermediate is NaN.
 The decoder rejects MMX-register forms.
+
+The AVX subset includes VPXOR, VPBLENDW, VZEROUPPER and VZEROALL.
+Legacy SSE leaves the upper YMM halves alone. These VEX.128 register
+writes clear the destination's upper half, and VEX.256 writes both
+halves. The decoder does not yet accept FS or GS overrides.
 
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, 16-bit BSWAP, and the
@@ -77,6 +83,7 @@ CI uses the `llvm-tools` component of Rust 1.99.1.
 python3 tests/generate_decode.py --check
 python3 tests/generate_exec.py --check
 python3 tests/generate_exec.py --fp --check
+python3 tests/generate_exec.py --avx --check
 ```
 
 Omit `--check` to regenerate the case theories. `--fp` requires native
@@ -84,6 +91,9 @@ x86-64 execution and checks the separate `x86FpCases` theory. Both
 generation and replay check the relative error of CPU-dependent RCP
 and RSQRT lanes and render the committed AMD profile for those lanes.
 Native CI compares the rest of each outcome bit-for-bit.
+The separate `--avx` suite records the upper YMM halves and FS/GS bases.
+It requires native x86-64 Linux, AVX and AVX2, XSAVE, and user-mode
+FSGSBASE.
 
 ## Coverage
 

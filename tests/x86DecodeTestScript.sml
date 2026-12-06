@@ -32,3 +32,10 @@ Theorem decode_cases_agree:
 Proof
   REWRITE_TAC (decode_agrees_def :: decode_cases_def :: agreements)
 QED
+
+Theorem lock_before_vex_rejected:
+  decode [0xF0w; 0xC4w; 0xE1w; 0xF8w; 0x77w] = Rejected ∧
+  decode [0xF0w; 0xC5w; 0xF8w; 0x77w] = Rejected
+Proof
+  EVAL_TAC
+QED

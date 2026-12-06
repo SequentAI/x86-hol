@@ -14,6 +14,7 @@
 #include <cpuid.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,12 @@
 #define OUTCOME_MASK 0xcd5UL /* and DF: the flags an outcome records */
 #define DATA_SIZE 256
 #define STACK_WINDOW 128
+#define XSAVE_SW_BYTES 464
+#define XSAVE_HEADER 512
+#define XSAVE_MAGIC 0x46505853U
+#define XFEATURE_YMM (1U << 2)
+
+enum vector_mode { LEGACY, AVX, AVX2 };
 
 struct test_case {
   uint8_t code[PAGE];
@@ -42,16 +49,28 @@ struct test_case {
   uint32_t stack_prot;
   uint8_t xmm[16][16];
   uint32_t mxcsr;
-  uint32_t padding;
+  uint32_t mode;
+  uint8_t ymmh[16][16];
+  uint64_t fs_base;
+  uint64_t gs_base;
 };
 
 struct context {
   uint64_t regs[16];
   uint64_t rflags;
   uint64_t rip;
-  uint8_t xmm[16][16];
+  uint8_t ymm[16][32];
   uint32_t mxcsr;
+  uint32_t mode;
+  uint64_t fs_base;
+  uint64_t gs_base;
 };
+
+_Static_assert(offsetof(struct context, ymm) == 144 &&
+               offsetof(struct context, mxcsr) == 656 &&
+               offsetof(struct context, mode) == 660 &&
+               offsetof(struct context, fs_base) == 664 &&
+               offsetof(struct context, gs_base) == 672, "enter context layout");
 
 void enter(struct context *context);
 void *jump_target;
@@ -60,27 +79,26 @@ __asm__(
     ".text\n"
     ".globl enter\n"
     "enter:\n"
-    "  ldmxcsr 400(%rdi)\n"
+    "  ldmxcsr 656(%rdi)\n"
+    "  cmpl $0, 660(%rdi)\n"
+    "  je 1f\n"
+    "  .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    "    vmovdqu (144 + 32*\\i)(%rdi), %ymm\\i\n"
+    "  .endr\n"
+    "  movq 664(%rdi), %rax\n"
+    "  wrfsbase %rax\n"
+    "  movq 672(%rdi), %rax\n"
+    "  wrgsbase %rax\n"
+    "  jmp 2f\n"
+    "1:\n"
+    "  .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
+    "    movdqu (144 + 32*\\i)(%rdi), %xmm\\i\n"
+    "  .endr\n"
+    "2:\n"
     "  pushq 128(%rdi)\n"
     "  popfq\n"
     "  movq 136(%rdi), %rax\n"
     "  movq %rax, jump_target(%rip)\n"
-    "  movdqu 144(%rdi), %xmm0\n"
-    "  movdqu 160(%rdi), %xmm1\n"
-    "  movdqu 176(%rdi), %xmm2\n"
-    "  movdqu 192(%rdi), %xmm3\n"
-    "  movdqu 208(%rdi), %xmm4\n"
-    "  movdqu 224(%rdi), %xmm5\n"
-    "  movdqu 240(%rdi), %xmm6\n"
-    "  movdqu 256(%rdi), %xmm7\n"
-    "  movdqu 272(%rdi), %xmm8\n"
-    "  movdqu 288(%rdi), %xmm9\n"
-    "  movdqu 304(%rdi), %xmm10\n"
-    "  movdqu 320(%rdi), %xmm11\n"
-    "  movdqu 336(%rdi), %xmm12\n"
-    "  movdqu 352(%rdi), %xmm13\n"
-    "  movdqu 368(%rdi), %xmm14\n"
-    "  movdqu 384(%rdi), %xmm15\n"
     "  movq 8(%rdi), %rcx\n"
     "  movq 16(%rdi), %rdx\n"
     "  movq 24(%rdi), %rbx\n"
@@ -101,19 +119,64 @@ __asm__(
 
 static sigjmp_buf resume;
 static int caught_signal;
-static siginfo_t caught_info;
 static mcontext_t caught_context;
 /* XMM0..XMM15 as the signal frame saved them; copied here because the frame
    is gone after siglongjmp. */
 static struct _libc_xmmreg caught_xmm[16];
 static uint32_t caught_mxcsr;
+static struct _libc_xmmreg caught_ymmh[16];
+static unsigned ymmh_offset;
+static int caught_ymmh_valid;
+static volatile sig_atomic_t avx_active;
+static volatile uint64_t harness_fs __attribute__((used)), harness_gs __attribute__((used));
+static uint64_t caught_fs, caught_gs;
 
-static void on_signal(int signal, siginfo_t *info, void *context) {
+void signal_entry(int signal, siginfo_t *info, void *context);
+
+/* Restore the harness bases before entering any C (including its prologue). */
+__asm__(
+    ".text\n"
+    ".globl signal_entry\n"
+    ".type signal_entry,@function\n"
+    "signal_entry:\n"
+    "  xorl %ecx, %ecx\n"
+    "  xorl %r8d, %r8d\n"
+    "  cmpl $0, avx_active(%rip)\n"
+    "  je 1f\n"
+    "  rdfsbase %rcx\n"
+    "  rdgsbase %r8\n"
+    "  movq harness_fs(%rip), %rax\n"
+    "  wrfsbase %rax\n"
+    "  movq harness_gs(%rip), %rax\n"
+    "  wrgsbase %rax\n"
+    "1:\n"
+    "  jmp on_signal\n"
+    ".size signal_entry, .-signal_entry\n");
+
+static void capture_ymmh(const uint8_t *fpstate) {
+  uint32_t magic;
+  uint64_t xfeatures, xstate_bv;
+  memcpy(&magic, fpstate + XSAVE_SW_BYTES, sizeof magic);
+  memcpy(&xfeatures, fpstate + XSAVE_SW_BYTES + 8, sizeof xfeatures);
+  caught_ymmh_valid = magic == XSAVE_MAGIC && (xfeatures & XFEATURE_YMM);
+  if (!caught_ymmh_valid) return;
+  memcpy(&xstate_bv, fpstate + XSAVE_HEADER, sizeof xstate_bv);
+  if (xstate_bv & XFEATURE_YMM)
+    memcpy(caught_ymmh, fpstate + ymmh_offset, sizeof caught_ymmh);
+  else
+    memset(caught_ymmh, 0, sizeof caught_ymmh);
+}
+
+__attribute__((used))
+static void on_signal(int signal, siginfo_t *info, void *context, uint64_t fs, uint64_t gs) {
+  caught_fs = fs;
+  caught_gs = gs;
+  (void)info;
   caught_signal = signal;
-  caught_info = *info;
   caught_context = ((ucontext_t *)context)->uc_mcontext;
   memcpy(caught_xmm, caught_context.fpregs->_xmm, sizeof caught_xmm);
   caught_mxcsr = caught_context.fpregs->mxcsr;
+  if (avx_active) capture_ymmh((const uint8_t *)caught_context.fpregs);
   siglongjmp(resume, 1);
 }
 
@@ -136,7 +199,7 @@ static void load_page(uintptr_t base, const uint8_t *bytes, int prot) {
 
 /* XCR0 says whether the OS saves XMM and YMM state; HWCAP2 whether the
    kernel enabled CR4.FSGSBASE for user code. */
-static void print_features(void) {
+static enum vector_mode print_features(void) {
   unsigned brand[12], a, b, c, d, b7, c7;
   for (unsigned i = 0; i < 3; i++)
     __cpuid(0x80000002 + i, brand[4 * i], brand[4 * i + 1], brand[4 * i + 2], brand[4 * i + 3]);
@@ -145,16 +208,27 @@ static void print_features(void) {
   __cpuid_count(7, 0, a, b7, c7, d);
   unsigned xcr0 = 0;
   if (c >> 27 & 1) __asm__("xgetbv" : "=a"(xcr0) : "c"(0) : "edx");
+  unsigned long fsgsbase = getauxval(AT_HWCAP2) >> 1 & 1;
   fprintf(stderr, "CPU features avx %u avx2 %u fma %u f16c %u aes %u vaes %u fsgsbase %u "
           "xcr0 %x hwcap2_fsgsbase %lu\n", c >> 28 & 1, b7 >> 5 & 1, c >> 12 & 1, c >> 29 & 1,
-          c >> 25 & 1, c7 >> 9 & 1, b7 & 1, xcr0, getauxval(AT_HWCAP2) >> 1 & 1);
+          c >> 25 & 1, c7 >> 9 & 1, b7 & 1, xcr0, fsgsbase);
+  if (!(c >> 28 & 1) || (xcr0 & 6) != 6 || !fsgsbase) return LEGACY;
+  __cpuid_count(0xD, 2, a, ymmh_offset, c, d);
+  return b7 >> 5 & 1 ? AVX2 : AVX;
+}
+
+static void print_vectors(const struct _libc_xmmreg regs[16]) {
+  for (int i = 0; i < 16; i++) {
+    const uint32_t *lanes = regs[i].element;
+    printf(" %08x%08x%08x%08x", lanes[3], lanes[2], lanes[1], lanes[0]);
+  }
 }
 
 int main(void) {
   unsigned eax, ebx, ecx, edx;
   __cpuid(0, eax, ebx, ecx, edx);
   fprintf(stderr, "CPU vendor %.4s%.4s%.4s\n", (char *)&ebx, (char *)&edx, (char *)&ecx);
-  print_features();
+  const enum vector_mode available = print_features();
   /* A line per case, so a run that stalls shows the case it stalled on. */
   setvbuf(stdout, NULL, _IOLBF, 0);
   /* Each page is followed by an inaccessible one, as in the model's test
@@ -170,7 +244,7 @@ int main(void) {
   static uint8_t alternate_stack[1 << 16];
   stack_t alternate = {.ss_sp = alternate_stack, .ss_size = sizeof alternate_stack};
   if (sigaltstack(&alternate, NULL)) fail("sigaltstack");
-  struct sigaction action = {.sa_sigaction = on_signal, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+  struct sigaction action = {.sa_sigaction = signal_entry, .sa_flags = SA_SIGINFO | SA_ONSTACK};
   sigemptyset(&action.sa_mask);
   const int signals[] = {SIGTRAP, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
   for (int i = 0; i < 5; i++)
@@ -183,15 +257,36 @@ int main(void) {
                          REG_RSI, REG_RDI, REG_R8,  REG_R9,  REG_R10, REG_R11,
                          REG_R12, REG_R13, REG_R14, REG_R15};
   while (fread(&test, sizeof test, 1, stdin) == 1) {
+    if (test.mode > available) {
+      fprintf(stderr, "case needs %s, XSAVE and user FSGSBASE\n", test.mode == AVX2 ? "AVX2" : "AVX");
+      return 2;
+    }
     load_page(CODE_BASE, test.code, PROT_READ | PROT_EXEC);
     load_page(DATA_BASE, test.data, (int)test.data_prot);
     load_page(STACK_BASE, test.stack, (int)test.stack_prot);
     memcpy(context.regs, test.regs, sizeof context.regs);
-    memcpy(context.xmm, test.xmm, sizeof context.xmm);
+    for (int i = 0; i < 16; i++) {
+      memcpy(context.ymm[i], test.xmm[i], 16);
+      memcpy(context.ymm[i] + 16, test.ymmh[i], 16);
+    }
     context.rflags = 0x202 | (test.rflags & FLAG_MASK);
     context.rip = test.rip;
     context.mxcsr = test.mxcsr;
-    if (sigsetjmp(resume, 1) == 0) enter(&context);
+    context.mode = test.mode;
+    context.fs_base = test.fs_base;
+    context.gs_base = test.gs_base;
+    if (sigsetjmp(resume, 1) == 0) {
+      if (test.mode != LEGACY) {
+        __asm__ volatile ("rdfsbase %0; rdgsbase %1" : "=r"(harness_fs), "=r"(harness_gs));
+        avx_active = 1;
+      }
+      enter(&context);
+    }
+    avx_active = 0;
+    if (test.mode != LEGACY && !caught_ymmh_valid) {
+      fprintf(stderr, "signal frame has no YMM upper halves\n");
+      return 2;
+    }
     const uint32_t reset = 0x1f80;
     __asm__ volatile ("ldmxcsr %0" : : "m" (reset));
     uint64_t rip = (uint64_t)caught_context.gregs[REG_RIP];
@@ -200,9 +295,10 @@ int main(void) {
       for (int i = 0; i < 16; i++)
         printf(" %llx", (unsigned long long)caught_context.gregs[order[i]]);
       printf(" %llx", (unsigned long long)(caught_context.gregs[REG_EFL] & OUTCOME_MASK));
-      for (int i = 0; i < 16; i++) {
-        const uint32_t *lanes = caught_xmm[i].element;
-        printf(" %08x%08x%08x%08x", lanes[3], lanes[2], lanes[1], lanes[0]);
+      print_vectors(caught_xmm);
+      if (test.mode != LEGACY) {
+        print_vectors(caught_ymmh);
+        printf(" %llx %llx", (unsigned long long)caught_fs, (unsigned long long)caught_gs);
       }
     } else if (caught_signal == SIGSEGV && caught_context.gregs[REG_TRAPNO] == 14) {
       /* Bits 4 and 1 of the page-fault error code mark an instruction fetch

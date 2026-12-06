@@ -537,12 +537,16 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("andn with an F3 prefix", "f3c4e2f0f2c0"),
     ("andn with a REX prefix", "40c4e2f0f2c0"),
     ("andn after a REX byte and a 2E prefix", "402ec4e278f2c1"),
-    ("vzeroupper (C5)", "c5f877"),
+    ("vzeroupper after a REX byte and a segment prefix", "402ec5f877"),
+    ("vzeroupper with a 66 prefix", "66c5f877"),
+    ("vzeroupper with an F2 prefix", "f2c5f877"),
+    ("vzeroupper with an F3 prefix", "f3c5f877"),
 ]}
 
 # Extra LLVM decode cases, including conflicting legacy prefixes where
 # unicorn lets 66 win over F2 or F3.
 DECODED = {name: bytes.fromhex(h) for name, h in [
+    ("vzeroupper (C4)", "c4e1f877"),
     ("roundps (66 0F 3A 08)", "660f3a08c104"),
     ("dpps (66 0F 3A 40)", "660f3a40c1ff"),
     ("pshuflw with 66 before F2", "66f20f70c11b"),
@@ -570,6 +574,8 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
     ("bextr with VEX.L = 1", "c4e2f4f7c0"),
     ("F5 with the 66 prefix (no PDEP, PEXT or BZHI)", "c4e2f1f5c0"),
     ("rorx with vvvv in use", "c4e3f3f0c002"),
+    ("vzeroupper with vvvv in use (C5)", "c5f077"),
+    ("vzeroupper with vvvv in use (C4)", "c4e1f077"),
     ("andn's group F3 /4", "c4e2f0f3e0"),
     ("andn's opcode in map 0F (C4 map 1)", "c4e1f0f2c0"),
     ("pslld with a memory operand (66 0F 72 /6)", "660f723003"),
@@ -681,6 +687,13 @@ INTERESTING = [0, 1, 7, 8, 0x7F, 0x80, 0xFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF,
                0x100000000, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, MASK64]
 
 
+@dataclass(frozen=True)
+class AvxState:
+    ymmh: tuple[int, ...] = (0,) * 16
+    fs_base: int = 0
+    gs_base: int = 0
+
+
 @dataclass
 class ExecCase:
     name: str
@@ -705,6 +718,8 @@ class ExecCase:
     expected_xmm: tuple[int, int] | None = None  # register number, value
     expected_data: tuple[int, bytes] | None = None  # DATA_BASE offset, bytes
     mxcsr: int = MXCSR_RESET
+    avx: AvxState | None = None
+    needs_avx2: bool = False
     xmm0_approximations: tuple[tuple[float, int], ...] = ()  # ideal, captured per low lane
 
 

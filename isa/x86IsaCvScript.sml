@@ -78,6 +78,9 @@ Definition abstract_state_def:
   abstract_state (s:finite_state) : x86_state =
     <| regs := lookup_word 0w s.regs;
        xmm := lookup_word 0w s.xmm;
+       ymmh := lookup_word 0w s.ymmh;
+       fs_base := s.fs_base;
+       gs_base := s.gs_base;
        rip := s.rip;
        flags := s.flags;
        df := s.df;
@@ -102,13 +105,16 @@ QED
 Triviality abstract_reads:
   read_reg functional_storage (abstract_state s) r = read_reg finite_storage s r ∧
   read_xmm functional_storage (abstract_state s) x = read_xmm finite_storage s x ∧
+  read_ymmh functional_storage (abstract_state s) x = read_ymmh finite_storage s x ∧
+  (abstract_state s).fs_base = s.fs_base ∧
+  (abstract_state s).gs_base = s.gs_base ∧
   functional_storage.get_byte (abstract_state s).mem a = finite_storage.get_byte s.mem a ∧
   functional_storage.get_perm (abstract_state s).perms a = finite_storage.get_perm s.perms a ∧
   (abstract_state s).rip = s.rip ∧
   (abstract_state s).flags = s.flags ∧
   (abstract_state s).df = s.df
 Proof
-  simp[read_reg_def, read_xmm_def, functional_storage_def, finite_storage_def,
+  simp[read_reg_def, read_xmm_def, read_ymmh_def, functional_storage_def, finite_storage_def,
        abstract_state_def]
 QED
 
@@ -119,10 +125,19 @@ Triviality abstract_updates:
   write_reg functional_storage r v (abstract_state s) =
     abstract_state (write_reg finite_storage r v s) ∧
   write_xmm functional_storage x w (abstract_state s) =
-    abstract_state (write_xmm finite_storage x w s)
+    abstract_state (write_xmm finite_storage x w s) ∧
+  write_ymmh functional_storage x w (abstract_state s) =
+    abstract_state (write_ymmh finite_storage x w s)
 Proof
-  simp[write_reg_def, write_xmm_def, functional_storage_def, finite_storage_def,
+  simp[write_reg_def, write_xmm_def, write_ymmh_def, functional_storage_def, finite_storage_def,
        abstract_state_def]
+QED
+
+Triviality abstract_zero_vec_regs:
+  ∀n xs. zero_vec_regs functional_storage n (lookup_word 0w xs) =
+         lookup_word 0w (zero_vec_regs finite_storage n xs)
+Proof
+  Induct >> simp[zero_vec_regs_def, functional_storage_def, finite_storage_def]
 QED
 
 Triviality abstract_write_bytes:
@@ -244,6 +259,13 @@ Proof
   simp[read_aligned_xmm_def, abstract_reads, abstract_address_of, abstract_load128]
 QED
 
+Triviality abstract_read_vex_vec:
+  read_vex_vec functional_storage (abstract_state s) len vl src =
+    read_vex_vec finite_storage s len vl src
+Proof
+  Cases_on `src` >> simp[read_vex_vec_def, abstract_reads, abstract_address_of, abstract_load128]
+QED
+
 Triviality abstract_read_vec:
   read_vec functional_storage (abstract_state s) len n src = read_vec finite_storage s len n src
 Proof
@@ -344,7 +366,8 @@ Proof
    (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
-         abstract_read_vec, abstract_maskmov,
+         abstract_read_vec, abstract_read_vex_vec, write_vex_vec_def,
+         abstract_maskmov,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
          abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
          abstract_next_rip, abstract_result_def, case_abstract_result,
@@ -357,7 +380,8 @@ Proof
     rw[abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
        next_rip_def, abstract_reads, abstract_write_sized, abstract_push] >>
     gvs[case_abstract_result] >> rpt CASE_TAC >>
-    gvs[abstract_result_def, abstract_write_operand, abstract_next_rip, abstract_access_ok]))
+    gvs[abstract_result_def, abstract_write_operand, abstract_next_rip, abstract_access_ok] >>
+    simp[abstract_state_def, abstract_zero_vec_regs]))
 QED
 
 Definition step_cv_def:
@@ -444,7 +468,9 @@ Definition cv_address_of_def:
     (case base of NONE => 0w | SOME b => cv_read_reg s b) +
     (case index of NONE => 0w | SOME i => cv_read_reg s i << w2n scale) + disp ∧
   cv_address_of (s:finite_state) len (RipRel disp) = s.rip + n2w len + disp ∧
-  cv_address_of s len (Addr32 a) = cv_address_of s len a && 0xFFFFFFFFw
+  cv_address_of s len (Addr32 a) = cv_address_of s len a && 0xFFFFFFFFw ∧
+  cv_address_of s len (Segment seg a) =
+    (if seg = FS then s.fs_base else s.gs_base) + cv_address_of s len a
 End
 
 Triviality cv_address_of_eq:
@@ -537,8 +563,36 @@ Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
 
+Definition cv_read_ymmh_def:
+  cv_read_ymmh s x = read_ymmh finite_storage s x
+End
+
+Definition cv_write_ymmh_def:
+  cv_write_ymmh x v s = write_ymmh finite_storage x v s
+End
+
+Definition cv_write_vex_vec_def:
+  cv_write_vex_vec vl d lo hi s = write_vex_vec finite_storage vl d lo hi s
+End
+
+Definition cv_read_vex_vec_def:
+  cv_read_vex_vec s len vl src = read_vex_vec finite_storage s len vl src
+End
+
+Definition cv_zero_vec_regs_def:
+  cv_zero_vec_regs 0 (xs:word128 spt) = xs ∧
+  cv_zero_vec_regs (SUC n) xs = insert_word (n2w n : word4) (0w:word128) (cv_zero_vec_regs n xs)
+End
+
+Triviality cv_zero_vec_regs_eq:
+  ∀n xs. cv_zero_vec_regs n xs = zero_vec_regs finite_storage n xs
+Proof
+  Induct >> simp[cv_zero_vec_regs_def, zero_vec_regs_def, finite_storage_def]
+QED
+
 val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_def,
-               cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
+               cv_read_ymmh_def, cv_write_ymmh_def, cv_write_vex_vec_def, cv_read_vex_vec_def,
+               cv_zero_vec_regs_eq, cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
@@ -665,10 +719,14 @@ val () = app cv_auto_trans
    fp_convert_lanes_def, fp_convert_result_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def];
-val () = app translate_specialised [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def];
+val () = app translate_specialised
+  [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def, read_ymmh_def, write_ymmh_def,
+   write_vex_vec_def];
+val () = translate cv_zero_vec_regs_def;
+val () = translate address_offset_def;
 val () = translate cv_address_of_def;
 val () = app translate_specialised
-  [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, maskmov_def, write_sized_def,
+  [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, read_vex_vec_def, maskmov_def, write_sized_def,
    read_operand_def, write_operand_def, push_def];
 val () = translate cv_enter_frames_def;
 val () = app translate_specialised

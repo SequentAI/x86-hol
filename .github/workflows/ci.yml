@@ -33,7 +33,8 @@ jobs:
             x86DecodeCasesTheory x86DecodeTestTheory x86ExecCasesTheory \
             x86ExecTestTheory x86UndefinedFlagsTheory x86FpCasesTheory x86FpTestTheory \
             binary64RoundProofTheory binary64Theory binary64FlagsTheory binary64ArithTheory \
-            binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory
+            binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory \
+            x86AvxCasesTheory x86AvxTestTheory
 
   native:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -57,3 +58,6 @@ jobs:
 
       - name: Check floating-point execution and MXCSR on x86-64 hardware
         run: python3 tests/generate_exec.py --fp --check
+
+      - name: Check AVX execution and vector state on x86-64 hardware
+        run: python3 tests/generate_exec.py --avx --check

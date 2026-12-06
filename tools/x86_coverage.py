@@ -248,6 +248,9 @@ HOL_FORMS: dict[str, set[str]] = {
     # Keyed by their lane size.
     "Pinsr S8": {"PINSRB"}, "Pinsr S16": {"PINSRW"}, "Pinsr S32": {"PINSRD"},
     "Pinsr S64": {"PINSRQ", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
+    "VPbinop V128 PXOR": {"VPXOR"}, "VPbinop V256 PXOR": {"VPXOR"},
+    "VPbinopImm V128 PBLENDW": {"VPBLENDW"}, "VPbinopImm V256 PBLENDW": {"VPBLENDW"},
+    "Vzeroupper": {"VZEROUPPER"}, "Vzeroall": {"VZEROALL"},
     "Pextr S8": {"PEXTRB"}, "Pextr S16": {"PEXTRW", "PEXTRW_SSE4"},
     "Pextr S32": {"PEXTRD", "MOVD", "MOVSS", "EXTRACTPS"},
     "Pextr S64": {"PEXTRQ", "MOVQ", "MOVSD_XMM", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
@@ -304,6 +307,8 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:3])
     if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ"):
         return " ".join(words[:2])
+    if words[0] in ("VPbinop", "VPbinopImm"):
+        return " ".join(words[:3])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")
         arity = 4 if op in ("FpArith", "FpHorizontal") else 3
@@ -340,8 +345,8 @@ REXES = [None, *range(0x40, 0x50)]
 ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment"}
 BEFORE_VEX = "REX, 66, F2 or F3 before VEX"
 # Prefix orders swept before VEX words: segment and 67 prefixes are allowed
-# there, REX, 66, F2 and F3 make the word #UD.
-VEX_PREFIXES = [[0x2E], [0x67], [0x2E, 0x67], [0x40], [0x48], [0x66], [0xF2], [0xF3],
+# there, REX, 66, F2, F3 and LOCK make the word #UD.
+VEX_PREFIXES = [[0x2E], [0x67], [0x2E, 0x67], [0x40], [0x48], [0x66], [0xF2], [0xF3], [0xF0],
                 [0x40, 0x2E], [0x2E, 0x40], [0x2E, 0x66]]
 
 
@@ -361,7 +366,9 @@ def heads() -> list[bytes]:
     for prefixes in VEX_PREFIXES:
         for pp in range(4):
             for op in range(256):
-                for mmmmm in (2, 3):
+                for length in (0, 1):
+                    out.append(bytes(prefixes + [0xC5, 0xF8 | length << 2 | pp, op]))
+                for mmmmm in (1, 2, 3):
                     for w in (0, 1):
                         out.append(bytes(prefixes + [0xC4, 0xE0 | mmmmm, w << 7 | 0xF << 3 | pp,
                                                      op]))
