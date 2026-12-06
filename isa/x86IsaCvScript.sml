@@ -726,6 +726,10 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,
                             pblendvb_def, pcmpd_lane_def, pcmpd_def, pwiden_byte_def,
                             pwiden_pair_def, pwiden_def, pbinop_result_def, pimm_result_def];
+val () = app cv_auto_trans
+  [vperm2_half_def, vperm_lane_def, vperm32_half_def, vperm64_half_def, vpermil_lanes_def,
+   vpermil_half_def, vpermil_imm_half_def, broadcast_bytes_def, broadcast_lanes_def,
+   broadcast_half_def, vshift_lanes_def, vshift_half_def, vtest_flags_def, vmask_merge_def];
 val () = cv_auto_trans
   (SIMP_RULE (srw_ss())
      [fp_daz_def, fp_order_def, fp_compare_bits, fp_magnitude_lt_def,
