@@ -1092,7 +1092,7 @@ Definition decode_vex_op_def:
          else if vex.pp = 1w ∧ op = 0xEFw then
            (case decode_modrm bits rest of
               Decoded (d, src) n =>
-                Decoded (VPbinop vl (THE (pbinop_opcode 0x66w op)) d vex.vvvv src) n
+                Decoded (VPbinop vl PXOR d vex.vvvv src) n
             | other => unmatched other)
          else Rejected)
       else if vex.mmap = 3w ∧ vex.pp = 1w ∧ pimm_0f3a op = SOME PBLENDW then
