@@ -1,5 +1,5 @@
 Theory x86AvxTest
-Ancestors x86IsaCv x86ExecTest x86AvxCases
+Ancestors x86Isa x86IsaCv x86ExecTest x86AvxCases
 Libs cv_transLib wordsLib
 
 Definition avx_agrees_def:
