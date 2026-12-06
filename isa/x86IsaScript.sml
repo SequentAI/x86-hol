@@ -1089,9 +1089,10 @@ Definition decode_vex_op_def:
       if vex.mmap = 1w then
         (if op = 0x77w ∧ vex.pp = 0w ∧ vex.vvvv = 0w then
            Decoded (if vex.l then Vzeroall else Vzeroupper) 0
-         else if vex.pp = 1w ∧ pbinop_opcode 0x66w op = SOME PXOR then
+         else if vex.pp = 1w ∧ op = 0xEFw then
            (case decode_modrm bits rest of
-              Decoded (d, src) n => Decoded (VPbinop vl PXOR d vex.vvvv src) n
+              Decoded (d, src) n =>
+                Decoded (VPbinop vl (THE (pbinop_opcode 0x66w op)) d vex.vvvv src) n
             | other => unmatched other)
          else Rejected)
       else if vex.mmap = 3w ∧ vex.pp = 1w ∧ pimm_0f3a op = SOME PBLENDW then

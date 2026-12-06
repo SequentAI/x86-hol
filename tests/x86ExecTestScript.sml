@@ -57,10 +57,9 @@ End
 
 Definition test_state_def:
   test_state code ((entry, regs, xmm, flag_bits, data, ret, data_perm, stack_perm) : exec_input) =
-    <| regs := put_many 0 regs LN; xmm := put_many 0 xmm LN; ymmh := LN;
-       fs_base := 0w; gs_base := 0w; rip := entry; flags := word_flags flag_bits;
-       df := F; mxcsr := 0x1F80w; mem := test_mem code data ret;
-       perms := test_perms data_perm stack_perm |> : finite_state
+    x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) LN 0w 0w entry
+      (word_flags flag_bits) F 0x1F80w
+      (test_mem code data ret) (test_perms data_perm stack_perm) : finite_state
 End
 
 (* The fault that stopped the run, if any, and the last state reached:
@@ -89,20 +88,25 @@ Definition windows_agree_def:
     read_mem (0x301000 - LENGTH stack) (LENGTH stack) t.mem = stack
 End
 
+Definition observe_run_def:
+  observe_run cpu (Reached rip regs xmm flag_bits mask) s =
+    run_to cpu rip fuel (word_flags flag_bits) s ∧
+  observe_run cpu (Faulted k) s = run_to cpu 0w fuel (word_flags 0w) s
+End
+
+Definition outcome_agrees_def:
+  (outcome_agrees (Reached rip regs xmm flag_bits mask) (fault, t:finite_state) ⇔
+    fault = NONE ∧ read_regs 16 0 t.regs = regs ∧ read_xmms 16 0 t.xmm = xmm ∧
+    flags_word t.flags t.df && mask = flag_bits) ∧
+  (outcome_agrees (Faulted k) (fault, t) ⇔ fault = SOME k)
+End
+
 Definition agrees_mxcsr_def:
   agrees_mxcsr cpu mxcsr expected ((code, input, outcome, data, stack) : exec_case) ⇔
-    let s = test_state code input with mxcsr := mxcsr in
-    case outcome of
-      Reached rip regs xmm flag_bits mask =>
-        (case run_to cpu rip fuel (word_flags flag_bits) s of
-           (NONE, t) => read_regs 16 0 t.regs = regs ∧ read_xmms 16 0 t.xmm = xmm ∧
-                        flags_word t.flags t.df && mask = flag_bits ∧
-                        t.mxcsr = expected ∧ windows_agree data stack t
-         | (SOME _, _) => F)
-    | Faulted k =>
-        (case run_to cpu 0w fuel (word_flags 0w) s of
-           (SOME k', t) => k' = k ∧ t.mxcsr = expected ∧ windows_agree data stack t
-         | (NONE, _) => F)
+    let s = test_state code input with mxcsr := mxcsr;
+        (fault, t) = observe_run cpu outcome s
+    in
+      outcome_agrees outcome (fault, t) ∧ t.mxcsr = expected ∧ windows_agree data stack t
 End
 
 Definition agrees_def:

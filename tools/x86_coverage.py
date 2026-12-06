@@ -18,10 +18,10 @@ Each iform is put in a tier by its XED ISA set and instruction class:
   3    256-bit AVX, AVX2 and FMA; LOCK forms, fences, FS/GS base, SYSCALL
   out  system and I/O, x87 and MMX, AVX-512, and everything newer
 
-Words with a LOCK, FS or GS segment prefix are reported in rows of their
-own and do not count towards their iform, as are VEX words after a REX, 66,
-F2 or F3 byte, which the SDM makes #UD (XED reads some of them, such as
-40 2E C4 ..., as the VEX instruction).
+LOCK words count towards XED's separate *_LOCK forms and are also reported
+in their own row. FS/GS overrides and VEX after a forbidden prefix are
+reported separately without counting towards their iforms. XED reads some
+of those VEX words (such as 40 2E C4 ...) even though the SDM rejects them.
 
 Tier-1 iforms the sweep can't reach are XED's forms for other modes (32-bit
 operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
@@ -247,6 +247,9 @@ HOL_FORMS: dict[str, set[str]] = {
     # Keyed by their lane size.
     "Pinsr S8": {"PINSRB"}, "Pinsr S16": {"PINSRW"}, "Pinsr S32": {"PINSRD"},
     "Pinsr S64": {"PINSRQ", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
+    "VPbinop V128 PXOR": {"VPXOR"}, "VPbinop V256 PXOR": {"VPXOR"},
+    "VPbinopImm V128 PBLENDW": {"VPBLENDW"}, "VPbinopImm V256 PBLENDW": {"VPBLENDW"},
+    "Vzeroupper": {"VZEROUPPER"}, "Vzeroall": {"VZEROALL"},
     "Pextr S8": {"PEXTRB"}, "Pextr S16": {"PEXTRW", "PEXTRW_SSE4"},
     "Pextr S32": {"PEXTRD", "MOVD", "MOVSS", "EXTRACTPS"},
     "Pextr S64": {"PEXTRQ", "MOVQ", "MOVSD_XMM", "MOVLPS", "MOVLPD", "MOVHPS", "MOVHPD"},
@@ -303,6 +306,8 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:3])
     if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ"):
         return " ".join(words[:2])
+    if words[0] in ("VPbinop", "VPbinopImm"):
+        return " ".join(words[:3])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")
         arity = 4 if op in ("FpArith", "FpHorizontal") else 3
@@ -340,7 +345,7 @@ ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment"}
 BEFORE_VEX = "REX, 66, F2 or F3 before VEX"
 # Prefix orders swept before VEX words: segment and 67 prefixes are allowed
 # there, REX, 66, F2 and F3 make the word #UD.
-VEX_PREFIXES = [[0x2E], [0x67], [0x2E, 0x67], [0x40], [0x48], [0x66], [0xF2], [0xF3],
+VEX_PREFIXES = [[0x2E], [0x67], [0x2E, 0x67], [0x40], [0x48], [0x66], [0xF2], [0xF3], [0xF0],
                 [0x40, 0x2E], [0x2E, 0x40], [0x2E, 0x66]]
 
 
@@ -360,7 +365,9 @@ def heads() -> list[bytes]:
     for prefixes in VEX_PREFIXES:
         for pp in range(4):
             for op in range(256):
-                for mmmmm in (2, 3):
+                for length in (0, 1):
+                    out.append(bytes(prefixes + [0xC5, 0xF8 | length << 2 | pp, op]))
+                for mmmmm in (1, 2, 3):
                     for w in (0, 1):
                         out.append(bytes(prefixes + [0xC4, 0xE0 | mmmmm, w << 7 | 0xF << 3 | pp,
                                                      op]))
@@ -454,6 +461,9 @@ class Iform:
     groups: dict[tuple, list[bytes]] = field(default_factory=dict)
     seen: Counter = field(default_factory=Counter)
 
+    def includes_row(self, row: str) -> bool:
+        return not row or row == "LOCK" and self.iclass.endswith("_LOCK")
+
 
 GROUP_SAMPLES = 4
 
@@ -476,7 +486,7 @@ def sweep(probe: Path, rng: random.Random, iforms: dict[str, Iform]) -> None:
                 word = (head + bytes([int(byte, 16)]) + tails[int(index)])[:int(length)]
                 iform = iforms[name]
                 row = row_of(word)
-                iform.words += not row
+                iform.words += iform.includes_row(row)
                 group = (row, head[:-1], int(byte, 16) >> 6)
                 n = iform.seen[group]
                 iform.seen[group] += 1
@@ -686,13 +696,14 @@ def main() -> None:
     for (iform, row, word), h, l in zip(picked, hol, llvm):
         xed_length = len(word) if iform else None
         allowed = HOL_FORMS.get(hol_key(h.text), set()) if h.length else set()
+        iclass = iform.iclass.removesuffix("_LOCK") if iform else ""
         if h.length is not None:
             reasons = [why for why, bad in (
                 ("XED rejects", xed_length is None),
                 ("llvm-objdump rejects", l.length is None),
                 ("XED length", xed_length is not None and h.length != xed_length),
                 ("llvm-objdump length", l.length is not None and h.length != l.length),
-                ("class", iform is not None and iform.iclass not in allowed),
+                ("class", iform is not None and iclass not in allowed),
                 ("vendor-defined", iform is not None and vendor_defined(iform.iclass, word)))
                 if bad]
             llvm_only = {"llvm-objdump rejects", "llvm-objdump length"}
@@ -708,12 +719,13 @@ def main() -> None:
         if row:
             per_row[row]["words"] += 1
             per_row[row]["decoded"] += h.length is not None
+        if not iform.includes_row(row):
             continue
         counts = per_iform[iform.name]
         counts["samples"] += 1
         if not vendor_defined(iform.iclass, word):
             counts["in scope"] += 1
-            counts["decoded"] += h.length == xed_length and iform.iclass in allowed
+            counts["decoded"] += h.length == xed_length and iclass in allowed
 
     report = []
     for iform in iforms.values():
