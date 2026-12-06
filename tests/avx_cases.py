@@ -1,5 +1,7 @@
 """Native-only AVX cases. Every register starts with distinct lower and upper halves."""
-from cases import CF, DATA_BASE, OF, RDI, RSP, STACK_TOP, ZF, AvxState, ExecCase
+from dataclasses import replace
+
+from cases import CF, DATA_BASE, OF, RAX, RDI, RSP, STACK_TOP, ZF, AvxState, ExecCase
 
 
 def avx_cases() -> list[ExecCase]:
@@ -16,6 +18,8 @@ def avx_cases() -> list[ExecCase]:
         return ExecCase(name, bytes.fromhex(code), regs, CF | ZF | OF, xmm=xmm,
                         data=data, avx=state, needs_avx2=avx2)
 
+    fs_offset = replace(state, fs_base=8)
+    fs_read = replace(state, fs_base=0x1234FEDCBA98)
     return [
         case("legacy pxor preserves upper halves", "660fefc1"),
         case("vpxor xmm clears its upper half (C5, extended destination)", "c569efcb"),
@@ -27,4 +31,11 @@ def avx_cases() -> list[ExecCase]:
         case("vpblendw ymm applies the immediate mask to both halves", "c4e36d0ec3a5", avx2=True),
         case("vzeroupper leaves the lower halves intact", "c5f877"),
         case("vzeroall clears both halves", "c5fc77"),
+        # LLVM reports DS for the first order and rejects 66-prefixed EAX.
+        # Check those sequences against native execution.
+        replace(case("DS after FS on MOV", "643e8a0790"),
+                avx=fs_offset, single=False, expected_reg=(RAX, 8)),
+        replace(case("DS before FS on MOV", "3e648a07"), avx=fs_offset, expected_reg=(RAX, 8)),
+        replace(case("66-prefixed RDFSBASE writes EAX", "66f30faec090"),
+                avx=fs_read, single=False, expected_reg=(RAX, 0xFEDCBA98)),
     ]
