@@ -128,7 +128,30 @@ static struct _libc_xmmreg caught_ymmh[16];
 static unsigned ymmh_offset;
 static int caught_ymmh_valid;
 static volatile sig_atomic_t avx_active;
-static uint64_t harness_fs, harness_gs, caught_fs, caught_gs;
+static volatile uint64_t harness_fs __attribute__((used)), harness_gs __attribute__((used));
+static uint64_t caught_fs, caught_gs;
+
+void signal_entry(int signal, siginfo_t *info, void *context);
+
+/* Restore the harness bases before entering any C (including its prologue). */
+__asm__(
+    ".text\n"
+    ".globl signal_entry\n"
+    ".type signal_entry,@function\n"
+    "signal_entry:\n"
+    "  xorl %ecx, %ecx\n"
+    "  xorl %r8d, %r8d\n"
+    "  cmpl $0, avx_active(%rip)\n"
+    "  je 1f\n"
+    "  rdfsbase %rcx\n"
+    "  rdgsbase %r8\n"
+    "  movq harness_fs(%rip), %rax\n"
+    "  wrfsbase %rax\n"
+    "  movq harness_gs(%rip), %rax\n"
+    "  wrgsbase %rax\n"
+    "1:\n"
+    "  jmp on_signal\n"
+    ".size signal_entry, .-signal_entry\n");
 
 static void capture_ymmh(const uint8_t *fpstate) {
   uint32_t magic;
@@ -144,15 +167,10 @@ static void capture_ymmh(const uint8_t *fpstate) {
     memset(caught_ymmh, 0, sizeof caught_ymmh);
 }
 
-__attribute__((no_stack_protector))
-static void on_signal(int signal, siginfo_t *info, void *context) {
-  if (avx_active) {
-    uint64_t fs, gs;
-    __asm__ volatile ("rdfsbase %0; rdgsbase %1; wrfsbase %2; wrgsbase %3"
-                      : "=&r"(fs), "=&r"(gs) : "r"(harness_fs), "r"(harness_gs) : "memory");
-    caught_fs = fs;
-    caught_gs = gs;
-  }
+__attribute__((used))
+static void on_signal(int signal, siginfo_t *info, void *context, uint64_t fs, uint64_t gs) {
+  caught_fs = fs;
+  caught_gs = gs;
   (void)info;
   caught_signal = signal;
   caught_context = ((ucontext_t *)context)->uc_mcontext;
@@ -226,7 +244,7 @@ int main(void) {
   static uint8_t alternate_stack[1 << 16];
   stack_t alternate = {.ss_sp = alternate_stack, .ss_size = sizeof alternate_stack};
   if (sigaltstack(&alternate, NULL)) fail("sigaltstack");
-  struct sigaction action = {.sa_sigaction = on_signal, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+  struct sigaction action = {.sa_sigaction = signal_entry, .sa_flags = SA_SIGINFO | SA_ONSTACK};
   sigemptyset(&action.sa_mask);
   const int signals[] = {SIGTRAP, SIGSEGV, SIGBUS, SIGILL, SIGFPE};
   for (int i = 0; i < 5; i++)

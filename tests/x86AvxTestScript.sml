@@ -28,3 +28,10 @@ fun check n =
 
 val count = numSyntax.int_of_term (rhs (concl avx_case_count_def));
 val () = app check (List.tabulate (count, I));
+
+Theorem vex_trial_scope:
+  execute_with ops cpu u (VPbinop V128 PADDW d v src) len s = Fault Unsupported ∧
+  execute_with ops cpu u (VPbinopImm V256 SHUFPD d v src imm) len s = Fault Unsupported
+Proof
+  simp[execute_with_def]
+QED

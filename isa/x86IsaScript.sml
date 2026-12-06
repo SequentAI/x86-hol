@@ -4346,7 +4346,8 @@ Definition execute_with_def:
                  with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (VPbinop vl op d v src) len s =
-    (case read_vex_vec ops s len vl src of
+    (if op ≠ PXOR then Fault Unsupported
+     else case read_vex_vec ops s len vl src of
        Fault f => Fault f
      | Next (lo, hi) =>
          Next (write_vex_vec ops vl d
@@ -4354,7 +4355,8 @@ Definition execute_with_def:
                  (pbinop_result op (read_ymmh ops s v) hi) s
                with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VPbinopImm vl op d v src imm) len s =
-    (case read_vex_vec ops s len vl src of
+    (if op ≠ PBLENDW then Fault Unsupported
+     else case read_vex_vec ops s len vl src of
        Fault f => Fault f
      | Next (lo, hi) =>
          Next (write_vex_vec ops vl d

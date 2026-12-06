@@ -696,14 +696,13 @@ def main() -> None:
     for (iform, row, word), h, l in zip(picked, hol, llvm):
         xed_length = len(word) if iform else None
         allowed = HOL_FORMS.get(hol_key(h.text), set()) if h.length else set()
-        iclass = iform.iclass.removesuffix("_LOCK") if iform else ""
         if h.length is not None:
             reasons = [why for why, bad in (
                 ("XED rejects", xed_length is None),
                 ("llvm-objdump rejects", l.length is None),
                 ("XED length", xed_length is not None and h.length != xed_length),
                 ("llvm-objdump length", l.length is not None and h.length != l.length),
-                ("class", iform is not None and iclass not in allowed),
+                ("class", iform is not None and iform.iclass not in allowed),
                 ("vendor-defined", iform is not None and vendor_defined(iform.iclass, word)))
                 if bad]
             llvm_only = {"llvm-objdump rejects", "llvm-objdump length"}
@@ -725,7 +724,7 @@ def main() -> None:
         counts["samples"] += 1
         if not vendor_defined(iform.iclass, word):
             counts["in scope"] += 1
-            counts["decoded"] += h.length == xed_length and iclass in allowed
+            counts["decoded"] += h.length == xed_length and iform.iclass in allowed
 
     report = []
     for iform in iforms.values():
