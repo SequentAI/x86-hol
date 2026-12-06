@@ -263,7 +263,7 @@ Triviality abstract_read_vex_vec:
   read_vex_vec functional_storage (abstract_state s) len vl src =
     read_vex_vec finite_storage s len vl src
 Proof
-  Cases_on `src` >> simp[read_vex_vec_def, abstract_reads, abstract_address_of, abstract_load128]
+  Cases_on `src` >> simp[read_vex_vec_def, abstract_reads, abstract_address_of, abstract_load, abstract_load128]
 QED
 
 Triviality abstract_read_vec:
@@ -691,7 +691,8 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             str_elem_def, str_le_def, str_any_def, str_ranges_def, str_ordered_def,
                             str_bit_def, str_mask_def, str_elen_def, str_ilen_def, str_index_def,
                             expand_mask_def,
-                            pbinop_bytes_def, pimm_bytes_def, pshufd_def, word16_at_def, pshufw_def,
+                            pbinop_bytes_def, pimm_bytes_def, vex_bytes_def, vex_pbinop_bytes_def,
+                            vex_pbinop_high_def, vex_high_imm_def, vex_imm_src_def, blend_mask_def, pshufd_def, word16_at_def, pshufw_def,
                             pshufb_def, pshift_def, psrad_def,
                             ptest_flags_def, crc32c_bit_def, crc32c_bits_def, pshiftdq_def,
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,
