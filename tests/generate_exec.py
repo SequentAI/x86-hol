@@ -18,8 +18,8 @@ import struct
 import subprocess
 import tempfile
 
-from cases import (CODE_BASE, DATA_BASE, DATA_SIZE, ENTRY, M32, MXCSR_RESET, OUTCOME_MASK, STACK_BASE,
-                   STACK_TOP, STACK_WINDOW, AvxFeature, AvxState, ExecCase, exec_cases)
+from cases import (CODE_BASE, DATA_BASE, DATA_SIZE, ENTRY, M32, MXCSR_RESET, OUTCOME_MASK, RSP,
+                   STACK_BASE, STACK_TOP, STACK_WINDOW, AvxFeature, AvxState, ExecCase, exec_cases)
 from avx_cases import avx_cases
 from fp_cases import fp_cases
 
@@ -132,6 +132,57 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
     if len(outcomes) != len(cases):
         raise SystemExit(f"harness reported {len(outcomes)} outcomes for {len(cases)} cases")
     return outcomes
+
+
+@dataclass(frozen=True)
+class MaskedPageProbe:
+    case: ExecCase
+    access: str
+    protected_lane_enabled: bool
+    stack_word: int
+
+    def check(self, outcome: Outcome) -> None:
+        print(f"{self.case.name}: {outcome.fault or 'completed'}")
+        if outcome.fault == self.access:
+            return
+        if outcome.fault or self.protected_lane_enabled:
+            raise SystemExit(f"{self.case.name}: expected a {self.access} fault")
+        if int.from_bytes(outcome.stack[-8:], "little") != self.stack_word:
+            raise SystemExit(f"{self.case.name}: unexpected stack word")
+        if self.case.expected_xmm is not None:
+            _, expected = self.case.expected_xmm
+            if outcome.xmm[0] != expected or outcome.avx.ymmh[0] != 0:
+                raise SystemExit(f"{self.case.name}: unexpected destination vector")
+
+
+def masked_page_probes() -> list[MaskedPageProbe]:
+    regs = [0] * 16
+    regs[RSP] = STACK_TOP
+    initial = 0x1122334455667788
+    source = 0x99aabbccddeeff00
+    state = AvxState((1,) + (0,) * 15)
+    probes = []
+    for name, load, store, vex, bits, features in (
+        ("vmaskmovps", 0x2c, 0x2e, 0x71, 32, AvxFeature.AVX),
+        ("vmaskmovpd", 0x2d, 0x2f, 0x71, 64, AvxFeature.AVX),
+        ("vpmaskmovd", 0x8c, 0x8e, 0x71, 32, AvxFeature.AVX2),
+        ("vpmaskmovq", 0x8c, 0x8e, 0xf1, 64, AvxFeature.AVX2),
+    ):
+        lane_mask = (1 << bits) - 1
+        for enabled in (False, True):
+            mask = (1 << (bits - 1)) | (int(enabled) << (64 + bits - 1))
+            label = "enabled" if enabled else "disabled"
+            for access, opcode in (("load", load), ("store", store)):
+                # The last eight accessible bytes are at [rsp].
+                case = ExecCase(f"{name} {access}, protected lane {label}",
+                                bytes((0xc4, 0xe2, vex, opcode, 0x04, 0x24)), regs, 0,
+                                ret_addr=initial, xmm=[source, mask] + [0] * 14,
+                                expected_xmm=(0, initial & lane_mask) if access == "load" else None,
+                                avx=state, avx_features=features)
+                expected = initial if access == "load" else (
+                    (initial & ~lane_mask) | (source & lane_mask))
+                probes.append(MaskedPageProbe(case, access, enabled, expected))
+    return probes
 
 
 # The legacy SSE forms whose 16-byte memory operand must be 16-byte
@@ -486,7 +537,14 @@ def main() -> None:
         parser.error("--fp and --avx require the native backend")
     directory = Path(__file__).resolve().parent
     cases = avx_cases() if args.avx else fp_cases() if args.fp else exec_cases()
-    outcomes = run_native(cases, args.cc) if args.backend == "native" else run_unicorn(cases)
+    probes = masked_page_probes() if args.avx else []
+    if args.backend == "native":
+        captured = run_native(cases + [probe.case for probe in probes], args.cc)
+        outcomes = captured[:len(cases)]
+        for probe, outcome in zip(probes, captured[len(cases):], strict=True):
+            probe.check(outcome)
+    else:
+        outcomes = run_unicorn(cases)
     for case, outcome in zip(cases, outcomes, strict=True):
         if case.expected_reg is not None:
             register, value = case.expected_reg
