@@ -68,3 +68,14 @@ jobs:
 
       - name: Check VEX floating-point execution and MXCSR on x86-64 hardware
         run: python3 tests/generate_exec.py --avx-fp --check
+
+      - name: Capture F16C reference results
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 tests/generate_exec.py --f16c
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: f16c-capture
+          path: tests/x86F16c*Script.sml
+          if-no-files-found: error
