@@ -49,6 +49,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Capture FMA execution on x86-64 hardware
+        run: python3 tests/generate_exec.py --fma
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fma-capture
+          path: tests/x86Fma*Script.sml
+
       - name: Install Zig and llvm-objdump
         run: |
           pipx install ziglang==0.17.0

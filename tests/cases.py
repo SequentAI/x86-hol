@@ -720,6 +720,7 @@ class AvxFeature(IntFlag):
     AES = 1 << 2
     PCLMUL = 1 << 3
     F16C = 1 << 4
+    FMA = 1 << 5
 
 
 @dataclass(frozen=True)
