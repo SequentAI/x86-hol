@@ -135,7 +135,7 @@ def avx_cases() -> list[ExecCase]:
         replace(case("DS before FS on MOV", "3e648a07"), avx=fs_offset, expected_reg=(RAX, 8)),
         replace(case("66-prefixed RDFSBASE writes EAX", "66f30faec090"),
                 avx=fs_read, single=False, expected_reg=(RAX, 0xFEDCBA98)),
-    ] + segment_cases() + lane_cases(xmm, state, data)
+    ] + segment_cases() + lane_cases(xmm, state, data) + gather_cases(xmm, state)
 
 
 def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
@@ -217,6 +217,49 @@ def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
         replace(case("vpmaskmovq load clears unselected qwords", "c4e2f18c4701"), xmm=mask),
         replace(case("vpmaskmovq store masks both halves", "c4e2f58e5701"), xmm=mask, avx=mask_hi),
     ]
+
+
+def gather_cases(xmm: list[int], state: AvxState) -> list[ExecCase]:
+    regs = [0] * 16
+    regs[RSP], regs[13] = STACK_TOP, DATA_BASE + 16
+    data = bytes(range(64))
+    cases = []
+    for opcode, integer, floating in ((0x90, "vpgatherdd", "vgatherdps"),
+                                      (0x90, "vpgatherdq", "vgatherdpd"),
+                                      (0x91, "vpgatherqd", "vgatherqps"),
+                                      (0x91, "vpgatherqq", "vgatherqpd")):
+        wide_element = integer.endswith("q")
+        pack_index = lanes64 if opcode == 0x91 else lanes32
+        pack_data = lanes64 if wide_element else lanes32
+        sign = 1 << (63 if wide_element else 31)
+        lanes_per_half = 2 if wide_element else 4
+        hi = (*state.ymmh[:11], pack_data([8, sign, 9, sign][:lanes_per_half]),
+              pack_index([-1, 6, 1, 4] if opcode == 0x90 else [7, 0]), *state.ymmh[13:])
+        for l in (0, 1):
+            vex = 0x21 | (wide_element << 7) | (l << 2)
+            first_mask = 3 if not l and (wide_element or opcode == 0x91) else sign | 3
+            lo = [*xmm[:11], pack_data([first_mask, sign, 7, sign][:lanes_per_half]),
+                  pack_index([3, -2] if opcode == 0x91 else [3, -2, 7, 0]), *xmm[13:]]
+            for op, name in ((opcode, integer), (opcode + 2, floating)):
+                code = bytes([0xC4, 0x02, vex, op, 0x54, 0xA5, 0xFD])
+                cases.append(ExecCase(f"{name} VEX.{128 << l} with a partial mask and signed indices",
+                                      code, regs, CF | ZF | OF, data=data, xmm=lo,
+                                      avx=replace(state, ymmh=hi), avx_features=AvxFeature.AVX2))
+
+    gather = cases[0]
+    assert gather.avx is not None
+    wide_base = [*regs[:13], regs[13] + (1 << 32), *regs[14:]]
+    cases.append(replace(gather, name="gather truncates the scaled effective address under 67",
+                         code=b"\x67" + gather.code, regs=wide_base))
+    cases.append(replace(gather, name="gather adds the FS segment base",
+                         code=b"\x64" + gather.code, avx=replace(gather.avx, fs_base=8)))
+    base_free = replace(gather, name="gather without a base uses vector index 4",
+                        code=bytes.fromhex("c4e27192046510002000"),
+                        xmm=[xmm[0], gather.xmm[11], *xmm[2:4], gather.xmm[12], *xmm[5:]])
+    cases.append(base_free)
+    cases.append(replace(base_free, name="gather faults on a selected unreadable element",
+                         xmm=[*base_free.xmm[:4], lanes32([3, 4096, 7, 0]), *xmm[5:]]))
+    return cases
 
 
 def segment_cases() -> list[ExecCase]:

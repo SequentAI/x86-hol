@@ -349,6 +349,26 @@ def vex_lanes(m: str, ops: list[str], vl: str) -> str | None:
     return f"{head} {vector_reg(dst)}w {vector_reg(vvvv)}w {vector_source(src)}"
 
 
+GATHER_SHAPES = {"vgatherdps": "DD", "vgatherdpd": "DQ", "vgatherqps": "QD", "vgatherqpd": "QQ",
+                 "vpgatherdd": "DD", "vpgatherdq": "DQ", "vpgatherqd": "QD", "vpgatherqq": "QQ"}
+
+
+def vex_gather(d: Disassembled, widths: str) -> str:
+    mask, src, dst = d.operands
+    match = MEMORY.fullmatch(src.removeprefix(A32))
+    if not match or match[5] is None:
+        raise ValueError(f"expected a VSIB operand, got {src}")
+    seg, disp, _, base, index, scale = match.groups()
+    base_term = "NONE" if base is None else f"(SOME {register(base)[0]}w)"
+    seg_term = {"%fs:": "(SOME FS)", "%gs:": "(SOME GS)"}.get(seg, "NONE")
+    log_scale = {None: 0, "1": 0, "2": 1, "4": 2, "8": 3}[scale]
+    displacement = signed(int(disp, 0) if disp else 0, 32)
+    vl = 256 if any("%ymm" in operand for operand in d.operands) else 128
+    addr = (f"vsib_address {base_term} {vector_reg(index)}w {log_scale}w "
+            f"0x{displacement:x}w {flag(d.addr32)} {seg_term}")
+    return f"VGather Gather{widths}{vl} {vector_reg(dst)}w ({addr}) {vector_reg(mask)}w"
+
+
 def vex_instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic.removeprefix("v"), d.operands
     if m in ("zeroupper", "zeroall"):
@@ -388,6 +408,8 @@ def instruction(d: Disassembled) -> str:
         mark = lambda o: ("*" + A32 + o[1:] if o.startswith("*") else A32 + o)
         d = replace(d, addr32=True, operands=[mark(o) if is_memory(o.removeprefix("*")) else o
                                               for o in d.operands])
+    if d.mnemonic in GATHER_SHAPES:
+        return vex_gather(d, GATHER_SHAPES[d.mnemonic])
     if d.mnemonic.startswith("v"):
         return vex_instruction(d)
     return legacy_instruction(d)

@@ -54,6 +54,15 @@ Proof
   CONV_TAC cv_eval
 QED
 
+Theorem gather_requires_readable_masked_lanes:
+  step_cv CpuFault (word_flags 0w)
+    (test_state [0xC4w; 0xE2w; 0x71w; 0x92w; 0x04w; 0x65w; 0x10w; 0w; 0x20w; 0w]
+       (0x100100w, [], [0w; 0x80000000w; 0w; 0w; 0x100000000003w],
+        0w, [], 0w, perm T T F, perm T T F)) = Fault Load
+Proof
+  CONV_TAC cv_eval
+QED
+
 Theorem vex_aes_and_pclmul_xmm_only:
   execute_with ops cpu u (VPbinop V256 AESIMC d v src) len s = Fault Unsupported ∧
   execute_with ops cpu u (VPbinopImm V256 PCLMULQDQ d v src imm) len s = Fault Unsupported

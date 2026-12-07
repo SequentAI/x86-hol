@@ -42,6 +42,11 @@ Legacy SSE preserves the upper YMM halves. VEX.128 register writes and VEX.256
 conversions that narrow to an XMM destination clear the upper half.
 Aligned vector loads and stores check the address at the vector width.
 
+AVX2 gathers use signed vector indices and a per-element mask. They
+preserve unselected destination elements and clear the mask on success.
+The model requires readable memory for all participating lanes and
+returns a load fault without a partial register update.
+
 VMASKMOVPS/PD and VPMASKMOVD/Q require readable permissions across the
 whole memory operand. Stores also require writable permissions and
 preserve the unselected lanes. This models the faults permitted by

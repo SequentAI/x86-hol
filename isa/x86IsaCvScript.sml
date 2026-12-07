@@ -186,6 +186,21 @@ Proof
   simp[load_def, abstract_access_ok, abstract_read_bytes]
 QED
 
+Triviality abstract_gather_load:
+  gather_load functional_storage (abstract_state s) a iw dw idx i =
+    gather_load finite_storage s a iw dw idx i
+Proof
+  simp[gather_load_def, abstract_address_of, abstract_load]
+QED
+
+Triviality abstract_read_gather:
+  read_gather functional_storage (abstract_state s) shape a dst mask =
+    read_gather finite_storage s shape a dst mask
+Proof
+  Cases_on `shape` >>
+  simp[read_gather_def, gather_layout_def, abstract_reads, abstract_gather_load]
+QED
+
 Triviality abstract_store:
   store functional_storage n a v (abstract_state s) =
     abstract_result (store finite_storage n a v s)
@@ -419,7 +434,7 @@ Proof
          abstract_execute_vfp, abstract_execute_vfp_convert, abstract_write_vfp, abstract_mxcsr,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
          abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, write_vex_vec_def,
-         abstract_maskmov, abstract_segment_base,
+         abstract_maskmov, abstract_segment_base, abstract_read_gather,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
          abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
          abstract_next_rip, abstract_result_def, case_abstract_result,
@@ -652,6 +667,14 @@ Definition cv_store_vex_vec_def:
   cv_store_vex_vec vl a lo hi s = store_vex_vec finite_storage vl a lo hi s
 End
 
+Definition cv_gather_load_def:
+  cv_gather_load s a iw dw idx i = gather_load finite_storage s a iw dw idx i
+End
+
+Definition cv_read_gather_def:
+  cv_read_gather s shape a dst mask = read_gather finite_storage s shape a dst mask
+End
+
 Definition cv_pcmpstr_result_def:
   cv_pcmpstr_result vex lsz index d b imm len s =
     pcmpstr_result finite_storage vex lsz index d b imm len s
@@ -671,6 +694,7 @@ QED
 val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_def,
                cv_read_ymmh_def, cv_write_ymmh_def, cv_write_vex_vec_def, cv_read_vex_vec_def,
                cv_store_vex_vec_def, cv_pcmpstr_result_def,
+               cv_gather_load_def, cv_read_gather_def,
                cv_zero_vec_regs_eq, cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
@@ -782,7 +806,8 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
 val () = app cv_auto_trans
   [vperm2_half_def, vperm_lane_def, vperm32_half_def, vperm64_half_def, vpermil_lanes_def,
    vpermil_half_def, vpermil_imm_half_def, broadcast_bytes_def, broadcast_lanes_def,
-   broadcast_half_def, vshift_lanes_def, vshift_half_def, vtest_flags_def, vmask_merge_def];
+   broadcast_half_def, vshift_lanes_def, vshift_half_def, vtest_flags_def, vmask_merge_def,
+   gather_layout_def, gather_lanes_def];
 val () = cv_auto_trans
   (SIMP_RULE (srw_ss())
      [fp_daz_def, fp_order_def, fp_compare_bits, fp_magnitude_lt_def,
@@ -812,11 +837,15 @@ val () = app translate_specialised
   [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def, read_ymmh_def, write_ymmh_def,
    write_vex_vec_def];
 val () = translate cv_zero_vec_regs_def;
-val () = app translate [address_offset_def, add_address_disp_def, segment_base_def];
+val () = app translate [address_offset_def, add_address_disp_def, segment_base_def,
+                        gather_address_def];
 val () = translate cv_address_of_def;
 val () = app translate_specialised
   [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, read_vex_vec_def, maskmov_def, write_sized_def,
-   store_vex_vec_def, pcmpstr_result_def, read_operand_def, write_operand_def, push_def];
+   store_vex_vec_def, pcmpstr_result_def, read_operand_def, write_operand_def, push_def,
+   gather_load_def];
+val () = translate_specialised
+  (SIMP_RULE bool_ss [LET_THM, pairTheory.ELIM_UNCURRY] read_gather_def);
 val () = translate cv_enter_frames_def;
 val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,

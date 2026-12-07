@@ -185,7 +185,7 @@ STRING_OPS = ["MOVS", "CMPS", "STOS", "LODS", "SCAS"]
 KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble", "Adx",
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
          "PshiftImm", "AesRound", "VAesRound", "Pcmpd", "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan",
-         "Cmpxchg2", "FlagOp", "Loop"}
+         "Cmpxchg2", "FlagOp", "Loop", "VGather"}
 
 # Constructors keyed by a lane size where they have one.
 SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr"}
@@ -332,6 +332,9 @@ for _sz in ("S8", "S32", "S64"):
     HOL_FORMS[f"Movmsk {_sz}"] |= vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
 for _op in ("AESENC", "AESENCLAST", "AESDEC", "AESDECLAST"):
     HOL_FORMS[f"VAesRound {_op}"] = {f"V{_op}"}
+for _widths, _fp in (("DD", "DPS"), ("DQ", "DPD"), ("QD", "QPS"), ("QQ", "QPD")):
+    for _length in (128, 256):
+        HOL_FORMS[f"VGather Gather{_widths}{_length}"] = {f"VGATHER{_fp}", f"VPGATHER{_widths}"}
 for _key in ("VecLoad", "VecStore", "VecMov", "Ptest", "MovdXmm S32", "MovdXmm S64",
              "Pinsr S8", "Pinsr S16", "Pinsr S32", "Pinsr S64"):
     HOL_FORMS[f"V{_key}"] = vex_classes(HOL_FORMS[_key])

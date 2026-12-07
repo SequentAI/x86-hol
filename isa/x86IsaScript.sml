@@ -198,6 +198,11 @@ Datatype:
           | Addr32 address | Segment segment address
 End
 
+Datatype:
+  vsib_address = <| vbase : word4 option; vindex : word4; vscale : word2;
+                    vdisp : word64; vaddr32 : bool; vseg : segment option |>
+End
+
 (* RmHigh r: AH, CH, DH or BH, bits 15:8 of register r (0..3), named by
    register numbers 4..7 of a byte operand without a REX prefix. *)
 Datatype:
@@ -272,6 +277,11 @@ End
 Datatype:
   vfp_packed_conversion = VCvtPS2PD | VCvtPD2PS | VCvtDQ2PS | VCvtDQ2PD
                         | VCvtPS2DQ | VCvtTPS2DQ | VCvtPD2DQ | VCvtTPD2DQ
+End
+
+Datatype:
+  gather_shape = GatherDD128 | GatherDQ128 | GatherQD128 | GatherQQ128
+               | GatherDD256 | GatherDQ256 | GatherQD256 | GatherQQ256
 End
 
 (* Instructions take the destination first. A size is the operand size:
@@ -460,6 +470,7 @@ Datatype:
   | VFpConvertScalar bool word4 word4 rm    (* T: from single to double *)
   | VCvtSI2Fp bool bool word4 word4 rm     (* double precision, 64-bit integer *)
   | VCvtFp2SI bool bool bool word4 rm      (* double precision, 64-bit integer, truncate *)
+  | VGather gather_shape word4 vsib_address word4
   | Vzeroupper
   | Vzeroall
 End
@@ -1284,6 +1295,40 @@ Definition vex_mem_def:
     | other => unmatched other
 End
 
+Definition decode_vsib_def:
+  decode_vsib (r,x,b,a32,seg) mask [] = Truncated ∧
+  decode_vsib (r,x,b,a32,seg) mask (modrm::rest) =
+    let md = (7 >< 6) modrm : word2;
+        dst = reg_num r ((5 >< 3) modrm)
+    in
+      if md = 3w ∨ (2 >< 0) modrm ≠ (4w:word3) ∨ dst = mask then Rejected
+      else case rest of
+        [] => Truncated
+      | sib::bytes =>
+          let idx = reg_num x ((5 >< 3) sib);
+              base = (2 >< 0) sib : word3;
+              no_base = (md = 0w ∧ base = 5w)
+          in
+            if idx = dst ∨ idx = mask then Rejected
+            else case displacement (if no_base then 2w else md) bytes of
+              Decoded disp n =>
+                Decoded (dst, <| vbase := if no_base then NONE else SOME (reg_num b base);
+                                vindex := idx; vscale := (7 >< 6) sib; vdisp := disp;
+                                vaddr32 := a32; vseg := seg |>) (2 + n)
+            | other => unmatched other
+End
+
+Definition vex_gather_shape_def:
+  vex_gather_shape F F F = GatherDD128 ∧
+  vex_gather_shape F F T = GatherDQ128 ∧
+  vex_gather_shape F T F = GatherQD128 ∧
+  vex_gather_shape F T T = GatherQQ128 ∧
+  vex_gather_shape T F F = GatherDD256 ∧
+  vex_gather_shape T F T = GatherDQ256 ∧
+  vex_gather_shape T T F = GatherQD256 ∧
+  vex_gather_shape T T T = GatherQQ256
+End
+
 Definition decode_vex_broadcast_def:
   decode_vex_broadcast vex bits op rest =
     let vl = vex_vl vex in
@@ -1559,6 +1604,11 @@ Definition decode_vex_op_def:
     let bits = (vex.r, vex.x, vex.b, pf.addr32, pf.seg) in
       if vex.mmap = 1w ∧ op = 0x77w ∧ vex.pp = 0w ∧ vex.vvvv = 0w then
         Decoded (if vex.l then Vzeroall else Vzeroupper) 0
+      else if vex.mmap = 2w ∧ vex.pp = 1w ∧ (7 >< 2) op = (0x24w:word6) then
+        (case decode_vsib bits vex.vvvv rest of
+           Decoded (dst, addr) n =>
+             Decoded (VGather (vex_gather_shape vex.l (word_bit 0 op) vex.w) dst addr vex.vvvv) n
+         | other => unmatched other)
       else
         case decode_vex_packed vex bits op rest of
           Rejected =>
@@ -3502,6 +3552,53 @@ Definition vex_bytes_def:
   vex_bytes vl = if vl = V128 then 16n else 32n
 End
 
+Definition gather_layout_def:
+  gather_layout GatherDD128 = (4n,32n,32n) ∧
+  gather_layout GatherDQ128 = (2,32,64) ∧
+  gather_layout GatherQD128 = (2,64,32) ∧
+  gather_layout GatherQQ128 = (2,64,64) ∧
+  gather_layout GatherDD256 = (8,32,32) ∧
+  gather_layout GatherDQ256 = (4,32,64) ∧
+  gather_layout GatherQD256 = (4,64,32) ∧
+  gather_layout GatherQQ256 = (4,64,64)
+End
+
+Definition gather_address_def:
+  gather_address a (index:word64) =
+    memory_address a.vaddr32 a.vseg
+      (Mem a.vbase NONE 0w (a.vdisp + (index << w2n a.vscale)))
+End
+
+Definition gather_load_def:
+  gather_load ops s a iw dw (indices:256 word) n =
+    let index = w2w (indices >>> (iw * n)) : word64;
+        offset = if iw = 32 then sw2sw (w2w index:word32) else index
+    in load ops (dw DIV 8) (address_of ops s 0 (gather_address a offset)) s
+End
+
+Definition gather_lanes_def:
+  gather_lanes dw (dst:256 word) (mask:256 word) [] =
+    SOME (0w:256 word) ∧
+  gather_lanes dw dst mask (x::xs) =
+    case x of
+      NONE => NONE
+    | SOME (v:word64) =>
+        let elem = if word_bit (dw - 1) mask then v
+                   else w2w dst && ((1w << dw) - 1w)
+        in OPTION_MAP (λout. (out << dw) || w2w elem)
+             (gather_lanes dw (dst >>> dw) (mask >>> dw) xs)
+End
+
+(* The AMD APM gives an explicit memory-fault-suppression guarantee only
+   for EVEX. Require readability even when a participating VEX lane is masked off. *)
+Definition read_gather_def:
+  read_gather ops s shape a dst mask =
+    let (n,iw,dw) = gather_layout shape;
+        vec = λr. (w2w (read_ymmh ops s r) << 128) || w2w (read_xmm ops s r)
+    in gather_lanes dw (vec dst) (vec mask)
+         (GENLIST (λi. gather_load ops s a iw dw (vec a.vindex) i) n)
+End
+
 (* Read an unaligned memory operand of its encoded width. *)
 Definition read_vex_vec_def:
   read_vex_vec ops s len bytes (RmReg r) =
@@ -5357,6 +5454,13 @@ Definition execute_with_def:
          next_rip len (store_vex_vec ops vl (address_of ops s len a)
            (vmask_merge width lo (read_xmm ops s v) (read_xmm ops s m))
            (vmask_merge width hi (read_ymmh ops s v) (read_ymmh ops s m)) s)) ∧
+  execute_with ops cpu u (VGather shape d a m) len s =
+    (case read_gather ops s shape a d m of
+       NONE => Fault Load
+     | SOME v =>
+         Next (write_vex_vec ops V128 m 0w 0w
+                 (write_vex_vec ops V256 d (w2w v) (w2w (v >>> 128)) s)
+                 with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VVecLoad vl aligned d a) len s =
     (if aligned ∧ ¬vex_aligned vl (address_of ops s len a) then Fault Alignment
      else case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
