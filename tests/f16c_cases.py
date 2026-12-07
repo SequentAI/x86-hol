@@ -1,6 +1,7 @@
 """Inputs for native F16C conformance tests."""
 
 from cases import AvxFeature, AvxState, DATA_BASE, ExecCase, MXCSR_RESET, OF, RDI, RSP, STACK_TOP, vex
+from fp_cases import packed
 
 
 def f16c_cases() -> list[ExecCase]:
@@ -23,9 +24,6 @@ def f16c_cases() -> list[ExecCase]:
     def narrow(imm: int, wide: bool = False, *, memory: bool = False) -> bytes:
         prefix = vex(3, 1, 0, 0, 0, 0, 0, int(wide))
         return prefix + (b"\x1d\x5f\x01" if memory else b"\x1d\xd8") + bytes((imm,))
-
-    def packed(bits: int, *lanes: int) -> int:
-        return sum(lane << (bits * i) for i, lane in enumerate(lanes))
 
     add("vcvtph2ps widens the least half subnormal with DAZ enabled",
         widen(), 1, mxcsr=MXCSR_RESET | (1 << 6), expected=0x33800000)
