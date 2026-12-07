@@ -365,6 +365,8 @@ for _v in ("V128", "V256"):
             HOL_FORMS[f"VFpHorizontal {_v} {_wide} V{_op}"] = {f"V{_op.upper()}{_fmt}"}
     for _op in ("PS2PD", "PD2PS", "DQ2PS", "DQ2PD", "PS2DQ", "TPS2DQ", "PD2DQ", "TPD2DQ"):
         HOL_FORMS[f"VFpConvert {_v} VCvt{_op}"] = {f"VCVT{_op}"}
+HOL_FORMS["VCvtPH2PS"] = {"VCVTPH2PS"}
+HOL_FORMS["VCvtPS2PH"] = {"VCVTPS2PH"}
 HOL_FORMS["VFpConvertScalar T"] = {"VCVTSS2SD"}
 HOL_FORMS["VFpConvertScalar F"] = {"VCVTSD2SS"}
 for _wide, _fmt in (("F", "SS"), ("T", "SD")):
