@@ -27,14 +27,35 @@ jobs:
 
       - name: Build and check HOL theories
         run: |
+          (
+            while true; do
+              {
+                date -u '+%FT%TZ'
+                free -m
+                df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+                ps -eo pid,ppid,comm,rss --sort=-rss | sed -n '1,9p'
+              } | tee -a "$RUNNER_TEMP/holbuild-resources.log"
+              sleep 10
+            done
+          ) &
+          sampler_pid=$!
+          trap 'kill "$sampler_pid" 2>/dev/null || true' EXIT
+
           holbuild buildhol
-          holbuild -j4 build x86HolTheory
+          holbuild -j1 build x86HolTheory
           holbuild check x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86FpTheory \
             x86DecodeCasesTheory x86DecodeTestTheory x86ExecCasesTheory \
             x86ExecTestTheory x86UndefinedFlagsTheory x86FpCasesTheory x86FpTestTheory \
             binary64RoundProofTheory binary64Theory binary64FlagsTheory binary64ArithTheory \
             binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory \
-            x86AvxCasesTheory x86AvxTestTheory
+            x86AvxCasesTheory x86AvxTestTheory x86AvxFpCasesTheory x86AvxFpTestTheory
+
+      - name: Show final HOL resource samples
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/holbuild-resources.log"; then
+            tail -n 50 "$RUNNER_TEMP/holbuild-resources.log"
+          fi
 
   native:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -61,3 +82,6 @@ jobs:
 
       - name: Check AVX execution and vector state on x86-64 hardware
         run: python3 tests/generate_exec.py --avx --check
+
+      - name: Check VEX floating-point execution and MXCSR on x86-64 hardware
+        run: python3 tests/generate_exec.py --avx-fp --check

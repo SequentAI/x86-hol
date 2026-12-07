@@ -710,6 +710,13 @@ class AvxFeature(IntFlag):
     PCLMUL = 1 << 3
 
 
+@dataclass(frozen=True)
+class LaneApproximation:
+    lane: int
+    ideal: float
+    captured: int
+
+
 @dataclass
 class ExecCase:
     name: str
@@ -733,10 +740,11 @@ class ExecCase:
     expected_reg: tuple[int, int] | None = None  # register number, value
     expected_xmm: tuple[int, int] | None = None  # register number, value
     expected_data: tuple[int, bytes] | None = None  # DATA_BASE offset, bytes
+    expected_fault: str | None = None  # native fault tag
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
     avx_features: AvxFeature = AvxFeature(0)
-    xmm0_approximations: tuple[tuple[float, int], ...] = ()  # ideal, captured per low lane
+    ymm0_approximations: tuple[LaneApproximation, ...] = ()
 
 
 class CaseBuilder:

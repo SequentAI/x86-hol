@@ -2,17 +2,29 @@ Theory x86AvxTest
 Ancestors x86Isa x86IsaCv x86ExecTest x86AvxCases
 Libs cv_transLib wordsLib
 
-Definition avx_agrees_def:
-  avx_agrees ((ymmh, fs, gs), expected, code, input, outcome, data, stack) ⇔
+Definition avx_agrees_mxcsr_def:
+  avx_agrees_mxcsr cpu mxcsr expected_mxcsr single
+    (((ymmh, fs, gs), expected, code, input, outcome, data, stack) : avx_case) ⇔
     let s = test_state code input with
-              <| ymmh := put_many 0 ymmh LN; fs_base := fs; gs_base := gs |>;
-        (fault, t) = observe_run CpuFault outcome s
+              <| ymmh := put_many 0 ymmh LN; fs_base := fs; gs_base := gs; mxcsr := mxcsr |>;
+        (fault, t) =
+          if single then
+            case step_cv cpu (word_flags 0w) s of
+              Fault k => (SOME k,s)
+            | Next t => (NONE,t)
+          else observe_run cpu outcome s
     in
-      outcome_agrees outcome (fault, t) ∧ t.mxcsr = 0x1F80w ∧ windows_agree data stack t ∧
+      outcome_agrees outcome (fault, t) ∧ t.mxcsr = expected_mxcsr ∧ windows_agree data stack t ∧
+      (case outcome of Reached rip _ _ _ _ => t.rip = rip | Faulted _ => T) ∧
       (if IS_SOME fault then expected = NONE
        else expected = SOME (read_xmms 16 0 t.ymmh, t.fs_base, t.gs_base))
 End
 
+Definition avx_agrees_def:
+  avx_agrees c ⇔ avx_agrees_mxcsr CpuFault 0x1F80w 0x1F80w F c
+End
+
+val () = cv_auto_trans avx_agrees_mxcsr_def;
 val () = cv_auto_trans avx_agrees_def;
 
 fun check n =

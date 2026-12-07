@@ -249,6 +249,31 @@ Datatype:
   vmask_width = MaskD | MaskQ
 End
 
+Datatype:
+  vfp_format = VPs128 | VPs256 | VPd128 | VPd256 | VSs | VSd
+End
+
+Datatype:
+  vfp_minmax = VMin | VMax
+End
+
+Datatype:
+  vfp_horizontal = VAddSub | VHadd | VHsub
+End
+
+Datatype:
+  vfp_dot_format = VDotPs128 | VDotPs256 | VDotPd128
+End
+
+Datatype:
+  vfp_approx_format = VApproxPs128 | VApproxPs256 | VApproxSs
+End
+
+Datatype:
+  vfp_packed_conversion = VCvtPS2PD | VCvtPD2PS | VCvtDQ2PS | VCvtDQ2PD
+                        | VCvtPS2DQ | VCvtTPS2DQ | VCvtPD2DQ | VCvtTPD2DQ
+End
+
 (* Instructions take the destination first. A size is the operand size:
    S8 for byte forms, S16 with a 66 prefix, S64 with REX.W, S32 otherwise
    (S64 by default for stack and branch operands). Immediates are held
@@ -424,6 +449,17 @@ Datatype:
   | VTest vl vtest_width word4 rm
   | VMaskLoad vl vmask_width word4 word4 address
   | VMaskStore vl vmask_width address word4 word4
+  | VFpArith vfp_format sd_op word4 word4 rm
+  | VFpMinMax vfp_format vfp_minmax word4 word4 rm
+  | VFpCmp vfp_format word4 word4 rm word8
+  | VFpRound vfp_format word4 word4 rm word8
+  | VFpHorizontal vl bool vfp_horizontal word4 word4 rm
+  | VFpDot vfp_dot_format word4 word4 rm word8
+  | VFpApprox vfp_approx_format fp_approx_op word4 word4 rm
+  | VFpConvert vl vfp_packed_conversion word4 rm
+  | VFpConvertScalar bool word4 word4 rm    (* T: from single to double *)
+  | VCvtSI2Fp bool bool word4 word4 rm     (* double precision, 64-bit integer *)
+  | VCvtFp2SI bool bool bool word4 rm      (* double precision, 64-bit integer, truncate *)
   | Vzeroupper
   | Vzeroall
 End
@@ -774,6 +810,12 @@ End
    PINSRD and PEXTRD (MOVQ, PINSRQ, PEXTRQ), MOVNTI, and scalar floating-
    point conversions to and from integers, and is ignored by
    the other forms. *)
+Definition fp_arith_opcode_def:
+  fp_arith_opcode op =
+    ALOOKUP [(0x58w, AddSD); (0x5Cw, SubSD); (0x59w, MulSD);
+             (0x5Ew, DivSD); (0x51w, SqrtSD)] (op:word8)
+End
+
 Definition decode_sse_def:
   decode_sse (p:word8) pf [] = Truncated ∧
   decode_sse p pf (b::rest) =
@@ -781,8 +823,7 @@ Definition decode_sse_def:
         sz = if word_bit 3 pf.rex then S64 else S32;
         ps = (p = 0w ∨ p = 0x66w);
         mov = vec_move_opcode p b;
-        sd = ALOOKUP [(0x58w, AddSD); (0x5Cw, SubSD); (0x59w, MulSD);
-                     (0x5Ew, DivSD); (0x51w, SqrtSD)] b;
+        sd = fp_arith_opcode b;
         fp = if p = 0w then PS else if p = 0x66w then PD else if p = 0xF3w then SS else SD
     in
       if IS_SOME (pbinop_opcode p b) then
@@ -1432,6 +1473,87 @@ Definition decode_vex_moves_def:
     else Rejected
 End
 
+Definition vex_fp_format_def:
+  vex_fp_format vl (p:word8) =
+    if p = 0xF3w then VSs
+    else if p = 0xF2w then VSd
+    else if p = 0x66w then (if vl = V128 then VPd128 else VPd256)
+    else if vl = V128 then VPs128 else VPs256
+End
+
+Definition decode_vex_mxcsr_def:
+  decode_vex_mxcsr bits [] = Truncated ∧
+  decode_vex_mxcsr bits (m::rest) =
+    let digit = (5 >< 3) m : word3 in
+      if digit ≠ 2w ∧ digit ≠ 3w then Rejected
+      else case decode_modrm bits (m::rest) of
+             Decoded (_, RmMem a) n =>
+               Decoded (if digit = 2w then Ldmxcsr a else Stmxcsr a) n
+           | other => unmatched other
+End
+
+Definition decode_vex_fp_0f_def:
+  decode_vex_fp_0f vex bits op rest =
+    let p = vex_pp vex.pp; vl = vex_vl vex; v = vex.vvvv;
+        scalar = (p = 0xF2w ∨ p = 0xF3w);
+        fmt = vex_fp_format vl p;
+        arith = fp_arith_opcode op
+    in
+      case arith of
+        SOME a =>
+          if a = SqrtSD ∧ ¬scalar ∧ v ≠ 0w then Rejected
+          else vex_rm (λd src. VFpArith fmt a d v src) bits rest
+      | NONE =>
+          if op = 0x5Dw ∨ op = 0x5Fw then
+            vex_rm (λd src. VFpMinMax fmt (if op = 0x5Dw then VMin else VMax) d v src) bits rest
+          else if op = 0xC2w then
+            vex_imm (λd src imm8. VFpCmp fmt d v src imm8) bits rest
+          else if ¬scalar ∧ (op = 0x2Ew ∨ op = 0x2Fw) ∧ v = 0w then
+            vex_rm (Comis (p = 0x66w) (word_bit 0 op)) bits rest
+          else if (p = 0w ∨ p = 0xF3w) ∧ (op = 0x52w ∨ op = 0x53w) then
+            if ¬scalar ∧ v ≠ 0w then Rejected
+            else
+              let afmt = if scalar then VApproxSs else if vex.l then VApproxPs256 else VApproxPs128 in
+                vex_rm (λd src. VFpApprox afmt (if op = 0x52w then Rsqrt else Rcp) d v src) bits rest
+          else if (p = 0x66w ∨ p = 0xF2w) ∧ (op = 0x7Cw ∨ op = 0x7Dw ∨ op = 0xD0w) then
+            let h = if op = 0x7Cw then VHadd else if op = 0x7Dw then VHsub else VAddSub in
+              vex_rm (λd src. VFpHorizontal vl (p = 0x66w) h d v src) bits rest
+          else if scalar ∧ op = 0x2Aw then
+            vex_rm (λd src. VCvtSI2Fp (p = 0xF2w) vex.w d v src) bits rest
+          else if scalar ∧ (op = 0x2Cw ∨ op = 0x2Dw) ∧ v = 0w then
+            vex_rm (VCvtFp2SI (p = 0xF2w) vex.w (op = 0x2Cw)) bits rest
+          else if scalar ∧ op = 0x5Aw then
+            vex_rm (λd src. VFpConvertScalar (p = 0xF3w) d v src) bits rest
+          else if v ≠ 0w then Rejected
+          else if op = 0x5Aw then
+            vex_rm (VFpConvert vl (if p = 0w then VCvtPS2PD else VCvtPD2PS)) bits rest
+          else if op = 0x5Bw ∧ p ≠ 0xF2w then
+            vex_rm (VFpConvert vl (if p = 0w then VCvtDQ2PS
+                                  else if p = 0x66w then VCvtPS2DQ else VCvtTPS2DQ)) bits rest
+          else if op = 0xE6w ∧ p ≠ 0w then
+            vex_rm (VFpConvert vl (if p = 0xF3w then VCvtDQ2PD
+                                  else if p = 0x66w then VCvtTPD2DQ else VCvtPD2DQ)) bits rest
+          else if op = 0xAEw ∧ p = 0w ∧ ¬vex.l then decode_vex_mxcsr bits rest
+          else Rejected
+End
+
+Definition decode_vex_fp_def:
+  decode_vex_fp vex bits op rest =
+    if vex.mmap = 1w then decode_vex_fp_0f vex bits op rest
+    else if vex.mmap ≠ 3w ∨ vex.pp ≠ 1w then Rejected
+    else if 0x08w ≤₊ op ∧ op ≤₊ 0x0Bw then
+      let scalar = word_bit 1 op; wide = word_bit 0 op;
+          fmt = vex_fp_format (vex_vl vex)
+                  (if scalar then (if wide then 0xF2w else 0xF3w)
+                   else if wide then 0x66w else 0w)
+      in if ¬scalar ∧ vex.vvvv ≠ 0w then Rejected
+         else vex_imm (λd src imm8. VFpRound fmt d vex.vvvv src imm8) bits rest
+    else if op = 0x40w ∨ op = 0x41w ∧ ¬vex.l then
+      let fmt = if op = 0x41w then VDotPd128 else if vex.l then VDotPs256 else VDotPs128 in
+        vex_imm (λd src imm8. VFpDot fmt d vex.vvvv src imm8) bits rest
+    else Rejected
+End
+
 Definition decode_vex_op_def:
   decode_vex_op pf vex op rest =
     let bits = (vex.r, vex.x, vex.b, pf.addr32, pf.seg) in
@@ -1443,7 +1565,10 @@ Definition decode_vex_op_def:
             (case decode_vex_moves vex bits op rest of
                Rejected =>
                  (case decode_vex_lanes vex bits op rest of
-                    Rejected => decode_vex_bmi vex bits op rest
+                    Rejected =>
+                      (case decode_vex_fp vex bits op rest of
+                         Rejected => decode_vex_bmi vex bits op rest
+                       | res => res)
                   | res => res)
              | res => res)
         | res => res
@@ -2078,7 +2203,7 @@ Definition minpos_aux_def:
     else if lane16 i v <₊ m then minpos_aux v (i + 1) (lane16 i v) i
     else minpos_aux v (i + 1) m k
 Termination
-  WF_REL_TAC `measure (λ(v, i, m, k). 8 - i)`
+  qexists_tac `measure (λ(v, i, m, k). 8 - i)` >> simp[] >> decide_tac
 End
 
 (* PHMINPOSUW: the least unsigned word of v in bits 15:0, the lowest index
@@ -3730,20 +3855,35 @@ End
 
 Definition fp_relation_def:
   fp_relation (imm:word8) order ⇔
-    if imm = 0w then order = EQ
-    else if imm = 1w then order = LT
-    else if imm = 2w then order = LT ∨ order = EQ
-    else if imm = 3w then order = UN
-    else if imm = 4w then order ≠ EQ
-    else if imm = 5w then order ≠ LT
-    else if imm = 6w then order ≠ LT ∧ order ≠ EQ
-    else order ≠ UN
+    let p = imm && 15w in
+      if p = 0w then order = EQ
+      else if p = 1w then order = LT
+      else if p = 2w then order = LT ∨ order = EQ
+      else if p = 3w then order = UN
+      else if p = 4w then order ≠ EQ
+      else if p = 5w then order ≠ LT
+      else if p = 6w then order ≠ LT ∧ order ≠ EQ
+      else if p = 7w then order ≠ UN
+      else if p = 8w then order = EQ ∨ order = UN
+      else if p = 9w then order = LT ∨ order = UN
+      else if p = 10w then order ≠ GT
+      else if p = 11w then F
+      else if p = 12w then order = LT ∨ order = GT
+      else if p = 13w then order = EQ ∨ order = GT
+      else if p = 14w then order = GT
+      else T
+End
+
+(* Bit 4 switches between the quiet and signalling versions of each predicate. *)
+Definition fp_cmp_signalling_def:
+  fp_cmp_signalling (imm:word8) ⇔
+    let p = imm && 7w in
+      word_bit 4 imm ≠ (p = 1w ∨ p = 2w ∨ p = 5w ∨ p = 6w)
 End
 
 Definition fp_lane_def:
   fp_lane wide op mxcsr x y =
-    let signalling = (case op of FpCmp imm => imm = 1w ∨ imm = 2w ∨ imm = 5w ∨ imm = 6w
-                               | _ => T);
+    let signalling = (case op of FpCmp imm => fp_cmp_signalling imm | _ => T);
         (order, flags, a, b) = fp_operands wide mxcsr signalling x y;
         result = case op of
                    FpMin => if order = LT then a else b
@@ -4262,6 +4402,125 @@ Definition fp_convert_result_def:
     | CvtPS2PD => fp_convert_lanes 2 64 op mxcsr 0w v
     | CvtPD2PS => fp_convert_lanes 2 32 op mxcsr 0w v
     | _ => fp_convert_lanes 4 32 op mxcsr 0w v
+End
+
+Definition fp_dq2pd_result_def:
+  fp_dq2pd_result mxcsr (v:word128) =
+    let m = fp_rounding mxcsr;
+        lo = SND (f64_from_int m (w2i (lane32 0 v)));
+        hi = SND (f64_from_int m (w2i (lane32 1 v)))
+    in (hi @@ lo) : word128
+End
+
+Definition fp_pd2dq_result_def:
+  fp_pd2dq_result truncate mxcsr (v:word128) =
+    let (lo,flo) = sd_to_signed truncate 32 mxcsr (w2w v);
+        (hi,fhi) = sd_to_signed truncate 32 mxcsr (w2w (v >>> 64));
+        r : word64 = (w2w hi : word32) @@ (w2w lo : word32)
+    in (w2w r : word128, flo ‖ fhi)
+End
+
+Definition vfp_layout_def:
+  vfp_layout VPs128 = (V128, PS) ∧
+  vfp_layout VPs256 = (V256, PS) ∧
+  vfp_layout VPd128 = (V128, PD) ∧
+  vfp_layout VPd256 = (V256, PD) ∧
+  vfp_layout VSs = (V128, SS) ∧
+  vfp_layout VSd = (V128, SD)
+End
+
+Definition vfp_dot_layout_def:
+  vfp_dot_layout VDotPs128 = (V128, PS) ∧
+  vfp_dot_layout VDotPs256 = (V256, PS) ∧
+  vfp_dot_layout VDotPd128 = (V128, PD)
+End
+
+Definition vfp_horizontal_op_def:
+  vfp_horizontal_op VAddSub = FpAddSub ∧
+  vfp_horizontal_op VHadd = FpHorizontal F ∧
+  vfp_horizontal_op VHsub = FpHorizontal T
+End
+
+Definition vfp_approx_layout_def:
+  vfp_approx_layout VApproxPs128 = (V128, F, 16n) ∧
+  vfp_approx_layout VApproxPs256 = (V256, F, 32n) ∧
+  vfp_approx_layout VApproxSs = (V128, T, 4n)
+End
+
+Definition vfp_lane_result_def:
+  vfp_lane_result fmt (INL op) mxcsr a b =
+    (let (bits,count) = fp_vector_size fmt in
+       SOME (fp_lanes count (bits = 64) op mxcsr a b)) ∧
+  vfp_lane_result fmt (INR op) mxcsr a b =
+    fp_vector_result fmt op mxcsr a b
+End
+
+Definition write_vfp_def:
+  write_vfp ops vl d lo hi raised len s =
+    write_vex_vec ops vl d lo hi s with
+      <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>
+End
+
+Definition execute_vfp_def:
+  execute_vfp ops (vl,fmt) op d v src len s =
+    if ¬fp_masked s.mxcsr then Fault Unsupported
+    else
+      let (bits,count) = fp_vector_size fmt;
+          bytes = if vl = V256 then 32 else bits * count DIV 8
+      in
+        case read_vex_vec ops s len bytes src of
+          Fault k => Fault k
+        | Next (lo,hi) =>
+            case vfp_lane_result fmt op s.mxcsr (read_xmm ops s v) lo of
+              NONE => Fault Unsupported
+            | SOME (r,raised) =>
+                if vl = V128 then Next (write_vfp ops V128 d r 0w raised len s)
+                else
+                  case vfp_lane_result fmt op s.mxcsr (read_ymmh ops s v) hi of
+                    NONE => Fault Unsupported
+                  | SOME (rhi,fhi) => Next (write_vfp ops V256 d r rhi (raised ‖ fhi) len s)
+End
+
+Definition vfp_convert_widens_def:
+  vfp_convert_widens op ⇔ op = VCvtPS2PD ∨ op = VCvtDQ2PD
+End
+
+Definition vfp_convert_narrows_def:
+  vfp_convert_narrows op ⇔ op = VCvtPD2PS ∨ op = VCvtPD2DQ ∨ op = VCvtTPD2DQ
+End
+
+Definition vfp_convert_half_def:
+  vfp_convert_half op mxcsr (src:word128) =
+    case op of
+      VCvtPS2PD => fp_convert_result CvtPS2PD mxcsr 0w src
+    | VCvtPD2PS => fp_convert_result CvtPD2PS mxcsr 0w src
+    | VCvtDQ2PS => fp_convert_result CvtDQ2PS mxcsr 0w src
+    | VCvtPS2DQ => fp_convert_result (CvtPS2DQ F) mxcsr 0w src
+    | VCvtTPS2DQ => fp_convert_result (CvtPS2DQ T) mxcsr 0w src
+    | VCvtDQ2PD => (fp_dq2pd_result mxcsr src, 0w)
+    | VCvtPD2DQ => fp_pd2dq_result F mxcsr src
+    | VCvtTPD2DQ => fp_pd2dq_result T mxcsr src
+End
+
+Definition execute_vfp_convert_def:
+  execute_vfp_convert ops vl op d src len s =
+    if ¬fp_masked s.mxcsr then Fault Unsupported
+    else
+      let widen = vfp_convert_widens op;
+          bytes = if widen then vex_bytes vl DIV 2 else vex_bytes vl
+      in
+        case read_vex_vec ops s len bytes src of
+          Fault k => Fault k
+        | Next (lo,hi) =>
+            let (r,raised) = vfp_convert_half op s.mxcsr lo in
+              if vl = V128 then Next (write_vfp ops V128 d r 0w raised len s)
+              else
+                let (rhi,fhi) = vfp_convert_half op s.mxcsr (if widen then lo >>> 64 else hi);
+                    flags = raised ‖ fhi
+                in
+                  if vfp_convert_narrows op then
+                    Next (write_vfp ops V128 d ((w2w rhi:word64) @@ (w2w r:word64)) 0w flags len s)
+                  else Next (write_vfp ops V256 d r rhi flags len s)
 End
 
 Definition execute_fp_arithmetic_def:
@@ -4876,20 +5135,70 @@ Definition execute_with_def:
      else case read_aligned_xmm ops s len src of
        Fault k => Fault k
      | Next v =>
-         let (lo, flo) = sd_to_signed truncate 32 s.mxcsr (w2w v);
-             (hi, fhi) = sd_to_signed truncate 32 s.mxcsr (w2w (v >>> 64));
-             r : word64 = (w2w hi : word32) @@ (w2w lo : word32) in
-         Next (write_xmm ops d (w2w r) s with
-               <| mxcsr := s.mxcsr ‖ flo ‖ fhi; rip := s.rip + n2w len |>)) ∧
+         let (r,raised) = fp_pd2dq_result truncate s.mxcsr v in
+         Next (write_xmm ops d r s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (CvtDQ2PD d src) len s =
     (if ¬fp_masked s.mxcsr then Fault Unsupported
      else case read_vec ops s len 8 src of
        Fault k => Fault k
      | Next v =>
-         let m = fp_rounding s.mxcsr;
-             lo = SND (f64_from_int m (w2i (lane32 0 v)));
-             hi = SND (f64_from_int m (w2i (lane32 1 v))) in
-         Next (write_xmm ops d (hi @@ lo) s with rip := s.rip + n2w len)) ∧
+         Next (write_xmm ops d (fp_dq2pd_result s.mxcsr v) s with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VFpArith fmt op d v src) len s =
+    execute_vfp ops (vfp_layout fmt) (INR (FpArith op)) d v src len s ∧
+  execute_with ops cpu u (VFpMinMax fmt op d v src) len s =
+    execute_vfp ops (vfp_layout fmt) (INL (if op = VMin then FpMin else FpMax)) d v src len s ∧
+  execute_with ops cpu u (VFpCmp fmt d v src imm) len s =
+    execute_vfp ops (vfp_layout fmt) (INL (FpCmp imm)) d v src len s ∧
+  execute_with ops cpu u (VFpRound fmt d v src imm) len s =
+    execute_vfp ops (vfp_layout fmt) (INR (FpRound imm)) d v src len s ∧
+  execute_with ops cpu u (VFpHorizontal vl wide op d v src) len s =
+    execute_vfp ops (vl, if wide then PD else PS) (INR (vfp_horizontal_op op)) d v src len s ∧
+  execute_with ops cpu u (VFpDot fmt d v src imm) len s =
+    execute_vfp ops (vfp_dot_layout fmt) (INR (FpDot imm)) d v src len s ∧
+  execute_with ops cpu u (VFpApprox fmt op d v src) len s =
+    (let (vl,scalar,bytes) = vfp_approx_layout fmt in
+       case read_vex_vec ops s len bytes src of
+         Fault k => Fault k
+       | Next (lo,hi) =>
+           case fp_approx_result cpu op scalar (read_xmm ops s v) lo of
+             NONE => Fault Unsupported
+           | SOME r =>
+               if vl = V128 then Next (write_vex_vec ops V128 d r 0w s with rip := s.rip + n2w len)
+               else
+                 case fp_approx_result cpu op F 0w hi of
+                   NONE => Fault Unsupported
+                 | SOME rhi => Next (write_vex_vec ops V256 d r rhi s with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VFpConvert vl op d src) len s =
+    execute_vfp_convert ops vl op d src len s ∧
+  execute_with ops cpu u (VFpConvertScalar widen d v src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       let op = if widen then CvtSS2SD else CvtSD2SS in
+         case read_vex_vec ops s len (fp_convert_bytes op) src of
+           Fault k => Fault k
+         | Next (lo,_) =>
+             let (r,raised) = fp_convert_result op s.mxcsr (read_xmm ops s v) lo in
+               Next (write_vfp ops V128 d r 0w raised len s)) ∧
+  execute_with ops cpu u (VCvtSI2Fp wide int64 d v src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       let sz = if int64 then S64 else S32 in
+         case read_operand ops sz s len src of
+           NONE => Fault Load
+         | SOME n =>
+             let (ieee,r) = fp_from_integer wide (fp_rounding s.mxcsr) (w2i (sign_extend sz n));
+                 dst = insert_lane (if wide then 64 else 32) 0 (read_xmm ops s v) (w2w r)
+             in Next (write_vfp ops V128 d dst 0w (fp_exception_bits ieee F F) len s)) ∧
+  execute_with ops cpu u (VCvtFp2SI wide int64 truncate d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       let sz = if int64 then S64 else S32 in
+         case read_vex_vec ops s len (if wide then 8 else 4) src of
+           Fault k => Fault k
+         | Next (lo,_) =>
+             let (r,raised) = fp_to_signed wide truncate (8 * size_bytes sz) s.mxcsr (w2w lo) in
+               Next (write_sized ops sz d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (VecLoad aligned x a) len s =
     (let addr = address_of ops s len a in
        if aligned ∧ addr && 15w ≠ 0w then Fault Alignment
@@ -5151,6 +5460,9 @@ Proof
   >- simp[default_cpu_def, AllCaseEqs()]
   >~ [`default_cpu.bit_scan_zero`]
   >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[])
+  >~ [`vfp_approx_layout fmt`]
+  >- (rename1 `vfp_approx_layout fmt` >> Cases_on `fmt` >>
+      simp[vfp_approx_layout_def, AllCaseEqs()])
   >~ [`fp_approx_result default_cpu`]
   >- simp[AllCaseEqs()] >>
   simp[]
@@ -5186,12 +5498,11 @@ End
 Theorem step_default_cpu:
   step default_cpu u s = Next t ⇒ ∀cpu. step cpu u s = Next t
 Proof
-  strip_tac >> gen_tac >>
-  qpat_assum `step default_cpu u s = Next t`
-    (assume_tac o SIMP_RULE (srw_ss()) [step_def, step_with_def]) >>
-  rw[step_def, step_with_def] >>
-  BasicProvers.EVERY_CASE_TAC >> gvs[] >> irule execute_default_cpu >>
-  first_assum ACCEPT_TAC
+  simp[step_def, step_with_def, LET_THM] >>
+  qabbrev_tac `n = fetchable functional_storage 15 s s.rip` >>
+  Cases_on `n = 0` >> simp[] >>
+  Cases_on `decode (read_bytes functional_storage n s s.rip)` >> simp[] >>
+  strip_tac >> irule execute_default_cpu >> first_assum ACCEPT_TAC
 QED
 
 Theorem bit_scan_zero_keep_s32:

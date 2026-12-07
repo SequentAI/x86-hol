@@ -428,25 +428,34 @@ Proof
   >~ [`Bzhi`] >- (disch_then (assume_tac o MATCH_MP bmi_flags_agrees) >> simp[execute_with_def])
   >~ [`Bls`] >- (disch_then (assume_tac o MATCH_MP bmi_flags_agrees) >> simp[execute_with_def])
   >~ [`Bextr`] >- rw[execute_with_def, bextr_flags_def]
-  >~ [`Mulx`] >- (simp[execute_with_def] >> CASE_TAC >> simp[mul_wide_def])
+  >~ [`Mulx`] >- simp[execute_with_def, mul_wide_def]
   >~ [`Rorx`] >- simp[execute_with_def, rotate_result_def, COND_RAND]
   >~ [`ShiftX`]
   >- (qspecl_then [`u`, `u'`] assume_tac shift_result_fst >> asm_simp_tac (srw_ss()) [execute_with_def])
   >~ [`ShiftDouble`]
-  >- (rw[execute_with_def] >> rpt CASE_TAC >>
-      gvs[shift_count_def] >>
+  >- (rename1 `execute_with _ _ _ (ShiftDouble _ sz dst _ cnt) _ _ = _` >>
+      rw[execute_with_def] >>
+      Cases_on `read_operand ops sz s len dst` >> simp[] >>
+      Cases_on `cnt` >> simp[] >>
+      COND_CASES_TAC >> gvs[shift_count_def] >>
       qmatch_goalsub_abbrev_tac `shift_double_result u fl lft sz' xa xb xk` >>
       `shift_double_result u fl lft sz' xa xb xk = shift_double_result u' fl lft sz' xa xb xk`
         by (irule shift_double_agrees >> gvs[shift_count_def, Abbr `xk`]) >>
       simp[])
   >~ [`Rotate`]
-  >- (rw[execute_with_def] >> rpt CASE_TAC >>
+  >- (rename1 `execute_with _ _ _ (Rotate _ sz dst cnt) _ _ = _` >>
+      rw[execute_with_def] >>
+      Cases_on `read_operand ops sz s len dst` >> simp[] >>
+      Cases_on `cnt` >> simp[] >>
       qmatch_goalsub_abbrev_tac `rotate_result u fl op' sz' xa xk` >>
       `rotate_result u fl op' sz' xa xk = rotate_result u' fl op' sz' xa xk`
         by (irule rotate_agrees >> gvs[shift_count_def, Abbr `xk`]) >>
       simp[])
   >~ [`Shift`]
-  >- (rw[execute_with_def] >> rpt CASE_TAC >>
+  >- (rename1 `execute_with _ _ _ (Shift _ sz dst cnt) _ _ = _` >>
+      rw[execute_with_def] >>
+      Cases_on `read_operand ops sz s len dst` >> simp[] >>
+      Cases_on `cnt` >> simp[] >>
       qmatch_goalsub_abbrev_tac `shift_result u fl sz' op' a' k'` >>
       `shift_result u fl sz' op' a' k' = shift_result u' fl sz' op' a' k'`
         by (irule shift_agrees >> gvs[shift_count_def, Abbr `k'`]) >>
@@ -489,7 +498,8 @@ QED
 Theorem crc32_flags_unchanged:
   execute_with ops cpu u (Crc32 sz d src) len s = Next t ⇒ t.flags = s.flags
 Proof
-  simp[execute_with_def] >> CASE_TAC >> strip_tac >> gvs[write_reg_def]
+  simp[execute_with_def] >>
+  Cases_on `read_operand ops sz s len src` >> simp[] >> strip_tac >> gvs[write_reg_def]
 QED
 
 Theorem ptest_flags_defined:
@@ -564,6 +574,8 @@ Theorem step_ignores_undefined_cf:
                               shift_count functional_storage s S16 cnt ≤ 16) ⇒
   step cpu (u with CF := x) s = step cpu u s
 Proof
-  rw[step_def, step_with_def] >> CASE_TAC >> simp[] >>
+  rw[step_def, step_with_def] >>
+  Cases_on `decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
+                               s s.rip)` >> simp[] >>
   irule execute_ignores_undefined_cf >> metis_tac[]
 QED

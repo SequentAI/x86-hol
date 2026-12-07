@@ -341,6 +341,35 @@ for _length, _legacy in (("VImplicit", "NONE"), ("VExplicit32", "S32"), ("VExpli
     for _index in ("T", "F"):
         HOL_FORMS[f"VPcmpstr {_length} {_index}"] = vex_classes(HOL_FORMS[f"Pcmpstr {_legacy} {_index}"])
 
+for _key in ("Ldmxcsr", "Stmxcsr", "Comis F T", "Comis T T", "Comis F F", "Comis T F"):
+    HOL_FORMS[_key] |= vex_classes(HOL_FORMS[_key])
+for _fmt in ("VPs128", "VPs256", "VPd128", "VPd256", "VSs", "VSd"):
+    _suffix = _fmt[1:3].upper()
+    for _op in ("Add", "Sub", "Mul", "Div", "Sqrt"):
+        HOL_FORMS[f"VFpArith {_fmt} {_op}SD"] = {f"V{_op.upper()}{_suffix}"}
+    for _op in ("Min", "Max"):
+        HOL_FORMS[f"VFpMinMax {_fmt} V{_op}"] = {f"V{_op.upper()}{_suffix}"}
+    HOL_FORMS[f"VFpCmp {_fmt}"] = {f"VCMP{_suffix}"}
+    HOL_FORMS[f"VFpRound {_fmt}"] = {f"VROUND{_suffix}"}
+for _fmt, _suffix in (("VDotPs128", "PS"), ("VDotPs256", "PS"), ("VDotPd128", "PD")):
+    HOL_FORMS[f"VFpDot {_fmt}"] = {f"VDP{_suffix}"}
+for _fmt, _suffix in (("VApproxPs128", "PS"), ("VApproxPs256", "PS"), ("VApproxSs", "SS")):
+    for _op in ("Rcp", "Rsqrt"):
+        HOL_FORMS[f"VFpApprox {_fmt} {_op}"] = {f"V{_op.upper()}{_suffix}"}
+for _v in ("V128", "V256"):
+    for _wide, _fmt in (("F", "PS"), ("T", "PD")):
+        for _op in ("AddSub", "Hadd", "Hsub"):
+            HOL_FORMS[f"VFpHorizontal {_v} {_wide} V{_op}"] = {f"V{_op.upper()}{_fmt}"}
+    for _op in ("PS2PD", "PD2PS", "DQ2PS", "DQ2PD", "PS2DQ", "TPS2DQ", "PD2DQ", "TPD2DQ"):
+        HOL_FORMS[f"VFpConvert {_v} VCvt{_op}"] = {f"VCVT{_op}"}
+HOL_FORMS["VFpConvertScalar T"] = {"VCVTSS2SD"}
+HOL_FORMS["VFpConvertScalar F"] = {"VCVTSD2SS"}
+for _wide, _fmt in (("F", "SS"), ("T", "SD")):
+    HOL_FORMS[f"VCvtSI2Fp {_wide}"] = {f"VCVTSI2{_fmt}"}
+    for _int64 in ("F", "T"):
+        for _truncate, _t in (("F", ""), ("T", "T")):
+            HOL_FORMS[f"VCvtFp2SI {_wide} {_int64} {_truncate}"] = {f"VCVT{_t}{_fmt}2SI"}
+
 
 def hol_key(instruction: str) -> str:
     words = instruction.split()
@@ -350,9 +379,14 @@ def hol_key(instruction: str) -> str:
         return " ".join(words[:3])
     if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ", "ReadSegBase", "WriteSegBase"):
         return " ".join(words[:2])
+    if words[0] in ("VFpHorizontal", "VCvtFp2SI"):
+        return " ".join(words[:4])
     if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr", "VPermil", "VPermilImm",
-                    "VBroadcast", "VShiftVar", "VTest", "VMaskLoad", "VMaskStore"):
+                    "VBroadcast", "VShiftVar", "VTest", "VMaskLoad", "VMaskStore",
+                    "VFpArith", "VFpMinMax", "VFpApprox", "VFpConvert"):
         return " ".join(words[:3])
+    if words[0] in ("VFpCmp", "VFpRound", "VFpDot", "VFpConvertScalar", "VCvtSI2Fp"):
+        return " ".join(words[:2])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")
         arity = 4 if op in ("FpArith", "FpHorizontal") else 3
