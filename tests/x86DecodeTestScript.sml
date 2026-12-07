@@ -25,12 +25,20 @@ fun agrees entry =
                      term_to_string expected)
   end;
 
-val agreements = map agrees (fst (listSyntax.dest_list (rhs (concl decode_cases_def))));
+val cases_agree =
+  let
+    val empty = EQT_ELIM (CONJUNCT1 decode_agrees_def)
+    val cons = snd (EQ_IMP_RULE (SPEC_ALL (CONJUNCT2 decode_agrees_def)))
+    val cases = fst (listSyntax.dest_list (rhs (concl decode_cases_def)))
+  in
+    List.foldr (fn (entry, rest) => MATCH_MP cons (CONJ (agrees entry) rest)) empty cases
+  end;
 
 Theorem decode_cases_agree:
   decode_agrees decode_cases
 Proof
-  REWRITE_TAC (decode_agrees_def :: decode_cases_def :: agreements)
+  REWRITE_TAC[decode_cases_def] >>
+  ACCEPT_TAC cases_agree
 QED
 
 Theorem lock_before_vex_rejected:
