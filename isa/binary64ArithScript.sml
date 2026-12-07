@@ -50,6 +50,19 @@ Definition f64_add_finite_def:
     in f64_round_integer_units m negative (x + y)
 End
 
+Definition f64_fma_finite_def:
+  f64_fma_finite m a b c =
+    let d = 2 ** 1074;
+        sum_units = f64_signed_units a * f64_signed_units b + f64_signed_units c * &d;
+        product_negative = (f64_sign a ≠ f64_sign b);
+        negative = if sum_units = 0 then
+          if (f64_is_zero a ∨ f64_is_zero b) ∧ f64_is_zero c ∧
+             product_negative = f64_sign c
+          then product_negative else m = roundTowardNegative
+          else sum_units < 0
+    in f64_round_flags m negative (Num (ABS sum_units)) d
+End
+
 Definition f64_div_finite_def:
   f64_div_finite m a b =
     f64_round_flags m (f64_sign a ≠ f64_sign b) (f64_units a * 2 ** 1074) (f64_units b)
@@ -106,6 +119,26 @@ Proof
   Cases_on `f64_sign a` >> Cases_on `f64_sign b` >>
   ASM_SIMP_TAC bool_ss [f64_decode_sign, EVAL ``(0w:word1) = 1w``,
     EVAL ``(1w:word1) = 0w``, real_of_int_add, real_div, REAL_ADD_RDISTRIB]
+QED
+
+Theorem f64_fma_finite_correct:
+  f64_is_finite a ∧ f64_is_finite b ∧ f64_is_finite c ⇒
+  (I ## fp64_to_float) (f64_fma_finite m a b c) =
+    float_mul_add m (fp64_to_float a) (fp64_to_float b) (fp64_to_float c)
+Proof
+  strip_tac >>
+  SIMP_TAC bool_ss [f64_fma_finite_def, LET_THM, REAL_OF_NUM_POW,
+    MP (Q.INST [`d` |-> `2 ** 1074`] f64_round_flags_correct)
+      (EQT_ELIM (EVAL ``0 < (2 ** 1074:num)``))] >>
+  CONV_TAC SYM_CONV >>
+  irule float_mul_add_finite_units >>
+  ASM_SIMP_TAC bool_ss [EVAL ``0 < (2 ** 1074:num)``] >>
+  conj_tac
+  >- (Cases_on `f64_sign a` >> Cases_on `f64_sign b` >> Cases_on `f64_sign c` >>
+      ASM_SIMP_TAC bool_ss [GSYM (cj 3 f64_decode_classification),
+        f64_decode_sign, EVAL ``(0w:word1) = 1w``, EVAL ``(1w:word1) = 0w``]) >>
+  qexistsl_tac [`f64_signed_units a`, `f64_signed_units b`, `f64_signed_units c`] >>
+  ASM_SIMP_TAC bool_ss [f64_value_units, REAL_OF_NUM_POW]
 QED
 
 Theorem f64_from_int_correct:
@@ -282,6 +315,16 @@ val _ = List.app
   [f64_is_subnormal_def, f64_is_signalling_def];
 
 val _ = List.app cv_auto_trans
-  [f64_round_integer_units_def, f64_add_finite_def,
+  [f64_round_integer_units_def, f64_add_finite_def, f64_fma_finite_def,
    f64_div_finite_def, f64_sqrt_positive_def, f64_from_int_def,
    f64_int_magnitude_def, f64_to_int_def];
+
+Theorem f64_fma_cancellation:
+  f64_fma_finite roundTiesToEven 0x3FF0000000000001w 0x3FEFFFFFFFFFFFFEw 0xBFF0000000000000w =
+    (clear_flags, 0xB970000000000000w) ∧
+  SND (f64_add_finite roundTiesToEven
+    (SND (f64_mul_finite roundTiesToEven 0x3FF0000000000001w 0x3FEFFFFFFFFFFFFEw))
+    0xBFF0000000000000w) = 0w
+Proof
+  CONV_TAC cv_eval
+QED
