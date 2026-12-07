@@ -12720,6 +12720,15 @@ Definition decode_cases_def:
     (* movdqu store to memory with 66 before F3: movdqu %xmm0,(%rsi) *)
     ([0x66w; 0xf3w; 0x0fw; 0x7fw; 0x06w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Decoded (VecStore F (Mem (SOME 6w) NONE 0w 0x0w) 0w) 5);
+    (* gather destination aliases the VSIB index: vpgatherdd %xmm1,(%rdi,%xmm0),%xmm0 *)
+    ([0xc4w; 0xe2w; 0x71w; 0x90w; 0x04w; 0x07w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 0w (<| vbase := SOME 7w; vindex := 0w; vscale := 0w; vdisp := 0x0w; vaddr32 := F; vseg := NONE |>) 1w) 6);
+    (* gather mask aliases the VSIB index: vpgatherdd %xmm1,(%rdi,%xmm1),%xmm0 *)
+    ([0xc4w; 0xe2w; 0x71w; 0x90w; 0x04w; 0x0fw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 0w (<| vbase := SOME 7w; vindex := 1w; vscale := 0w; vdisp := 0x0w; vaddr32 := F; vseg := NONE |>) 1w) 6);
+    (* gather mask aliases the destination: vpgatherdd %xmm0,(%rdi,%xmm4),%xmm0 *)
+    ([0xc4w; 0xe2w; 0x79w; 0x90w; 0x04w; 0x27w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 0w (<| vbase := SOME 7w; vindex := 4w; vscale := 0w; vdisp := 0x0w; vaddr32 := F; vseg := NONE |>) 0w) 6);
     (* stmxcsr to unaligned m32 with masks clear: stmxcsr (%rax) *)
     ([0x0fw; 0xaew; 0x18w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Decoded (Stmxcsr (Mem (SOME 0w) NONE 0w 0x0w)) 3);
@@ -13590,6 +13599,63 @@ Definition decode_cases_def:
     (* vpmaskmovq store masks both halves: vpmaskmovq %ymm2,%ymm1,0x1(%rdi) *)
     ([0xc4w; 0xe2w; 0xf5w; 0x8ew; 0x57w; 0x01w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Decoded (VMaskStore V256 MaskQ (Mem (SOME 7w) NONE 0w 0x1w) 1w 2w) 6);
+    (* vpgatherdd VEX.128 with a partial mask and signed indices: vpgatherdd %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0x21w; 0x90w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherdps VEX.128 with a partial mask and signed indices: vgatherdps %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0x21w; 0x92w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vpgatherdd VEX.256 with a partial mask and signed indices: vpgatherdd %ymm11,-0x3(%r13,%ymm12,4),%ymm10 *)
+    ([0xc4w; 0x02w; 0x25w; 0x90w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherdps VEX.256 with a partial mask and signed indices: vgatherdps %ymm11,-0x3(%r13,%ymm12,4),%ymm10 *)
+    ([0xc4w; 0x02w; 0x25w; 0x92w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vpgatherdq VEX.128 with a partial mask and signed indices: vpgatherdq %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0xa1w; 0x90w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDQ128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherdpd VEX.128 with a partial mask and signed indices: vgatherdpd %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0xa1w; 0x92w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDQ128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vpgatherdq VEX.256 with a partial mask and signed indices: vpgatherdq %ymm11,-0x3(%r13,%xmm12,4),%ymm10 *)
+    ([0xc4w; 0x02w; 0xa5w; 0x90w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDQ256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherdpd VEX.256 with a partial mask and signed indices: vgatherdpd %ymm11,-0x3(%r13,%xmm12,4),%ymm10 *)
+    ([0xc4w; 0x02w; 0xa5w; 0x92w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDQ256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vpgatherqd VEX.128 with a partial mask and signed indices: vpgatherqd %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0x21w; 0x91w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQD128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherqps VEX.128 with a partial mask and signed indices: vgatherqps %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0x21w; 0x93w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQD128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vpgatherqd VEX.256 with a partial mask and signed indices: vpgatherqd %xmm11,-0x3(%r13,%ymm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0x25w; 0x91w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQD256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherqps VEX.256 with a partial mask and signed indices: vgatherqps %xmm11,-0x3(%r13,%ymm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0x25w; 0x93w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQD256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vpgatherqq VEX.128 with a partial mask and signed indices: vpgatherqq %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0xa1w; 0x91w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQQ128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherqpd VEX.128 with a partial mask and signed indices: vgatherqpd %xmm11,-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0xc4w; 0x02w; 0xa1w; 0x93w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQQ128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vpgatherqq VEX.256 with a partial mask and signed indices: vpgatherqq %ymm11,-0x3(%r13,%ymm12,4),%ymm10 *)
+    ([0xc4w; 0x02w; 0xa5w; 0x91w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQQ256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* vgatherqpd VEX.256 with a partial mask and signed indices: vgatherqpd %ymm11,-0x3(%r13,%ymm12,4),%ymm10 *)
+    ([0xc4w; 0x02w; 0xa5w; 0x93w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherQQ256 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := NONE |>) 11w) 7);
+    (* gather truncates the scaled effective address under 67: vpgatherdd %xmm11,-0x3(%r13d,%xmm12,4),%xmm10 *)
+    ([0x67w; 0xc4w; 0x02w; 0x21w; 0x90w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := T; vseg := NONE |>) 11w) 8);
+    (* gather adds the FS segment base: vpgatherdd %xmm11,%fs:-0x3(%r13,%xmm12,4),%xmm10 *)
+    ([0x64w; 0xc4w; 0x02w; 0x21w; 0x90w; 0x54w; 0xa5w; 0xfdw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 10w (<| vbase := SOME 13w; vindex := 12w; vscale := 2w; vdisp := 0xfffffffffffffffdw; vaddr32 := F; vseg := SOME FS |>) 11w) 8);
+    (* gather without a base uses vector index 4: vgatherdps %xmm1,0x200010(,%xmm4,2),%xmm0 *)
+    ([0xc4w; 0xe2w; 0x71w; 0x92w; 0x04w; 0x65w; 0x10w; 0x00w; 0x20w; 0x00w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Decoded (VGather GatherDD128 0w (<| vbase := NONE; vindex := 4w; vscale := 1w; vdisp := 0x200010w; vaddr32 := F; vseg := NONE |>) 1w) 10);
     (* rejected: jmp rel8 with a 66 prefix: jmp *)
     ([0x66w; 0xebw; 0x00w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Rejected);
@@ -13845,6 +13911,12 @@ Definition decode_cases_def:
     (* rejected: vbroadcasti128 from a register: <unknown> *)
     ([0xc4w; 0xe2w; 0x7dw; 0x5aw; 0xc2w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Rejected);
+    (* rejected: gather with RIP-relative ModRM: <unknown> *)
+    ([0xc4w; 0xe2w; 0x71w; 0x90w; 0x05w; 0x00w; 0x00w; 0x00w; 0x00w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Rejected);
+    (* rejected: gather with register ModRM: <unknown> *)
+    ([0xc4w; 0xe2w; 0x71w; 0x90w; 0xc4w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
+     Rejected);
     (* rejected: vperm2f128 with a 128-bit vector length: <unknown> *)
     ([0xc4w; 0xe3w; 0x71w; 0x06w; 0xc2w; 0x13w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Rejected);
@@ -13935,6 +14007,33 @@ Definition decode_cases_def:
     (* rejected: mpsadbw without 66: <unknown> *)
     ([0x0fw; 0x3aw; 0x42w; 0xc1w; 0x01w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Rejected);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 1 bytes *)
+    ([0xc4w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 2 bytes *)
+    ([0xc4w; 0xe2w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 3 bytes *)
+    ([0xc4w; 0xe2w; 0x71w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 4 bytes *)
+    ([0xc4w; 0xe2w; 0x71w; 0x92w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 5 bytes *)
+    ([0xc4w; 0xe2w; 0x71w; 0x92w; 0x04w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 6 bytes *)
+    ([0xc4w; 0xe2w; 0x71w; 0x92w; 0x04w; 0x65w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 7 bytes *)
+    ([0xc4w; 0xe2w; 0x71w; 0x92w; 0x04w; 0x65w; 0x10w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 8 bytes *)
+    ([0xc4w; 0xe2w; 0x71w; 0x92w; 0x04w; 0x65w; 0x10w; 0x00w],
+     Truncated);
+    (* truncated: gather with a VSIB byte and a base-free disp32: first 9 bytes *)
+    ([0xc4w; 0xe2w; 0x71w; 0x92w; 0x04w; 0x65w; 0x10w; 0x00w; 0x20w],
+     Truncated);
     (* truncated: rdfsbase with extended register: first 1 bytes *)
     ([0xf3w],
      Truncated);

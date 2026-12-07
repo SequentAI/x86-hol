@@ -558,6 +558,9 @@ DECODED = {name: bytes.fromhex(h) for name, h in [
     ("movdqu load with 66 before F3", "66f30f6fc1"),
     ("movdqu store with 66 after F3", "f3660f7fca"),
     ("movdqu store to memory with 66 before F3", "66f30f7f06"),
+    ("gather destination aliases the VSIB index", "c4e271900407"),
+    ("gather mask aliases the VSIB index", "c4e27190040f"),
+    ("gather mask aliases the destination", "c4e279900427"),
 ]}
 
 # Rejected encodings, each with the length of the window ending at the byte
@@ -582,6 +585,8 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
     ("vmaskmovps with a register memory operand", "c4e2712cc0"),
     ("vpmaskmovq store with a register destination", "c4e2f18ec0"),
     ("vbroadcasti128 from a register", "c4e27d5ac2"),
+    ("gather with RIP-relative ModRM", "c4e271900500000000"),
+    ("gather with register ModRM", "c4e27190c4"),
     ("vperm2f128 with a 128-bit vector length", "c4e37106c213"),
     ("andn's group F3 /4", "c4e2f0f3e0"),
     ("andn's opcode in map 0F (C4 map 1)", "c4e1f0f2c0"),
@@ -617,6 +622,7 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
 # Encodings the model decodes, each checked whole by llvm-objdump; every
 # proper prefix of one is a decode vector that expects Truncated.
 TRUNCATED = {name: bytes.fromhex(h) for name, h in [
+    ("gather with a VSIB byte and a base-free disp32", "c4e27192046510002000"),
     ("rdfsbase with extended register", "f3490faec0"),
     ("vpshufb ymm with a map-2 VEX prefix", "c4e26d00c3"),
     ("pblendvb with high registers", "66450f3810f9"),
