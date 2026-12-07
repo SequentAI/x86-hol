@@ -233,12 +233,13 @@ def gather_cases(xmm: list[int], state: AvxState) -> list[ExecCase]:
         pack_data = lanes64 if wide_element else lanes32
         sign = 1 << (63 if wide_element else 31)
         lanes_per_half = 2 if wide_element else 4
-        lo = [*xmm[:11], pack_data([sign | 3, sign, 7, sign][:lanes_per_half]),
-              pack_index([3, -2] if opcode == 0x91 else [3, -2, 7, 0]), *xmm[13:]]
         hi = (*state.ymmh[:11], pack_data([8, sign, 9, sign][:lanes_per_half]),
               pack_index([-1, 6, 1, 4] if opcode == 0x90 else [7, 0]), *state.ymmh[13:])
         for l in (0, 1):
             vex = 0x21 | (wide_element << 7) | (l << 2)
+            first_mask = 3 if not l and (wide_element or opcode == 0x91) else sign | 3
+            lo = [*xmm[:11], pack_data([first_mask, sign, 7, sign][:lanes_per_half]),
+                  pack_index([3, -2] if opcode == 0x91 else [3, -2, 7, 0]), *xmm[13:]]
             for op, name in ((opcode, integer), (opcode + 2, floating)):
                 code = bytes([0xC4, 0x02, vex, op, 0x54, 0xA5, 0xFD])
                 cases.append(ExecCase(f"{name} VEX.{128 << l} with a partial mask and signed indices",
