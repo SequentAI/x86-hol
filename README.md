@@ -41,6 +41,10 @@ that write XMM merge untouched lanes from the first source register.
 Legacy SSE preserves the upper YMM halves. VEX.128 register writes and VEX.256
 conversions that narrow to an XMM destination clear the upper half.
 Aligned vector loads and stores check the address at the vector width.
+F16C widens half-precision inputs exactly, including subnormals with DAZ
+set, and narrows single-precision inputs using the immediate's rounding
+mode or MXCSR.RC. Narrowing honors DAZ for single-precision inputs and
+preserves half-precision subnormal results with FTZ set.
 
 AVX2 gathers use signed vector indices and a per-element mask. They
 preserve unselected destination elements and clear the mask on success.
@@ -112,6 +116,7 @@ python3 tests/generate_exec.py --check
 python3 tests/generate_exec.py --fp --check
 python3 tests/generate_exec.py --avx --check
 python3 tests/generate_exec.py --avx-fp --check
+python3 tests/generate_exec.py --f16c --check
 ```
 
 Omit `--check` to regenerate the case and replay theories. `--fp` checks
@@ -124,7 +129,8 @@ upper YMM halves and FS/GS bases.
 It requires native x86-64 Linux with AVX, AVX2, AES, PCLMULQDQ, XSAVE
 and user-mode FSGSBASE.
 `--avx-fp` also checks the FP result, rounding, comparison flags,
-MXCSR and unmasked SIMD faults on the native CPU.
+MXCSR and unmasked SIMD faults on the native CPU. The separate
+`--f16c` suite also checks both half-precision conversion instructions.
 
 ## Coverage
 

@@ -572,6 +572,10 @@ REJECTED_EARLY = {"pshufb mmx (0F 38 00 without 66)": 3, "invept (66 0F 38 80)":
 # Encodings the model rejects that llvm-objdump does not decode either: it
 # reports <unknown> at their first byte.
 UNDECODED = {name: bytes.fromhex(h) for name, h in [
+    ("vcvtph2ps with W set", "c4e2f913c3"),
+    ("vcvtph2ps with vvvv in use", "c4e27113c3"),
+    ("vcvtps2ph with W set", "c4e3f91dd800"),
+    ("vcvtps2ph with vvvv in use", "c4e3711dd800"),
     ("movbe with a register r/m", "480f38f0c0"),
     ("ADX without a mandatory prefix", "480f38f6c1"),
     ("andn with VEX.L = 1", "c4e2f4f2c0"),
@@ -622,6 +626,7 @@ UNDECODED = {name: bytes.fromhex(h) for name, h in [
 # Encodings the model decodes, each checked whole by llvm-objdump; every
 # proper prefix of one is a decode vector that expects Truncated.
 TRUNCATED = {name: bytes.fromhex(h) for name, h in [
+    ("vcvtps2ph with a memory destination and imm8", "c4e37d1d5f01ff"),
     ("gather with a VSIB byte and a base-free disp32", "c4e27192046510002000"),
     ("rdfsbase with extended register", "f3490faec0"),
     ("vpshufb ymm with a map-2 VEX prefix", "c4e26d00c3"),
@@ -714,6 +719,7 @@ class AvxFeature(IntFlag):
     AVX2 = 1 << 1
     AES = 1 << 2
     PCLMUL = 1 << 3
+    F16C = 1 << 4
 
 
 @dataclass(frozen=True)

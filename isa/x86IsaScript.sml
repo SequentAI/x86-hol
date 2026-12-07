@@ -5,6 +5,7 @@
 Theory x86Isa
 Ancestors words list alist arithmetic integer x86Aes x86Fp binary_ieee machine_ieee
           binary64 binary64Flags binary64Arith binary32 binary32Flags binary32Arith
+          binary16 binary16Flags binary16Convert
 Libs wordsLib numLib
 
 val () = numLib.temp_prefer_num ();
@@ -466,6 +467,8 @@ Datatype:
   | VFpHorizontal vl bool vfp_horizontal word4 word4 rm
   | VFpDot vfp_dot_format word4 word4 rm word8
   | VFpApprox vfp_approx_format fp_approx_op word4 word4 rm
+  | VCvtPH2PS vl word4 rm
+  | VCvtPS2PH vl word4 rm word8
   | VFpConvert vl vfp_packed_conversion word4 rm
   | VFpConvertScalar bool word4 word4 rm    (* T: from single to double *)
   | VCvtSI2Fp bool bool word4 word4 rm     (* double precision, 64-bit integer *)
@@ -1585,7 +1588,12 @@ End
 Definition decode_vex_fp_def:
   decode_vex_fp vex bits op rest =
     if vex.mmap = 1w then decode_vex_fp_0f vex bits op rest
-    else if vex.mmap ≠ 3w ∨ vex.pp ≠ 1w then Rejected
+    else if vex.pp ≠ 1w then Rejected
+    else if vex.mmap = 2w ∧ op = 0x13w ∧ ¬vex.w ∧ vex.vvvv = 0w then
+      vex_rm (VCvtPH2PS (vex_vl vex)) bits rest
+    else if vex.mmap ≠ 3w then Rejected
+    else if op = 0x1Dw ∧ ¬vex.w ∧ vex.vvvv = 0w then
+      vex_imm (VCvtPS2PH (vex_vl vex)) bits rest
     else if 0x08w ≤₊ op ∧ op ≤₊ 0x0Bw then
       let scalar = word_bit 1 op; wide = word_bit 0 op;
           fmt = vex_fp_format (vex_vl vex)
@@ -4620,6 +4628,73 @@ Definition execute_vfp_convert_def:
                   else Next (write_vfp ops V256 d r rhi flags len s)
 End
 
+Definition f16c_widen_lane_def:
+  f16c_widen_lane w =
+    (f16_to_f32 w, if f16_is_nan w ∧ f16_frac w < 512 then 1w else 0w : word32)
+End
+
+Definition f16c_narrow_lane_def:
+  f16c_narrow_lane mxcsr mode w =
+    let a = ss_daz mxcsr w; sign = f32_sign a in
+    if f32_is_nan a then
+      (f16_with_sign sign (0x7E00w ‖ (w2w (a >>> 13) && 0x03FFw)),
+       if f32_is_signalling a then 1w else 0w)
+    else if f32_is_inf a then (f16_with_sign sign f16_inf, 0w)
+    else
+      let (ieee, result) = f32_to_f16_finite mode a in
+      (result, fp_exception_bits ieee (f32_is_subnormal a) F)
+End
+
+Definition f16c_lanes_def:
+  f16c_lanes 0 widen mxcsr mode src = (0w, 0w) ∧
+  f16c_lanes (SUC n) widen mxcsr mode src =
+    let (result, raised) = f16c_lanes n widen mxcsr mode src;
+        (value, flags) =
+          if widen then
+            let (w, f) = f16c_widen_lane (w2w (lane 16 n src)) in (w2w w, f)
+          else
+            let (w, f) = f16c_narrow_lane mxcsr mode (lane32 n src) in (w2w w, f)
+    in (insert_lane (if widen then 32 else 16) n result value, raised ‖ flags)
+End
+
+Definition execute_vcvtph2ps_def:
+  execute_vcvtph2ps ops vl d src len s =
+    if ¬fp_masked s.mxcsr then Fault Unsupported
+    else
+      case read_vex_vec ops s len (vex_bytes vl DIV 2) src of
+        Fault k => Fault k
+      | Next (src, _) =>
+          let (lo, flo) = f16c_lanes 4 T s.mxcsr roundTiesToEven src in
+          if vl = V128 then Next (write_vfp ops V128 d lo 0w flo len s)
+          else
+            let (hi, fhi) = f16c_lanes 4 T s.mxcsr roundTiesToEven (src >>> 64) in
+            Next (write_vfp ops V256 d lo hi (flo ‖ fhi) len s)
+End
+
+Definition write_vcvtps2ph_def:
+  write_vcvtps2ph ops vl dst result raised len s =
+    case dst of
+      RmReg d => Next (write_vfp ops V128 d result 0w raised len s)
+    | RmHigh _ => Fault Unsupported
+    | RmMem a =>
+        let addr = address_of ops s len a;
+            t = s with mxcsr := s.mxcsr ‖ raised
+        in next_rip len (if vl = V128 then store ops 8 addr (w2w result) t
+                         else store128 ops addr result t)
+End
+
+Definition execute_vcvtps2ph_def:
+  execute_vcvtps2ph ops vl src dst (imm:word8) len s =
+    if ¬fp_masked s.mxcsr then Fault Unsupported
+    else
+      let mode = fp_rounding (if word_bit 2 imm then s.mxcsr else (w2w imm && 3w) << 13);
+          (lo, flo) = f16c_lanes 4 F s.mxcsr mode (read_xmm ops s src)
+      in if vl = V128 then write_vcvtps2ph ops vl dst lo flo len s
+         else
+           let (hi, fhi) = f16c_lanes 4 F s.mxcsr mode (read_ymmh ops s src) in
+           write_vcvtps2ph ops vl dst (lo ‖ (hi << 64)) (flo ‖ fhi) len s
+End
+
 Definition execute_fp_arithmetic_def:
   execute_fp_arithmetic ops fmt op d src len s =
     if ¬fp_masked s.mxcsr ∨ (case op of FpRound imm => 15w <₊ imm | _ => F)
@@ -5266,6 +5341,10 @@ Definition execute_with_def:
                  case fp_approx_result cpu op F 0w hi of
                    NONE => Fault Unsupported
                  | SOME rhi => Next (write_vex_vec ops V256 d r rhi s with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VCvtPH2PS vl d src) len s =
+    execute_vcvtph2ps ops vl d src len s ∧
+  execute_with ops cpu u (VCvtPS2PH vl src dst imm) len s =
+    execute_vcvtps2ph ops vl src dst imm len s ∧
   execute_with ops cpu u (VFpConvert vl op d src) len s =
     execute_vfp_convert ops vl op d src len s ∧
   execute_with ops cpu u (VFpConvertScalar widen d v src) len s =

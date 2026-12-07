@@ -38,6 +38,7 @@ jobs:
             x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86FpTheory \
             binary64RoundProofTheory binary64Theory binary64FlagsTheory binary64ArithTheory \
             binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory \
+            binary16Theory binary16FlagsTheory binary16ConvertTheory \
             "${test_scripts[@]/Script.sml/Theory}"
 
   native:
@@ -68,3 +69,6 @@ jobs:
 
       - name: Check VEX floating-point execution and MXCSR on x86-64 hardware
         run: python3 tests/generate_exec.py --avx-fp --check
+
+      - name: Check F16C conversions and MXCSR on x86-64 hardware
+        run: python3 tests/generate_exec.py --f16c --check

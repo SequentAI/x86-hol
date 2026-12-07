@@ -37,7 +37,7 @@
 #define XFEATURE_YMM (1U << 2)
 
 enum cpu_feature {
-  AVX = 1U << 0, AVX2 = 1U << 1, AES = 1U << 2, PCLMUL = 1U << 3
+  AVX = 1U << 0, AVX2 = 1U << 1, AES = 1U << 2, PCLMUL = 1U << 3, F16C = 1U << 4
 };
 
 struct test_case {
@@ -216,7 +216,8 @@ static uint32_t print_features(void) {
           c >> 25 & 1, c7 >> 9 & 1, b7 & 1, xcr0, fsgsbase);
   if (!(c >> 28 & 1) || (xcr0 & 6) != 6 || !fsgsbase) return 0;
   const uint32_t features = AVX | ((b7 >> 5 & 1) ? AVX2 : 0) |
-                           ((c >> 25 & 1) ? AES : 0) | ((c >> 1 & 1) ? PCLMUL : 0);
+                           ((c >> 25 & 1) ? AES : 0) | ((c >> 1 & 1) ? PCLMUL : 0) |
+                           ((c >> 29 & 1) ? F16C : 0);
   __cpuid_count(0xD, 2, a, ymmh_offset, c, d);
   return features;
 }
@@ -263,10 +264,10 @@ int main(void) {
   while (fread(&test, sizeof test, 1, stdin) == 1) {
     const uint32_t missing = test.features & ~available;
     if (missing) {
-      fprintf(stderr, "case requires unavailable features:%s%s%s%s\n",
+      fprintf(stderr, "case requires unavailable features:%s%s%s%s%s\n",
               (missing & AVX) ? " AVX with XSAVE and user FSGSBASE" : "",
               (missing & AVX2) ? " AVX2" : "", (missing & AES) ? " AES" : "",
-              (missing & PCLMUL) ? " PCLMULQDQ" : "");
+              (missing & PCLMUL) ? " PCLMULQDQ" : "", (missing & F16C) ? " F16C" : "");
       return 2;
     }
     load_page(CODE_BASE, test.code, PROT_READ | PROT_EXEC);

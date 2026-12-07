@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from avx_cases import avx_cases, gather_cases
+from f16c_cases import f16c_cases
 from cases import (
     DECODED,
     REG8,
@@ -379,12 +380,22 @@ def vex_gather(d: Disassembled, widths: str) -> str:
     return f"VGather Gather{widths}{vl} {vector_reg(dst)}w ({addr}) {vector_reg(mask)}w"
 
 
+def vex_f16c(m: str, ops: list[str], vl: str) -> str | None:
+    if m == "cvtph2ps":
+        src, dst = ops
+        return f"VCvtPH2PS {vl} {vector_reg(dst)}w {vector_source(src)}"
+    if m == "cvtps2ph":
+        imm, src, dst = ops
+        return f"VCvtPS2PH {vl} {vector_reg(src)}w {vector_source(dst)} 0x{number(imm):x}w"
+    return None
+
+
 def vex_instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic.removeprefix("v"), d.operands
     if m in ("zeroupper", "zeroall"):
         return d.mnemonic.capitalize()
     vl = "V256" if any(op.startswith("%ymm") for op in ops) else "V128"
-    if special := vex_moves(d, m, vl) or vex_lanes(m, ops, vl):
+    if special := vex_f16c(m, ops, vl) or vex_moves(d, m, vl) or vex_lanes(m, ops, vl):
         return special
     if m in BLENDV:
         mask, src, vvvv, dest = ops
@@ -754,7 +765,7 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
             singles.setdefault(case.code, case.name)
     for name, code in DECODED.items():
         singles.setdefault(code, name)
-    for case in (*fp_cases(), *avx_cases(), *gather_cases()):
+    for case in (*fp_cases(), *avx_cases(), *gather_cases(), *f16c_cases()):
         if case.single:
             singles.setdefault(case.code, case.name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}

@@ -10,7 +10,7 @@ recorded only where the architecture defines them. Where a case stops, at
 an int3 or a fault, its data window and the watched bytes at the top of the
 stack page are recorded too. --fp records MXCSR and --avx checks AVX and gathers and records the YMM
 upper halves and segment bases. --avx-fp records both MXCSR and the
-extended vector state. These suites use the native backend.
+extended vector state, as does --f16c. These suites use the native backend.
 """
 import argparse
 import re
@@ -40,6 +40,7 @@ from cases import (
     ExecCase,
     exec_cases,
 )
+from f16c_cases import f16c_cases
 from fp_cases import fp_cases
 
 PAGE = 4096
@@ -612,12 +613,16 @@ def main() -> None:
     suites.add_argument("--fp", action="store_true", help="generate native floating-point cases")
     suites.add_argument("--avx", action="store_true", help="generate native AVX and gather cases")
     suites.add_argument("--avx-fp", action="store_true", help="generate native AVX floating-point cases")
+    suites.add_argument("--f16c", action="store_true", help="generate native F16C cases")
     parser.add_argument("--check", action="store_true",
                         help="fail if a committed case or replay theory differs")
     args = parser.parse_args()
-    if (args.fp or args.avx or args.avx_fp) and args.backend != "native":
-        parser.error("--fp, --avx and --avx-fp require the native backend")
-    if args.avx_fp:
+    if (args.fp or args.avx or args.avx_fp or args.f16c) and args.backend != "native":
+        parser.error("--fp, --avx, --avx-fp and --f16c require the native backend")
+    if args.f16c:
+        families = [_Family("F16c", "f16c_case", "avx_fp_case", "avx_fp_agrees",
+                            f16c_cases(), render_avx_fp)]
+    elif args.avx_fp:
         families = [_Family("AvxFp", "avx_fp_case", "avx_fp_case", "avx_fp_agrees",
                             avx_fp_cases(), render_avx_fp)]
     elif args.avx:
