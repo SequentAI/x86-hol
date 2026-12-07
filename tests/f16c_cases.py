@@ -1,20 +1,20 @@
 """Inputs for native F16C conformance tests."""
 
 from cases import AvxFeature, AvxState, DATA_BASE, ExecCase, MXCSR_RESET, OF, RDI, RSP, STACK_TOP, vex
+from fp_cases import packed
 
 
 def f16c_cases() -> list[ExecCase]:
     cases: list[ExecCase] = []
 
     def add(name: str, code: bytes, source: int = 0, *, mxcsr: int = MXCSR_RESET,
-            data: bytes = b"", expected: int | None = None, fault: str | None = None) -> None:
+            data: bytes = b"") -> None:
         regs = [0] * 16
         regs[RSP], regs[RDI] = STACK_TOP, DATA_BASE
         xmm = [0xBAD, 0, 0, source & ((1 << 128) - 1), *([0] * 12)]
         avx = AvxState((0xBAD, 0, 0, source >> 128, *([0] * 12)))
         cases.append(ExecCase(name, code, regs, OF, data=data, xmm=xmm, mxcsr=mxcsr,
-                              avx=avx, avx_features=AvxFeature.F16C, expected_fault=fault,
-                              expected_xmm=None if expected is None else (0, expected)))
+                              avx=avx, avx_features=AvxFeature.F16C))
 
     def widen(wide: bool = False, *, memory: bool = False) -> bytes:
         prefix = vex(2, 1, 0, 0, 0, 0, 0, int(wide))
@@ -24,13 +24,10 @@ def f16c_cases() -> list[ExecCase]:
         prefix = vex(3, 1, 0, 0, 0, 0, 0, int(wide))
         return prefix + (b"\x1d\x5f\x01" if memory else b"\x1d\xd8") + bytes((imm,))
 
-    def packed(bits: int, *lanes: int) -> int:
-        return sum(lane << (bits * i) for i, lane in enumerate(lanes))
-
     add("vcvtph2ps widens the least half subnormal with DAZ enabled",
-        widen(), 1, mxcsr=MXCSR_RESET | (1 << 6), expected=0x33800000)
+        widen(), 1, mxcsr=MXCSR_RESET | (1 << 6))
     add("vcvtps2ph keeps the least half subnormal with FTZ enabled",
-        narrow(0), 0x33800000, mxcsr=MXCSR_RESET | (1 << 15), expected=1)
+        narrow(0), 0x33800000, mxcsr=MXCSR_RESET | (1 << 15))
 
     halves = packed(16, 0x8000, 0x7C00, 0xFE12, 0x03FF, 0x7D23, 0xBC01, 0x0400, 0x8001)
     singles = packed(32, 0x3F801000, 0xBF801000, 0x3F803000, 0x80000000,
@@ -55,7 +52,7 @@ def f16c_cases() -> list[ExecCase]:
         add(f"vcvtps2ph single subnormals with DAZ {int(daz)}", narrow(2),
             packed(32, 1, 0x807FFFFF), mxcsr=MXCSR_RESET | int(daz) << 6)
     add("vcvtph2ps faults on an unmasked SNaN in the upper half", widen(True),
-        0x7C01 << 64, mxcsr=MXCSR_RESET & ~(1 << 7), fault="simd")
+        0x7C01 << 64, mxcsr=MXCSR_RESET & ~(1 << 7))
     add("vcvtps2ph faults on unmasked overflow in the upper half", narrow(0, True),
-        0x47800000 << 128, mxcsr=MXCSR_RESET & ~(1 << 10), fault="simd")
+        0x47800000 << 128, mxcsr=MXCSR_RESET & ~(1 << 10))
     return cases
