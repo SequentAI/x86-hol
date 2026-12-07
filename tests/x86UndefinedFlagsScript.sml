@@ -498,7 +498,8 @@ QED
 Theorem crc32_flags_unchanged:
   execute_with ops cpu u (Crc32 sz d src) len s = Next t ⇒ t.flags = s.flags
 Proof
-  simp[execute_with_def] >> CASE_TAC >> strip_tac >> gvs[write_reg_def]
+  simp[execute_with_def] >>
+  Cases_on `read_operand ops sz s len src` >> simp[] >> strip_tac >> gvs[write_reg_def]
 QED
 
 Theorem ptest_flags_defined:
@@ -573,6 +574,8 @@ Theorem step_ignores_undefined_cf:
                               shift_count functional_storage s S16 cnt ≤ 16) ⇒
   step cpu (u with CF := x) s = step cpu u s
 Proof
-  rw[step_def, step_with_def] >> CASE_TAC >> simp[] >>
+  rw[step_def, step_with_def] >>
+  Cases_on `decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
+                               s s.rip)` >> simp[] >>
   irule execute_ignores_undefined_cf >> metis_tac[]
 QED

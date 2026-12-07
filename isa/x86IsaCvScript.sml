@@ -423,17 +423,19 @@ Proof
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
          abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
          abstract_next_rip, abstract_result_def, case_abstract_result,
+         pairTheory.UNCURRY,
          Q.ISPEC `abstract_result` (TypeBase.case_rand_of ``:'a option``),
-         Q.ISPEC `abstract_result` COND_RAND] >>
-    rpt (CASE_TAC >>
-         asm_simp_tac bool_ss
-           [abstract_result_def, abstract_updates, abstract_reads, case_abstract_result,
-            abstract_write_vfp, abstract_mxcsr]) >>
+         Q.ISPEC `abstract_result` COND_RAND,
+         Q.ISPEC `next_rip len` COND_RAND] >>
+    rpt (BasicProvers.PURE_CASE_TAC >>
+         simp[abstract_result_def, abstract_updates, abstract_reads, case_abstract_result,
+              abstract_write_vfp, abstract_mxcsr]) >>
     rpt (pairarg_tac >> gvs[]) >>
     rw[pcmpstr_result_def, write_vex_vec_def, abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
        next_rip_def, abstract_reads, abstract_write_sized, abstract_push,
        abstract_write_vfp, abstract_mxcsr] >>
-    gvs[case_abstract_result] >> rpt CASE_TAC >>
+    gvs[case_abstract_result, abstract_access_ok] >>
+    rpt (BasicProvers.PURE_CASE_TAC >> simp[abstract_result_def]) >>
     gvs[abstract_result_def, abstract_write_operand, abstract_next_rip, abstract_access_ok] >>
     simp[abstract_state_def, abstract_zero_vec_regs]))
 QED

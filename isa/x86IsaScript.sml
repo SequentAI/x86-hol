@@ -2203,7 +2203,7 @@ Definition minpos_aux_def:
     else if lane16 i v <₊ m then minpos_aux v (i + 1) (lane16 i v) i
     else minpos_aux v (i + 1) m k
 Termination
-  WF_REL_TAC `measure (λ(v, i, m, k). 8 - i)`
+  qexists_tac `measure (λ(v, i, m, k). 8 - i)` >> simp[] >> decide_tac
 End
 
 (* PHMINPOSUW: the least unsigned word of v in bits 15:0, the lowest index
