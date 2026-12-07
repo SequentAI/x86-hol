@@ -606,6 +606,21 @@ def check_outcomes(cases: list[ExecCase], outcomes: list[Outcome], backend: str,
                 raise SystemExit(f"{case.name}: {backend} did not write {expected.hex()}")
 
 
+def check_scalar_fma_length_bit(cases: list[ExecCase], outcomes: list[Outcome], cc: str) -> None:
+    variants = []
+    expected = []
+    for case, outcome in zip(cases, outcomes, strict=True):
+        if case.code[3] & 0xF in (9, 11, 13, 15):
+            code = case.code[:2] + bytes((case.code[2] | 4,)) + case.code[3:]
+            variants.append(replace(case, code=code))
+            expected.append(outcome)
+    observed = capture_native(variants, cc, avx=False)
+    for case, actual, reference in zip(variants, observed, expected, strict=True):
+        if actual != reference:
+            raise SystemExit(f"{case.name}: native outcome changed with VEX.L=1")
+    print(f"{len(variants)} scalar FMA outcomes match with either VEX.L bit")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=["native", "unicorn"], default="native")
@@ -643,6 +658,8 @@ def main() -> None:
     outcomes = (capture_native(cases, args.cc, avx=args.avx)
                 if args.backend == "native" else run_unicorn(cases))
     check_outcomes(cases, outcomes, args.backend, check_all_faults=args.fma)
+    if args.fma:
+        check_scalar_fma_length_bit(cases, outcomes, args.cc)
     captured = iter(outcomes)
     for family in families:
         bodies = [family.render(case, next(captured)) for case in family.cases]

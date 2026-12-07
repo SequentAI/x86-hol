@@ -1606,12 +1606,10 @@ Definition decode_vex_fma_def:
     else
       let form = if order = 9w then Fma132 else if order = 10w then Fma213 else Fma231 in
         if word_bit 0 op ∧ kind ≠ 3w then
-          if vex.l then Rejected
-          else
-            let arith = if kind = 4w then FmaScalarAdd
-                        else if kind = 5w then FmaScalarSub
-                        else if kind = 6w then FmaScalarNegAdd else FmaScalarNegSub
-            in vex_rm (λd src. VFmaScalar vex.w arith form d vex.vvvv src) bits rest
+          let arith = if kind = 4w then FmaScalarAdd
+                      else if kind = 5w then FmaScalarSub
+                      else if kind = 6w then FmaScalarNegAdd else FmaScalarNegSub
+          in vex_rm (λd src. VFmaScalar vex.w arith form d vex.vvvv src) bits rest
         else
           let arith = if kind = 3w then (if word_bit 0 op then FmaSubAdd else FmaAddSub)
                       else if kind = 4w then FmaAdd else if kind = 5w then FmaSub
