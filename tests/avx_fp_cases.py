@@ -2,6 +2,7 @@
 import struct
 
 from cases import AvxState, CF, DATA_BASE, ExecCase, LaneApproximation, MXCSR_RESET, OF, RAX, RDI, RSP, STACK_TOP
+from cases import vex as vex_prefix
 
 
 def packed(bits: int, *lanes: float) -> int:
@@ -11,8 +12,8 @@ def packed(bits: int, *lanes: float) -> int:
 
 def vex(opcode: int, pp: int, *, vl256: bool = False, source: int = 0, opcode_map: int = 1,
         w: bool = False, modrm: bytes = b"\xc3", immediate: int | None = None) -> bytes:
-    prefix = (w << 7) | ((15 ^ source) << 3) | (vl256 << 2) | pp
-    code = bytes((0xC4, 0xE0 | opcode_map, prefix, opcode)) + modrm
+    prefix = vex_prefix(opcode_map, pp, w, source, 0, 0, 0, vl256)
+    code = prefix + bytes((opcode,)) + modrm
     return code if immediate is None else code + bytes((immediate,))
 
 

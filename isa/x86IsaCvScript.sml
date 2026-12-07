@@ -228,7 +228,9 @@ Triviality abstract_enter_frames:
            abstract_result (enter_frames finite_storage sz k fp s)
 Proof
   Induct >> simp[enter_frames_def, abstract_result_def, abstract_load, abstract_push] >>
-  rpt gen_tac >> rpt CASE_TAC >> gvs[abstract_result_def]
+  rpt gen_tac >> BasicProvers.TOP_CASE_TAC >> simp[abstract_result_def] >>
+  rename1 `load finite_storage _ _ s = SOME v` >>
+  Cases_on `push finite_storage sz v s` >> simp[abstract_result_def]
 QED
 
 Triviality abstract_read_operand:
