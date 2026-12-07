@@ -359,13 +359,13 @@ def vex_gather(d: Disassembled, widths: str) -> str:
     if not match or match[5] is None:
         raise ValueError(f"expected a VSIB operand, got {src}")
     seg, disp, _, base, index, scale = match.groups()
-    base_term = "NONE" if base is None else f"SOME {register(base)[0]}w"
-    seg_term = {"%fs:": "SOME FS", "%gs:": "SOME GS"}.get(seg, "NONE")
+    base_term = "NONE" if base is None else f"(SOME {register(base)[0]}w)"
+    seg_term = {"%fs:": "(SOME FS)", "%gs:": "(SOME GS)"}.get(seg, "NONE")
     log_scale = {None: 0, "1": 0, "2": 1, "4": 2, "8": 3}[scale]
     displacement = signed(int(disp, 0) if disp else 0, 32)
     vl = 256 if any("%ymm" in operand for operand in d.operands) else 128
-    addr = (f"<| vbase := {base_term}; vindex := {vector_reg(index)}w; vscale := {log_scale}w; "
-            f"vdisp := 0x{displacement:x}w; vaddr32 := {flag(d.addr32)}; vseg := {seg_term} |>")
+    addr = (f"vsib_address {base_term} {vector_reg(index)}w {log_scale}w "
+            f"0x{displacement:x}w {flag(d.addr32)} {seg_term}")
     return f"VGather Gather{widths}{vl} {vector_reg(dst)}w ({addr}) {vector_reg(mask)}w"
 
 

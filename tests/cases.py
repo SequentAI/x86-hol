@@ -543,6 +543,9 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("256-bit vmovmskps", "c5fc50c3"),
     ("256-bit vmovmskpd", "c5fd50c3"),
     ("256-bit vpmovmskb", "c5fdd7c3"),
+    ("gather destination aliases the VSIB index", "c4e271900407"),
+    ("gather mask aliases the VSIB index", "c4e27190040f"),
+    ("gather mask aliases the destination", "c4e279900427"),
 ]}
 
 # Extra LLVM decode cases, including conflicting legacy prefixes where
@@ -558,9 +561,6 @@ DECODED = {name: bytes.fromhex(h) for name, h in [
     ("movdqu load with 66 before F3", "66f30f6fc1"),
     ("movdqu store with 66 after F3", "f3660f7fca"),
     ("movdqu store to memory with 66 before F3", "66f30f7f06"),
-    ("gather destination aliases the VSIB index", "c4e271900407"),
-    ("gather mask aliases the VSIB index", "c4e27190040f"),
-    ("gather mask aliases the destination", "c4e279900427"),
 ]}
 
 # Rejected encodings, each with the length of the window ending at the byte
