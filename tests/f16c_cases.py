@@ -11,7 +11,7 @@ def f16c_cases() -> list[ExecCase]:
             data: bytes = b"", expected: int | None = None, fault: str | None = None) -> None:
         regs = [0] * 16
         regs[RSP], regs[RDI] = STACK_TOP, DATA_BASE
-        xmm = [0xBAD, 0, 0, source & ((1 << 128) - 1), *([0] * 12)]
+        xmm = [packed(64, 0xBAD, 0xBAD), 0, 0, source & ((1 << 128) - 1), *([0] * 12)]
         avx = AvxState((0xBAD, 0, 0, source >> 128, *([0] * 12)))
         cases.append(ExecCase(name, code, regs, OF, data=data, xmm=xmm, mxcsr=mxcsr,
                               avx=avx, avx_features=AvxFeature.F16C, expected_fault=fault,
@@ -30,6 +30,9 @@ def f16c_cases() -> list[ExecCase]:
     add("vcvtps2ph keeps the least half subnormal with FTZ enabled",
         narrow(0), 0x33800000, mxcsr=MXCSR_RESET | (1 << 15), expected=1)
 
+    add("vcvtps2ph keeps an inexact half subnormal with FTZ enabled",
+        narrow(0), 0x33A00000, mxcsr=MXCSR_RESET | (1 << 15))
+
     halves = packed(16, 0x8000, 0x7C00, 0xFE12, 0x03FF, 0x7D23, 0xBC01, 0x0400, 0x8001)
     singles = packed(32, 0x3F801000, 0xBF801000, 0x3F803000, 0x80000000,
                      0x47800000, 0xC7800000, 0x33000000, 0xB3000000)
@@ -44,6 +47,9 @@ def f16c_cases() -> list[ExecCase]:
         for mode in range(4):
             add(f"vcvtps2ph {width} with immediate rounding mode {mode}",
                 narrow(mode, wide), singles, mxcsr=MXCSR_RESET | (3 - mode) << 13 | 4)
+    add("vcvtph2ps raises invalid for a lower-half SNaN", widen(True), 0x7C01)
+    add("vcvtps2ph combines lower-half invalid and upper-half overflow",
+        narrow(0, True), 0x7F800001 | (0x47800000 << 128))
     for mode in range(4):
         add(f"vcvtps2ph takes rounding mode {mode} from MXCSR",
             narrow(0xFF, True), singles, mxcsr=MXCSR_RESET | mode << 13)

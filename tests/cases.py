@@ -573,6 +573,8 @@ REJECTED_EARLY = {"pshufb mmx (0F 38 00 without 66)": 3, "invept (66 0F 38 80)":
 # reports <unknown> at their first byte.
 UNDECODED = {name: bytes.fromhex(h) for name, h in [
     ("vcvtph2ps with W set", "c4e2f913c3"),
+    ("vcvtph2ps with vvvv in use", "c4e27113c3"),
+    ("vcvtps2ph with W set", "c4e3f91dd800"),
     ("vcvtps2ph with vvvv in use", "c4e3711dd800"),
     ("movbe with a register r/m", "480f38f0c0"),
     ("ADX without a mandatory prefix", "480f38f6c1"),
