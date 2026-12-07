@@ -93,13 +93,13 @@ With Poly/ML and holbuild on `PATH`, run
 
 ```sh
 holbuild buildhol
-holbuild -j4 build x86HolTheory
-holbuild check
+holbuild -j2 --max-heap 4096 build x86HolTheory
+holbuild --max-heap 4096 check x86IsaTheory x86IsaCvTheory
 ```
 
-If `x86ExecTestTheory` runs out of memory, build its ancestors first,
-then it with `--max-heap 4000`: its thousands of evaluations let Poly/ML
-grow the heap toward its cap, though little of it stays live.
+The execution suites pair each shard of up to 1,024 observations with
+its own replay theory. CI audits every case and replay theory and logs
+peak resident memory by theory.
 
 To reproduce the observations, use x86-64 Linux with a C compiler and
 a CPU supporting the instructions under test. Install `python-zig`
@@ -114,12 +114,13 @@ python3 tests/generate_exec.py --avx --check
 python3 tests/generate_exec.py --avx-fp --check
 ```
 
-Omit `--check` to regenerate the case theories. `--fp` requires native
-x86-64 execution and checks the separate `x86FpCases` theory. Both
+Omit `--check` to regenerate the case and replay theories. `--fp` checks
+SSE floating point and requires native x86-64 execution. Both
 generation and replay check the relative error of CPU-dependent RCP
 and RSQRT lanes and render the committed AMD profile for those lanes.
 Native CI compares the rest of each outcome bit-for-bit.
-The separate `--avx` suite records the upper YMM halves and FS/GS bases.
+`--avx` checks AVX and AVX2 gathers in separate theories and records the
+upper YMM halves and FS/GS bases.
 It requires native x86-64 Linux with AVX, AVX2, AES, PCLMULQDQ, XSAVE
 and user-mode FSGSBASE.
 `--avx-fp` also checks the FP result, rounding, comparison flags,

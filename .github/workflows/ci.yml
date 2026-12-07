@@ -27,35 +27,18 @@ jobs:
 
       - name: Build and check HOL theories
         run: |
-          (
-            while true; do
-              {
-                date -u '+%FT%TZ'
-                free -m
-                df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
-                ps -eo pid,ppid,comm,rss --sort=-rss | sed -n '1,9p'
-              } | tee -a "$RUNNER_TEMP/holbuild-resources.log"
-              sleep 10
-            done
-          ) &
-          sampler_pid=$!
-          trap 'kill "$sampler_pid" 2>/dev/null || true' EXIT
-
           holbuild buildhol
-          holbuild -j1 build x86HolTheory
-          holbuild check x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86FpTheory \
-            x86DecodeCasesTheory x86DecodeTestTheory x86ExecCasesTheory \
-            x86ExecTestTheory x86UndefinedFlagsTheory x86FpCasesTheory x86FpTestTheory \
+          options=(-j2 --max-heap 4096)
+          measure=(python3 .github/scripts/measure_hol_memory.py)
+          "${measure[@]}" holbuild "${options[@]}" build x86HolTheory
+
+          test_scripts=(tests/*Script.sml)
+          test_scripts=("${test_scripts[@]##*/}")
+          "${measure[@]}" holbuild "${options[@]}" check \
+            x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86FpTheory \
             binary64RoundProofTheory binary64Theory binary64FlagsTheory binary64ArithTheory \
             binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory \
-            x86AvxCasesTheory x86AvxTestTheory x86AvxFpCasesTheory x86AvxFpTestTheory
-
-      - name: Show final HOL resource samples
-        if: always()
-        run: |
-          if test -f "$RUNNER_TEMP/holbuild-resources.log"; then
-            tail -n 50 "$RUNNER_TEMP/holbuild-resources.log"
-          fi
+            "${test_scripts[@]/Script.sml/Theory}"
 
   native:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
