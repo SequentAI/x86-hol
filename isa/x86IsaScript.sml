@@ -5498,12 +5498,11 @@ End
 Theorem step_default_cpu:
   step default_cpu u s = Next t ⇒ ∀cpu. step cpu u s = Next t
 Proof
-  strip_tac >> gen_tac >>
-  qpat_assum `step default_cpu u s = Next t`
-    (assume_tac o SIMP_RULE (srw_ss()) [step_def, step_with_def]) >>
-  rw[step_def, step_with_def] >>
-  BasicProvers.EVERY_CASE_TAC >> gvs[] >> irule execute_default_cpu >>
-  first_assum ACCEPT_TAC
+  simp[step_def, step_with_def, LET_THM] >>
+  qabbrev_tac `n = fetchable functional_storage 15 s s.rip` >>
+  Cases_on `n = 0` >> simp[] >>
+  Cases_on `decode (read_bytes functional_storage n s s.rip)` >> simp[] >>
+  strip_tac >> irule execute_default_cpu >> first_assum ACCEPT_TAC
 QED
 
 Theorem bit_scan_zero_keep_s32:
