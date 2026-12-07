@@ -311,8 +311,8 @@ Triviality abstract_string_step:
 Proof
   Cases_on `op` >>
   simp[string_step_def, abstract_reads, abstract_segment_base, abstract_load, abstract_store] >>
-  rpt CASE_TAC >>
-  gvs[abstract_result_def, abstract_updates, abstract_write_sized, abstract_reads]
+  rpt (BasicProvers.PURE_CASE_TAC >>
+       gvs[abstract_result_def, abstract_updates, abstract_write_sized, abstract_reads])
 QED
 
 Triviality case_abstract_result:
@@ -343,7 +343,7 @@ Triviality abstract_execute_vfp:
 Proof
   Cases_on `layout` >>
   simp[execute_vfp_def, abstract_read_vex_vec, abstract_reads, abstract_mxcsr] >>
-  rpt ((pairarg_tac ORELSE CASE_TAC) >>
+  rpt ((pairarg_tac ORELSE BasicProvers.PURE_CASE_TAC) >>
        gvs[abstract_result_def, abstract_write_vfp])
 QED
 
@@ -352,7 +352,7 @@ Triviality abstract_execute_vfp_convert:
     abstract_result (execute_vfp_convert finite_storage vl op d src len s)
 Proof
   simp[execute_vfp_convert_def, abstract_read_vex_vec, abstract_mxcsr] >>
-  rpt ((pairarg_tac ORELSE CASE_TAC) >>
+  rpt ((pairarg_tac ORELSE BasicProvers.PURE_CASE_TAC) >>
        gvs[abstract_result_def, abstract_write_vfp])
 QED
 
@@ -363,7 +363,7 @@ Proof
   simp[execute_fp_arithmetic_def, abstract_reads, abstract_read_vec, abstract_mxcsr,
        abstract_result_def] >>
   pairarg_tac >> gvs[] >>
-  rpt (CASE_TAC >> simp[abstract_result_def]) >>
+  rpt (BasicProvers.PURE_CASE_TAC >> simp[abstract_result_def]) >>
   rpt pairarg_tac >> gvs[abstract_updates, abstract_reads, abstract_mxcsr]
 QED
 
@@ -400,9 +400,9 @@ Proof
        abstract_reads, abstract_read_vec, abstract_read_operand, abstract_read_aligned_xmm,
        abstract_mxcsr, abstract_next_rip] >>
   rpt conj_tac >> rpt gen_tac >>
-  rpt (CASE_TAC >> simp[abstract_result_def]) >>
+  rpt (BasicProvers.PURE_CASE_TAC >> simp[abstract_result_def]) >>
   rpt (pairarg_tac >> gvs[]) >>
-  rpt (CASE_TAC >> simp[abstract_result_def]) >>
+  rpt (BasicProvers.PURE_CASE_TAC >> simp[abstract_result_def]) >>
   rpt (pairarg_tac >> gvs[]) >>
   gvs[abstract_result_def, abstract_updates, abstract_reads, abstract_mxcsr, abstract_write_sized]
 QED

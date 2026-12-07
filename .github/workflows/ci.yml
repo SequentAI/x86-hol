@@ -42,8 +42,6 @@ jobs:
           trap 'kill "$sampler_pid" 2>/dev/null || true' EXIT
 
           holbuild buildhol
-          holbuild -j2 build x86ExecTestTheory x86AvxFpCasesTheory x86FpCasesTheory \
-            x86DecodeTestTheory x86UndefinedFlagsTheory
           holbuild -j1 build x86HolTheory
           holbuild check x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86FpTheory \
             x86DecodeCasesTheory x86DecodeTestTheory x86ExecCasesTheory \
