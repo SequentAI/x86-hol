@@ -384,24 +384,27 @@ for _wide, _fmt in (("F", "SS"), ("T", "SD")):
             HOL_FORMS[f"VCvtFp2SI {_wide} {_int64} {_truncate}"] = {f"VCVT{_t}{_fmt}2SI"}
 
 
+HOL_KEY_WORDS = {
+    constructor: count
+    for count, names in (
+        (2, "ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
+            "VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp"),
+        (3, "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
+            "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
+        (4, "StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
+        (5, "VFmaPacked"),
+    )
+    for constructor in names.split()
+}
+
+
 def hol_key(instruction: str) -> str:
     words = instruction.split()
-    if words[0] == "StringOp":  # the width and repeat mode name XED's class
-        return " ".join(words[:4])
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
-    if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ", "ReadSegBase", "WriteSegBase"):
-        return " ".join(words[:2])
-    if words[0] == "VFmaPacked":
-        return " ".join(words[:5])
-    if words[0] in ("VFpHorizontal", "VCvtFp2SI", "VFmaScalar"):
-        return " ".join(words[:4])
-    if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr", "VPermil", "VPermilImm",
-                    "VBroadcast", "VShiftVar", "VTest", "VMaskLoad", "VMaskStore",
-                    "VFpArith", "VFpMinMax", "VFpApprox", "VFpConvert"):
-        return " ".join(words[:3])
-    if words[0] in ("VFpCmp", "VFpRound", "VFpDot", "VFpConvertScalar", "VCvtSI2Fp"):
-        return " ".join(words[:2])
+    count = HOL_KEY_WORDS.get(words[0])
+    if count is not None:
+        return " ".join(words[:count])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")
         arity = 4 if op in ("FpArith", "FpHorizontal") else 3
