@@ -37,8 +37,8 @@ VZEROALL.
 
 Packed floating-point operations generally apply the SSE kernels to each
 128-bit half. VEX compares use all 32 predicates. Scalar FP instructions
-merge their untouched XMM lanes from the first source register. Legacy
-SSE preserves the upper YMM halves. VEX.128 register writes and VEX.256
+that write XMM merge untouched lanes from the first source register.
+Legacy SSE preserves the upper YMM halves. VEX.128 register writes and VEX.256
 conversions that narrow to an XMM destination clear the upper half.
 Aligned vector loads and stores check the address at the vector width.
 
