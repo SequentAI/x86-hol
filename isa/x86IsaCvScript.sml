@@ -227,8 +227,12 @@ Triviality abstract_enter_frames:
   ∀k fp s. enter_frames functional_storage sz k fp (abstract_state s) =
            abstract_result (enter_frames finite_storage sz k fp s)
 Proof
-  Induct >> simp[enter_frames_def, abstract_result_def, abstract_load, abstract_push] >>
-  rpt gen_tac >> BasicProvers.TOP_CASE_TAC >> simp[abstract_result_def] >>
+  Induct
+  >- simp[enter_frames_def, abstract_result_def] >>
+  rpt gen_tac >>
+  PURE_REWRITE_TAC[enter_frames_def, LET_THM, abstract_load, abstract_push] >>
+  Cases_on `load finite_storage (size_bytes sz) (fp - n2w (size_bytes sz)) s` >>
+  simp[abstract_result_def] >>
   rename1 `load finite_storage _ _ s = SOME v` >>
   Cases_on `push finite_storage sz v s` >> simp[abstract_result_def]
 QED
@@ -275,7 +279,8 @@ Triviality abstract_store_vex_vec:
     abstract_result (store_vex_vec finite_storage vl a lo hi s)
 Proof
   rw[store_vex_vec_def, abstract_store128] >>
-  rpt CASE_TAC >> gvs[abstract_result_def, abstract_store128]
+  Cases_on `store128 finite_storage a lo s` >>
+  Cases_on `vl` >> simp[abstract_result_def, abstract_store128]
 QED
 
 Triviality abstract_read_vec:
@@ -289,8 +294,8 @@ Triviality abstract_maskmov:
   maskmov functional_storage a v m (abstract_state s) =
     abstract_result (maskmov finite_storage a v m s)
 Proof
-  simp[maskmov_def, abstract_load128, abstract_store128] >> CASE_TAC >>
-  simp[abstract_result_def]
+  simp[maskmov_def, abstract_load128, abstract_store128] >>
+  Cases_on `load128 finite_storage a s` >> simp[abstract_result_def]
 QED
 
 Triviality abstract_segment_base:
