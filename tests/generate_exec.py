@@ -588,9 +588,9 @@ class _Family:
             path.unlink()
 
 
-def check_outcomes(cases: list[ExecCase], outcomes: list[Outcome], backend: str) -> None:
+def check_outcomes(cases: list[ExecCase], outcomes: list[Outcome], backend: str, *, check_all_faults: bool) -> None:
     for case, outcome in zip(cases, outcomes, strict=True):
-        if case.expected_fault is not None and outcome.fault != case.expected_fault:
+        if (check_all_faults or case.expected_fault is not None) and outcome.fault != case.expected_fault:
             raise SystemExit(f"{case.name}: expected {case.expected_fault} fault, got {outcome.fault}")
         if case.expected_reg is not None:
             register, value = case.expected_reg
@@ -642,7 +642,7 @@ def main() -> None:
     cases = [case for family in families for case in family.cases]
     outcomes = (capture_native(cases, args.cc, avx=args.avx)
                 if args.backend == "native" else run_unicorn(cases))
-    check_outcomes(cases, outcomes, args.backend)
+    check_outcomes(cases, outcomes, args.backend, check_all_faults=args.fma)
     captured = iter(outcomes)
     for family in families:
         bodies = [family.render(case, next(captured)) for case in family.cases]
