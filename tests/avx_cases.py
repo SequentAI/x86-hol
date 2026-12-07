@@ -1,15 +1,43 @@
 """Native-only AVX cases. Every register starts with distinct lower and upper halves."""
 from dataclasses import replace
 
-from cases import (AF, CF, DATA_BASE, OF, PF, RAX, RBX, RDI, RDX, RSI, RSP, SF, STACK_TOP, ZF,
-                   AvxFeature, AvxState, ExecCase, lanes32, lanes64)
+from cases import (
+    AF,
+    CF,
+    DATA_BASE,
+    OF,
+    PF,
+    RAX,
+    RBX,
+    RDI,
+    RDX,
+    RSI,
+    RSP,
+    SF,
+    STACK_TOP,
+    ZF,
+    AvxFeature,
+    AvxState,
+    ExecCase,
+    lanes32,
+    lanes64,
+)
+
+__all__ = ["avx_cases", "gather_cases"]
+
+_XMM = tuple(int.from_bytes(bytes(range(16 * i, 16 * (i + 1))), "little") for i in range(16))
+_AVX_STATE = AvxState(
+    tuple(int.from_bytes(bytes((i * i + 7 * j + 128) % 256 for j in range(16)), "little")
+          for i in range(16)),
+    0x200008,
+    0x200010,
+)
 
 
 def avx_cases() -> list[ExecCase]:
-    xmm = [int.from_bytes(bytes(range(16 * i, 16 * (i + 1))), "little") for i in range(16)]
-    ymmh = tuple(int.from_bytes(bytes((i * i + 7 * j + 128) % 256 for j in range(16)), "little")
-                 for i in range(16))
-    state = AvxState(ymmh, 0x200008, 0x200010)
+    xmm = list(_XMM)
+    state = _AVX_STATE
+    ymmh = state.ymmh
     data = bytes(range(33))  # starts at DATA_BASE; the VEX reads start one byte in
     counts = bytearray(data)
     counts[1:9] = (3).to_bytes(8, "little")
@@ -135,7 +163,7 @@ def avx_cases() -> list[ExecCase]:
         replace(case("DS before FS on MOV", "3e648a07"), avx=fs_offset, expected_reg=(RAX, 8)),
         replace(case("66-prefixed RDFSBASE writes EAX", "66f30faec090"),
                 avx=fs_read, single=False, expected_reg=(RAX, 0xFEDCBA98)),
-    ] + segment_cases() + lane_cases(xmm, state, data) + gather_cases(xmm, state)
+    ] + segment_cases() + lane_cases(xmm, state, data)
 
 
 def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
@@ -219,7 +247,9 @@ def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
     ]
 
 
-def gather_cases(xmm: list[int], state: AvxState) -> list[ExecCase]:
+def gather_cases() -> list[ExecCase]:
+    xmm = _XMM
+    state = _AVX_STATE
     regs = [0] * 16
     regs[RSP], regs[13] = STACK_TOP, DATA_BASE + 16
     data = bytes(range(64))

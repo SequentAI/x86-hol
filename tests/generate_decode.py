@@ -15,15 +15,25 @@ which the model must reject. llvm-objdump's AT&T output is parsed into the
 model's instruction syntax; a form outside the slice stops the script.
 """
 import argparse
-from dataclasses import dataclass, replace
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from dataclasses import dataclass, replace
+from pathlib import Path
 
-from cases import (DECODED, REG8, REG16, REG32, REG64, REJECTED, REJECTED_EARLY, TRUNCATED,
-                   UNDECODED, exec_cases)
-from avx_cases import avx_cases
+from avx_cases import avx_cases, gather_cases
+from cases import (
+    DECODED,
+    REG8,
+    REG16,
+    REG32,
+    REG64,
+    REJECTED,
+    REJECTED_EARLY,
+    TRUNCATED,
+    UNDECODED,
+    exec_cases,
+)
 from fp_cases import fp_cases
 
 WINDOW = 15
@@ -744,7 +754,7 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
             singles.setdefault(case.code, case.name)
     for name, code in DECODED.items():
         singles.setdefault(code, name)
-    for case in (*fp_cases(), *avx_cases()):
+    for case in (*fp_cases(), *avx_cases(), *gather_cases()):
         if case.single:
             singles.setdefault(case.code, case.name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}
