@@ -15,6 +15,15 @@ Proof
   CONV_TAC cv_eval
 QED
 
+Theorem vmaskmovdqu_requires_full_operand_access:
+  step_cv CpuFault (word_flags 0w)
+    (test_state [0xC5w; 0xF9w; 0xF7w; 0xC1w]
+       (0x100100w, REPLICATE 7 0w ++ [0x200FF8w], [0xAAw; 0x80w],
+        0w, [], 0w, perm T T F, perm T T F)) = Fault Store
+Proof
+  CONV_TAC cv_eval
+QED
+
 Theorem gather_requires_readable_masked_lanes:
   step_cv CpuFault (word_flags 0w)
     (test_state [0xC4w; 0xE2w; 0x71w; 0x92w; 0x04w; 0x65w; 0x10w; 0w; 0x20w; 0w]

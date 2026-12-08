@@ -32,8 +32,8 @@ The AVX subset covers VEX-encoded SSE integer operations, vector moves,
 floating-point arithmetic, comparisons, conversions, rounding,
 approximations and MXCSR operations. It also covers permutes, broadcasts,
 128-bit insertion and extraction, variable lane shifts, VPBLENDD,
-VTESTPS/PD, masked moves, VEX.128 AES and PCLMULQDQ, VZEROUPPER and
-VZEROALL.
+VTESTPS/PD, VPTEST, vector sign-mask extraction, masked moves, VEX.128 AES
+and PCLMULQDQ, VZEROUPPER and VZEROALL.
 
 Packed floating-point operations generally apply the SSE kernels to each
 128-bit half. VEX compares use all 32 predicates. Scalar FP instructions
@@ -58,7 +58,9 @@ returns a load fault without a partial register update.
 
 VMASKMOVPS/PD and VPMASKMOVD/Q require readable permissions across the
 whole memory operand. Stores also require writable permissions and
-preserve the unselected lanes. This models the faults permitted by
+preserve the unselected lanes. VMASKMOVDQU checks the full 16-byte range
+at RDI or EDI, honors FS and GS overrides, and writes only the selected
+bytes. This models the faults permitted by
 AMD's architecture manual. An access that crosses into a protected
 page can fault in the model even when the mask would let it complete
 on Intel hardware.
@@ -151,6 +153,9 @@ accepts that XED or `llvm-objdump` rejects or reads differently. Words
 that XED and the model read alike but `llvm-objdump` alone rejects, such
 as some valid legacy prefix orders, are listed apart as reference
 disagreements. It fetches and builds XED at a pinned commit on first use.
+CI runs the sweep and requires coverage of all tier-3 forms except
+SYSCALL and the seven LOCK forms using opcode `82`, which must remain
+unreachable in 64-bit mode.
 
 ```sh
 python3 tools/x86_coverage.py --json coverage.json

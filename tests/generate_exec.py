@@ -31,6 +31,7 @@ from cases import (
     M32,
     MXCSR_RESET,
     OUTCOME_MASK,
+    RDI,
     RSP,
     STACK_BASE,
     STACK_TOP,
@@ -203,6 +204,16 @@ def masked_page_probes() -> list[MaskedPageProbe]:
                 expected = initial if access == "load" else (
                     (initial & ~lane_mask) | (source & lane_mask))
                 probes.append(MaskedPageProbe(case, access, enabled, expected))
+    mask_regs = regs.copy()
+    mask_regs[RDI] = STACK_TOP
+    for enabled in (False, True):
+        label = "enabled" if enabled else "disabled"
+        mask = 0x80 | (int(enabled) << 71)
+        case = ExecCase(f"vmaskmovdqu store, protected byte {label}",
+                        bytes.fromhex("c5f9f7c1"), mask_regs, 0,
+                        ret_addr=initial, xmm=[source, mask] + [0] * 14, avx=state)
+        expected = (initial & ~0xFF) | (source & 0xFF)
+        probes.append(MaskedPageProbe(case, "store", enabled, expected))
     return probes
 
 

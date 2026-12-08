@@ -417,7 +417,10 @@ Proof
   >~ [`Xadd`] >- (assume_tac (Q.INST [`op` |-> `ADD`] binop_agrees) >> gvs[execute_with_def])
   >~ [`Cmpxchg`] >- (assume_tac (Q.INST [`op` |-> `CMP`] binop_agrees) >> gvs[execute_with_def])
   >~ [`StringOp`]
-  >- (assume_tac (Q.INST [`op` |-> `CMP`] binop_agrees) >> gvs[execute_with_def, string_step_def])
+  >- (rename1 `execute_with _ _ _ (StringOp op _ _ _ _) _ _ = _` >>
+      assume_tac (Q.INST [`op` |-> `CMP`] binop_agrees) >>
+      Cases_on `op` >>
+      (ALL_TAC >- gvs[execute_with_def, string_step_def]))
   >~ [`BtImm`] >- (Cases_on `u` >> Cases_on `u'` >> rw[] >> simp[execute_with_def, eflags_fn_updates])
   >~ [`Bt`] >- (Cases_on `u` >> Cases_on `u'` >> rw[] >> simp[execute_with_def, eflags_fn_updates])
   >~ [`BitScan`] >- (Cases_on `u` >> Cases_on `u'` >> rw[] >> simp[execute_with_def, eflags_fn_updates])

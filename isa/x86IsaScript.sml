@@ -451,7 +451,9 @@ Datatype:
   | VPshiftImm vl packed_shift word4 word4 word8
   | VAesRound aes_round word4 word4 rm
   | VBlendv vl size word4 word4 rm word4
-  | VPtest word4 rm
+  | VPtest vl word4 rm
+  | VMovmsk size word4 word4
+  | VMaskmovdqu address word4 word4
   | VVecLoad vl bool word4 address
   | VVecStore vl bool address word4
   | VVecMov vl word4 word4
@@ -1438,7 +1440,7 @@ Definition decode_vex_packed_def:
                       | NONE => Rejected)
                  | other => unmatched other)
               else if vex.mmap = 2w ∧ p = 0x66w then
-                (if op = 0x17w ∧ ¬vex.l ∧ v = 0w then vex_rm VPtest bits rest
+                (if op = 0x17w ∧ v = 0w then vex_rm (VPtest vl) bits rest
                  else case aes_opcode op of
                         SOME aes =>
                           if vex.l then Rejected
@@ -1490,10 +1492,11 @@ Definition decode_vex_moves_0f_def:
           if (p = 0xF2w ∨ p = 0xF3w) ∧ (op = 0x10w ∨ op = 0x11w) ∨
              ps ∧ ¬vex.l ∧ (op = 0x12w ∨ op = 0x13w ∨ op = 0x16w ∨ op = 0x17w) then
             decode_vex_scalar_move vex bits p op rest
-          else if (ps ∧ op = 0x50w ∨ p = 0x66w ∧ op = 0xD7w) ∧ ¬vex.l ∧ v = 0w then
+          else if (ps ∧ op = 0x50w ∨ p = 0x66w ∧ op = 0xD7w) ∧ v = 0w then
             (case decode_reg_modrm bits rest of
                Decoded (r, RmReg x) n =>
-                 Decoded (Movmsk (if op = 0xD7w then S8 else if p = 0w then S32 else S64) r x) n
+                 let width = if op = 0xD7w then S8 else if p = 0w then S32 else S64 in
+                   Decoded (if vex.l then VMovmsk width r x else Movmsk width r x) n
              | other => unmatched other)
           else if p ≠ 0x66w ∨ vex.l then Rejected
           else if op = 0xC4w then vex_imm (λd src imm8. VPinsr S16 d v src imm8) bits rest
@@ -1645,6 +1648,11 @@ Definition decode_vex_op_def:
     let bits = (vex.r, vex.x, vex.b, pf.addr32, pf.seg) in
       if vex.mmap = 1w ∧ op = 0x77w ∧ vex.pp = 0w ∧ vex.vvvv = 0w then
         Decoded (if vex.l then Vzeroall else Vzeroupper) 0
+      else if vex.mmap = 1w ∧ op = 0xF7w ∧ vex.pp = 1w ∧ ¬vex.l ∧ vex.vvvv = 0w then
+        (case decode_reg_modrm bits rest of
+           Decoded (x, RmReg m) n =>
+             Decoded (VMaskmovdqu (memory_address pf.addr32 pf.seg (Mem (SOME 7w) NONE 0w 0w)) x m) n
+         | other => unmatched other)
       else if vex.mmap = 2w ∧ vex.pp = 1w ∧ (7 >< 2) op = (0x24w:word6) then
         (case decode_vsib bits vex.vvvv rest of
            Decoded (dst, addr) n =>
@@ -3789,15 +3797,24 @@ Definition vshift_half_def:
       vshift_lanes sh w (128 DIV w) src ctl
 End
 
+Definition movmsk_half_def:
+  movmsk_half sz v =
+    if sz = S8 then byte_signs 16 v
+    else lane_signs (8 * size_bytes sz) (16 DIV size_bytes sz) v
+End
+
+Definition vptest_flags_def:
+  vptest_flags vl alo ahi blo bhi =
+    let lo = ptest_flags alo blo; hi = ptest_flags ahi bhi in
+      lo with <| CF := (lo.CF ∧ (vl = V128 ∨ hi.CF));
+                 ZF := (lo.ZF ∧ (vl = V128 ∨ hi.ZF)) |>
+End
+
 Definition vtest_flags_def:
   vtest_flags vl width alo ahi blo bhi =
     let mask = if width = TestD then 0x80000000800000008000000080000000w
-               else 0x80000000000000008000000000000000w;
-        lo = ptest_flags (alo && mask) (blo && mask);
-        hi = ptest_flags (ahi && mask) (bhi && mask)
-    in
-      lo with <| CF := (lo.CF ∧ (vl = V128 ∨ hi.CF));
-                 ZF := (lo.ZF ∧ (vl = V128 ∨ hi.ZF)) |>
+               else 0x80000000000000008000000000000000w in
+      vptest_flags vl (alo && mask) (ahi && mask) (blo && mask) (bhi && mask)
 End
 
 Definition vmask_merge_def:
@@ -3840,6 +3857,13 @@ Definition maskmov_def:
     case load128 ops a s of
       NONE => Fault Store
     | SOME old => store128 ops a (pblendvb 16 old v m) s
+End
+
+Definition write_masked_bytes_def:
+  write_masked_bytes ops 0 a (v:word128) (m:word128) s = s ∧
+  write_masked_bytes ops (SUC n) a v m s =
+    write_masked_bytes ops n (a + 1w) (v >>> 8) (m >>> 8)
+      (if word_bit 7 m then write_bytes ops [w2w v] a s else s)
 End
 
 (* A size-sz value v written to register r: 8- and 16-bit writes keep the
@@ -5577,12 +5601,23 @@ Definition execute_with_def:
          Next (write_vex_vec ops vl d (pblendvb 16 (read_xmm ops s v) lo (blend_mask sz (read_xmm ops s m)))
                                       (pblendvb 16 (read_ymmh ops s v) hi (blend_mask sz (read_ymmh ops s m))) s
                with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VPtest d src) len s =
-    (case read_vex_vec ops s len 16 src of
+  execute_with ops cpu u (VPtest vl d src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
        Fault f => Fault f
-     | Next (lo, _) =>
-         Next (s with <| flags := ptest_flags (read_xmm ops s d) lo;
+     | Next (lo, hi) =>
+         Next (s with <| flags := vptest_flags vl (read_xmm ops s d) (read_ymmh ops s d) lo hi;
                          rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (VMovmsk sz r x) len s =
+    (let lo = movmsk_half sz (read_xmm ops s x);
+         hi = movmsk_half sz (read_ymmh ops s x) in
+       Next (write_reg ops r (lo ‖ (hi << (16 DIV size_bytes sz))) s
+             with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VMaskmovdqu dst x m) len s =
+    (let a = address_of ops s len dst in
+       if access_ok ops Write 16 s a then
+         Next (write_masked_bytes ops 16 a (read_xmm ops s x) (read_xmm ops s m) s
+               with rip := s.rip + n2w len)
+       else Fault Store) ∧
   execute_with ops cpu u (VPerm2 d v src imm) len s =
     (case read_vex_vec ops s len 32 src of
        Fault f => Fault f
@@ -5756,10 +5791,8 @@ Definition execute_with_def:
        NONE => Fault Load
      | SOME v => Next (write_xmm ops x (w2w v) s with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (Movmsk sz r x) len s =
-    (let v = read_xmm ops s x in
-       Next (write_reg ops r (if sz = S8 then byte_signs 16 v
-                              else lane_signs (8 * size_bytes sz) (16 DIV size_bytes sz) v) s
-             with rip := s.rip + n2w len)) ∧
+    Next (write_reg ops r (movmsk_half sz (read_xmm ops s x)) s
+          with rip := s.rip + n2w len) ∧
   execute_with ops cpu u (Maskmov a32 seg x m) len s =
     (let off = read_reg ops s 7w && size_mask (addr_reg_size a32) in
        next_rip len (maskmov ops (segment_base seg s + off)
