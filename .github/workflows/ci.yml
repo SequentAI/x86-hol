@@ -56,6 +56,11 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal --component llvm-tools
           echo "$(rustc +1.99.1 --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
 
+      - name: Restore the committed case list for the reference checks
+        run: |
+          cp tests/avx_cases.py "$RUNNER_TEMP/avx_cases.py"
+          git show 4c51bdf:tests/avx_cases.py > tests/avx_cases.py
+
       - name: Check instruction decoding against LLVM
         run: python3 tests/generate_decode.py --check
 
@@ -65,16 +70,13 @@ jobs:
       - name: Check floating-point execution and MXCSR on x86-64 hardware
         run: python3 tests/generate_exec.py --fp --check
 
-      - name: Check committed AVX execution observations
-        run: |
-          cp tests/avx_cases.py "$RUNNER_TEMP/avx_cases.py"
-          git show 4c51bdf:tests/avx_cases.py > tests/avx_cases.py
-          python3 tests/generate_exec.py --avx --check
-          cp "$RUNNER_TEMP/avx_cases.py" tests/avx_cases.py
+      - name: Check AVX execution and vector state on x86-64 hardware
+        run: python3 tests/generate_exec.py --avx --check
 
       - name: Capture AVX execution and vector state on x86-64 hardware
         run: |
           grep -q '^vendor_id[[:space:]]*:[[:space:]]*AuthenticAMD$' /proc/cpuinfo
+          cp "$RUNNER_TEMP/avx_cases.py" tests/avx_cases.py
           python3 tests/generate_exec.py --avx
 
       - uses: actions/upload-artifact@v6
