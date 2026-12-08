@@ -10,7 +10,7 @@ recorded only where the architecture defines them. Where a case stops, at
 an int3 or a fault, its data window and the watched bytes at the top of the
 stack page are recorded too. --fp records MXCSR and --avx checks AVX and gathers and records the YMM
 upper halves and segment bases. --avx-fp records both MXCSR and the
-extended vector state, as does --f16c. These suites use the native backend.
+extended vector state, as do --f16c and --fma. These suites use the native backend.
 """
 import argparse
 import re
@@ -41,6 +41,7 @@ from cases import (
     exec_cases,
 )
 from f16c_cases import f16c_cases
+from fma_cases import fma_cases
 from fp_cases import fp_cases
 
 PAGE = 4096
@@ -587,9 +588,9 @@ class _Family:
             path.unlink()
 
 
-def check_outcomes(cases: list[ExecCase], outcomes: list[Outcome], backend: str) -> None:
+def check_outcomes(cases: list[ExecCase], outcomes: list[Outcome], backend: str, *, check_all_faults: bool) -> None:
     for case, outcome in zip(cases, outcomes, strict=True):
-        if case.expected_fault is not None and outcome.fault != case.expected_fault:
+        if (check_all_faults or case.expected_fault is not None) and outcome.fault != case.expected_fault:
             raise SystemExit(f"{case.name}: expected {case.expected_fault} fault, got {outcome.fault}")
         if case.expected_reg is not None:
             register, value = case.expected_reg
@@ -605,6 +606,21 @@ def check_outcomes(cases: list[ExecCase], outcomes: list[Outcome], backend: str)
                 raise SystemExit(f"{case.name}: {backend} did not write {expected.hex()}")
 
 
+def check_scalar_fma_length_bit(cases: list[ExecCase], outcomes: list[Outcome], cc: str) -> None:
+    variants = []
+    expected = []
+    for case, outcome in zip(cases, outcomes, strict=True):
+        if case.code[3] & 0xF in (9, 11, 13, 15):
+            code = case.code[:2] + bytes((case.code[2] | 4,)) + case.code[3:]
+            variants.append(replace(case, code=code))
+            expected.append(outcome)
+    observed = capture_native(variants, cc, avx=False)
+    for case, actual, reference in zip(variants, observed, expected, strict=True):
+        if actual != reference:
+            raise SystemExit(f"{case.name}: native outcome changed with VEX.L=1")
+    print(f"{len(variants)} scalar FMA outcomes match with either VEX.L bit")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=["native", "unicorn"], default="native")
@@ -614,14 +630,18 @@ def main() -> None:
     suites.add_argument("--avx", action="store_true", help="generate native AVX and gather cases")
     suites.add_argument("--avx-fp", action="store_true", help="generate native AVX floating-point cases")
     suites.add_argument("--f16c", action="store_true", help="generate native F16C cases")
+    suites.add_argument("--fma", action="store_true", help="generate native FMA cases")
     parser.add_argument("--check", action="store_true",
                         help="fail if a committed case or replay theory differs")
     args = parser.parse_args()
-    if (args.fp or args.avx or args.avx_fp or args.f16c) and args.backend != "native":
-        parser.error("--fp, --avx, --avx-fp and --f16c require the native backend")
+    if (args.fp or args.avx or args.avx_fp or args.f16c or args.fma) and args.backend != "native":
+        parser.error("--fp, --avx, --avx-fp, --f16c and --fma require the native backend")
     if args.f16c:
         families = [_Family("F16c", "f16c_case", "avx_fp_case", "avx_fp_agrees",
                             f16c_cases(), render_avx_fp)]
+    elif args.fma:
+        families = [_Family("Fma", "fma_case", "avx_fp_case", "avx_fp_agrees",
+                            fma_cases(), render_avx_fp)]
     elif args.avx_fp:
         families = [_Family("AvxFp", "avx_fp_case", "avx_fp_case", "avx_fp_agrees",
                             avx_fp_cases(), render_avx_fp)]
@@ -637,7 +657,9 @@ def main() -> None:
     cases = [case for family in families for case in family.cases]
     outcomes = (capture_native(cases, args.cc, avx=args.avx)
                 if args.backend == "native" else run_unicorn(cases))
-    check_outcomes(cases, outcomes, args.backend)
+    check_outcomes(cases, outcomes, args.backend, check_all_faults=args.fma)
+    if args.fma:
+        check_scalar_fma_length_bit(cases, outcomes, args.cc)
     captured = iter(outcomes)
     for family in families:
         bodies = [family.render(case, next(captured)) for case in family.cases]

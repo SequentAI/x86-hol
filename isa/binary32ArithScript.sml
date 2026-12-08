@@ -50,6 +50,19 @@ Definition f32_add_finite_def:
     in f32_round_integer_units m negative (x + y)
 End
 
+Definition f32_fma_finite_def:
+  f32_fma_finite m a b c =
+    let d = 2 ** 149;
+        sum_units = f32_signed_units a * f32_signed_units b + f32_signed_units c * &d;
+        product_negative = (f32_sign a ≠ f32_sign b);
+        negative = if sum_units = 0 then
+          if (f32_is_zero a ∨ f32_is_zero b) ∧ f32_is_zero c ∧
+             product_negative = f32_sign c
+          then product_negative else m = roundTowardNegative
+          else sum_units < 0
+    in f32_round_flags m negative (Num (ABS sum_units)) d
+End
+
 Definition f32_div_finite_def:
   f32_div_finite m a b =
     f32_round_flags m (f32_sign a ≠ f32_sign b) (f32_units a * 2 ** 149) (f32_units b)
@@ -106,6 +119,26 @@ Proof
   Cases_on `f32_sign a` >> Cases_on `f32_sign b` >>
   ASM_SIMP_TAC bool_ss [f32_decode_sign, EVAL ``(0w:word1) = 1w``,
     EVAL ``(1w:word1) = 0w``, real_of_int_add, real_div, REAL_ADD_RDISTRIB]
+QED
+
+Theorem f32_fma_finite_correct:
+  f32_is_finite a ∧ f32_is_finite b ∧ f32_is_finite c ⇒
+  (I ## fp32_to_float) (f32_fma_finite m a b c) =
+    float_mul_add m (fp32_to_float a) (fp32_to_float b) (fp32_to_float c)
+Proof
+  strip_tac >>
+  SIMP_TAC bool_ss [f32_fma_finite_def, LET_THM, REAL_OF_NUM_POW,
+    MP (Q.INST [`d` |-> `2 ** 149`] f32_round_flags_correct)
+      (EQT_ELIM (EVAL ``0 < (2 ** 149:num)``))] >>
+  CONV_TAC SYM_CONV >>
+  irule float_mul_add_finite_units >>
+  ASM_SIMP_TAC bool_ss [EVAL ``0 < (2 ** 149:num)``] >>
+  conj_tac
+  >- (Cases_on `f32_sign a` >> Cases_on `f32_sign b` >> Cases_on `f32_sign c` >>
+      ASM_SIMP_TAC bool_ss [GSYM (cj 3 f32_decode_classification),
+        f32_decode_sign, EVAL ``(0w:word1) = 1w``, EVAL ``(1w:word1) = 0w``]) >>
+  qexistsl_tac [`f32_signed_units a`, `f32_signed_units b`, `f32_signed_units c`] >>
+  ASM_SIMP_TAC bool_ss [f32_value_units, REAL_OF_NUM_POW]
 QED
 
 Theorem f32_from_int_correct:
@@ -282,6 +315,16 @@ val _ = List.app
   [f32_is_subnormal_def, f32_is_signalling_def];
 
 val _ = List.app cv_auto_trans
-  [f32_round_integer_units_def, f32_add_finite_def,
+  [f32_round_integer_units_def, f32_add_finite_def, f32_fma_finite_def,
    f32_div_finite_def, f32_sqrt_positive_def, f32_from_int_def,
    f32_int_magnitude_def, f32_to_int_def];
+
+Theorem f32_fma_cancellation:
+  f32_fma_finite roundTiesToEven 0x3F800001w 0x3F7FFFFEw 0xBF800000w =
+    (clear_flags, 0xA8800000w) ∧
+  SND (f32_add_finite roundTiesToEven
+    (SND (f32_mul_finite roundTiesToEven 0x3F800001w 0x3F7FFFFEw))
+    0xBF800000w) = 0w
+Proof
+  CONV_TAC cv_eval
+QED

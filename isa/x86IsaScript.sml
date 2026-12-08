@@ -281,6 +281,18 @@ Datatype:
 End
 
 Datatype:
+  fma_order = Fma132 | Fma213 | Fma231
+End
+
+Datatype:
+  fma_op = FmaAdd | FmaSub | FmaNegAdd | FmaNegSub | FmaAddSub | FmaSubAdd
+End
+
+Datatype:
+  fma_scalar_op = FmaScalarAdd | FmaScalarSub | FmaScalarNegAdd | FmaScalarNegSub
+End
+
+Datatype:
   gather_shape = GatherDD128 | GatherDQ128 | GatherQD128 | GatherQQ128
                | GatherDD256 | GatherDQ256 | GatherQD256 | GatherQQ256
 End
@@ -471,6 +483,8 @@ Datatype:
   | VCvtPS2PH vl word4 rm word8
   | VFpConvert vl vfp_packed_conversion word4 rm
   | VFpConvertScalar bool word4 word4 rm    (* T: from single to double *)
+  | VFmaPacked vl bool fma_op fma_order word4 word4 rm
+  | VFmaScalar bool fma_scalar_op fma_order word4 word4 rm
   | VCvtSI2Fp bool bool word4 word4 rm     (* double precision, 64-bit integer *)
   | VCvtFp2SI bool bool bool word4 rm      (* double precision, 64-bit integer, truncate *)
   | VGather gather_shape word4 vsib_address word4
@@ -1585,12 +1599,31 @@ Definition decode_vex_fp_0f_def:
           else Rejected
 End
 
+Definition decode_vex_fma_def:
+  decode_vex_fma vex bits op rest =
+    let order = (7 >< 4) op : word4; kind = (3 >< 1) op : word3 in
+    if vex.pp ≠ 1w ∨ order <₊ 9w ∨ 11w <₊ order ∨ kind <₊ 3w then Rejected
+    else
+      let form = if order = 9w then Fma132 else if order = 10w then Fma213 else Fma231 in
+        if word_bit 0 op ∧ kind ≠ 3w then
+          let arith = if kind = 4w then FmaScalarAdd
+                      else if kind = 5w then FmaScalarSub
+                      else if kind = 6w then FmaScalarNegAdd else FmaScalarNegSub
+          in vex_rm (λd src. VFmaScalar vex.w arith form d vex.vvvv src) bits rest
+        else
+          let arith = if kind = 3w then (if word_bit 0 op then FmaSubAdd else FmaAddSub)
+                      else if kind = 4w then FmaAdd else if kind = 5w then FmaSub
+                      else if kind = 6w then FmaNegAdd else FmaNegSub
+          in vex_rm (λd src. VFmaPacked (vex_vl vex) vex.w arith form d vex.vvvv src) bits rest
+End
+
 Definition decode_vex_fp_def:
   decode_vex_fp vex bits op rest =
     if vex.mmap = 1w then decode_vex_fp_0f vex bits op rest
     else if vex.pp ≠ 1w then Rejected
     else if vex.mmap = 2w ∧ op = 0x13w ∧ ¬vex.w ∧ vex.vvvv = 0w then
       vex_rm (VCvtPH2PS (vex_vl vex)) bits rest
+    else if vex.mmap = 2w then decode_vex_fma vex bits op rest
     else if vex.mmap ≠ 3w then Rejected
     else if op = 0x1Dw ∧ ¬vex.w ∧ vex.vvvv = 0w then
       vex_imm (VCvtPS2PH (vex_vl vex)) bits rest
@@ -4334,6 +4367,95 @@ Definition fp_float_daz_def:
     if wide then sd_daz mxcsr w else w2w (ss_daz mxcsr (w2w w))
 End
 
+Definition fp_float_inf_def:
+  fp_float_inf wide (w:word64) ⇔ if wide then f64_is_inf w else f32_is_inf (w2w w)
+End
+
+Definition fp_float_zero_def:
+  fp_float_zero wide (w:word64) ⇔ if wide then f64_is_zero w else f32_is_zero (w2w w)
+End
+
+Definition fp_float_subnormal_def:
+  fp_float_subnormal wide (w:word64) ⇔
+    if wide then f64_is_subnormal w else f32_is_subnormal (w2w w)
+End
+
+Definition fp_fma_arithmetic_def:
+  fp_fma_arithmetic wide mode (a:word64) b c =
+    let ai = fp_float_inf wide a; bi = fp_float_inf wide b; ci = fp_float_inf wide c;
+        mask = fp_float_sign_mask wide;
+        sign = (a ⊕ b) && mask;
+        invalid = (clear_flags with InvalidOp := T,
+                   if wide then 0xFFF8000000000000w else 0xFFC00000w)
+    in
+      if ai ∧ fp_float_zero wide b ∨ bi ∧ fp_float_zero wide a then invalid
+      else if ai ∨ bi then
+        if ci ∧ sign ≠ (c && mask) then invalid
+        else (clear_flags, sign ‖ if wide then f64_inf else w2w f32_inf)
+      else if ci then (clear_flags,c)
+      else if wide then f64_fma_finite mode a b c
+      else let (ieee,w) = f32_fma_finite mode (w2w a) (w2w b) (w2w c) in (ieee,w2w w)
+End
+
+Definition fp_fma_lane_def:
+  fp_fma_lane wide negate subtract mxcsr a b c =
+    if fp_float_nan wide a ∨ fp_float_nan wide b ∨ fp_float_nan wide c then
+      (fp_float_quiet wide (if fp_float_nan wide a then a else if fp_float_nan wide b then b else c),
+       if fp_float_signalling wide a ∨ fp_float_signalling wide b ∨ fp_float_signalling wide c
+       then 1w else 0w)
+    else
+      let mask = fp_float_sign_mask wide;
+          a = fp_float_daz wide mxcsr a ⊕ (if negate then mask else 0w);
+          b = fp_float_daz wide mxcsr b;
+          c = fp_float_daz wide mxcsr c ⊕ (if subtract then mask else 0w);
+          (ieee,w) = fp_fma_arithmetic wide (fp_rounding mxcsr) a b c;
+          de = (¬ieee.InvalidOp ∧
+                (fp_float_subnormal wide a ∨ fp_float_subnormal wide b ∨ fp_float_subnormal wide c));
+          flush = (word_bit 15 mxcsr ∧ (ieee.Underflow_AfterRounding ∨
+                   ¬ieee.Precision ∧ fp_float_subnormal wide w))
+      in (if flush then w && mask else w, fp_exception_bits ieee de flush)
+End
+
+Definition fma_signs_def:
+  fma_signs FmaAdd = (F,F,F) ∧
+  fma_signs FmaSub = (F,T,T) ∧
+  fma_signs FmaNegAdd = (T,F,F) ∧
+  fma_signs FmaNegSub = (T,T,T) ∧
+  fma_signs FmaAddSub = (F,T,F) ∧
+  fma_signs FmaSubAdd = (F,F,T)
+End
+
+Definition fma_scalar_signs_def:
+  fma_scalar_signs FmaScalarAdd = fma_signs FmaAdd ∧
+  fma_scalar_signs FmaScalarSub = fma_signs FmaSub ∧
+  fma_scalar_signs FmaScalarNegAdd = fma_signs FmaNegAdd ∧
+  fma_scalar_signs FmaScalarNegSub = fma_signs FmaNegSub
+End
+
+Definition fma_operands_def:
+  fma_operands Fma132 d v src = (d,src,v) ∧
+  fma_operands Fma213 d v src = (v,d,src) ∧
+  fma_operands Fma231 d v src = (v,src,d)
+End
+
+Definition fp_fma_lanes_def:
+  fp_fma_lanes 0 wide signs mxcsr a b c d = (d,0w) ∧
+  fp_fma_lanes (SUC n) wide signs mxcsr a b c d =
+    let bits = if wide then 64 else 32;
+        (negate,subtract_even,subtract_odd) = signs;
+        (result,flags) = fp_fma_lanes n wide signs mxcsr a b c d;
+        (w,raised) = fp_fma_lane wide negate (if EVEN n then subtract_even else subtract_odd) mxcsr
+                       (w2w (lane bits n a)) (w2w (lane bits n b)) (w2w (lane bits n c))
+    in (insert_lane bits n result (w2w w), flags ‖ raised)
+End
+
+Definition vfma_half_def:
+  vfma_half wide scalar signs order mxcsr d v src =
+    let (a,b,c) = fma_operands order d v src;
+        count = if scalar then 1 else if wide then 2 else 4
+    in fp_fma_lanes count wide signs mxcsr a b c d
+End
+
 Definition fp_to_integer_def:
   fp_to_integer wide mode (w:word64) =
     if wide then f64_to_int mode w else f32_to_int mode (w2w w)
@@ -4584,6 +4706,23 @@ Definition execute_vfp_def:
                   case vfp_lane_result fmt op s.mxcsr (read_ymmh ops s v) hi of
                     NONE => Fault Unsupported
                   | SOME (rhi,fhi) => Next (write_vfp ops V256 d r rhi (raised ‖ fhi) len s)
+End
+
+Definition execute_vfma_def:
+  execute_vfma ops vl wide scalar signs order d v src len s =
+    if ¬fp_masked s.mxcsr then Fault Unsupported
+    else
+      let bytes = if scalar then (if wide then 8 else 4) else vex_bytes vl in
+        case read_vex_vec ops s len bytes src of
+          Fault k => Fault k
+        | Next (lo,hi) =>
+            let (r,raised) = vfma_half wide scalar signs order s.mxcsr
+                              (read_xmm ops s d) (read_xmm ops s v) lo in
+              if vl = V128 then Next (write_vfp ops V128 d r 0w raised len s)
+              else
+                let (rhi,fhi) = vfma_half wide scalar signs order s.mxcsr
+                                  (read_ymmh ops s d) (read_ymmh ops s v) hi
+                in Next (write_vfp ops V256 d r rhi (raised ‖ fhi) len s)
 End
 
 Definition vfp_convert_widens_def:
@@ -5347,6 +5486,10 @@ Definition execute_with_def:
     execute_vcvtps2ph ops vl src dst imm len s ∧
   execute_with ops cpu u (VFpConvert vl op d src) len s =
     execute_vfp_convert ops vl op d src len s ∧
+  execute_with ops cpu u (VFmaPacked vl wide op order d v src) len s =
+    execute_vfma ops vl wide F (fma_signs op) order d v src len s ∧
+  execute_with ops cpu u (VFmaScalar wide op order d v src) len s =
+    execute_vfma ops V128 wide T (fma_scalar_signs op) order d v src len s ∧
   execute_with ops cpu u (VFpConvertScalar widen d v src) len s =
     (if ¬fp_masked s.mxcsr then Fault Unsupported
      else

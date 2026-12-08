@@ -369,6 +369,14 @@ HOL_FORMS["VCvtPH2PS"] = {"VCVTPH2PS"}
 HOL_FORMS["VCvtPS2PH"] = {"VCVTPS2PH"}
 HOL_FORMS["VFpConvertScalar T"] = {"VCVTSS2SD"}
 HOL_FORMS["VFpConvertScalar F"] = {"VCVTSD2SS"}
+for _order in (132, 213, 231):
+    for _op, _mnemonic in (("Add", "FMADD"), ("Sub", "FMSUB"), ("NegAdd", "FNMADD"),
+                           ("NegSub", "FNMSUB"), ("AddSub", "FMADDSUB"), ("SubAdd", "FMSUBADD")):
+        for _wide, _fmt in (("F", "S"), ("T", "D")):
+            for _v in ("V128", "V256"):
+                HOL_FORMS[f"VFmaPacked {_v} {_wide} Fma{_op} Fma{_order}"] = {f"V{_mnemonic}{_order}P{_fmt}"}
+            if _op not in ("AddSub", "SubAdd"):
+                HOL_FORMS[f"VFmaScalar {_wide} FmaScalar{_op} Fma{_order}"] = {f"V{_mnemonic}{_order}S{_fmt}"}
 for _wide, _fmt in (("F", "SS"), ("T", "SD")):
     HOL_FORMS[f"VCvtSI2Fp {_wide}"] = {f"VCVTSI2{_fmt}"}
     for _int64 in ("F", "T"):
@@ -376,22 +384,27 @@ for _wide, _fmt in (("F", "SS"), ("T", "SD")):
             HOL_FORMS[f"VCvtFp2SI {_wide} {_int64} {_truncate}"] = {f"VCVT{_t}{_fmt}2SI"}
 
 
+HOL_KEY_WORDS = {
+    constructor: count
+    for count, names in (
+        (2, "ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
+            "VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp"),
+        (3, "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
+            "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
+        (4, "StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
+        (5, "VFmaPacked"),
+    )
+    for constructor in names.split()
+}
+
+
 def hol_key(instruction: str) -> str:
     words = instruction.split()
-    if words[0] == "StringOp":  # the width and repeat mode name XED's class
-        return " ".join(words[:4])
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
-    if words[0] in ("ScalarSD", "CvtSD2SI", "CvtSS2SI", "CvtPD2DQ", "ReadSegBase", "WriteSegBase"):
-        return " ".join(words[:2])
-    if words[0] in ("VFpHorizontal", "VCvtFp2SI"):
-        return " ".join(words[:4])
-    if words[0] in ("VPbinop", "VPbinopImm", "VPshiftImm", "VBlendv", "VPcmpstr", "VPermil", "VPermilImm",
-                    "VBroadcast", "VShiftVar", "VTest", "VMaskLoad", "VMaskStore",
-                    "VFpArith", "VFpMinMax", "VFpApprox", "VFpConvert"):
-        return " ".join(words[:3])
-    if words[0] in ("VFpCmp", "VFpRound", "VFpDot", "VFpConvertScalar", "VCvtSI2Fp"):
-        return " ".join(words[:2])
+    count = HOL_KEY_WORDS.get(words[0])
+    if count is not None:
+        return " ".join(words[:count])
     if words[0] == "FpArithmetic":
         op = words[2].lstrip("(")
         arity = 4 if op in ("FpArith", "FpHorizontal") else 3

@@ -46,6 +46,11 @@ set, and narrows single-precision inputs using the immediate's rounding
 mode or MXCSR.RC. Narrowing honors DAZ for single-precision inputs and
 preserves half-precision subnormal results with FTZ set.
 
+FMA3 covers all three operand orders, with a single rounding of the exact
+product and sum. Its scalar forms preserve untouched lanes from the old
+destination and ignore the VEX.L bit. NaN priority follows arithmetic
+operand order, before sign changes.
+
 AVX2 gathers use signed vector indices and a per-element mask. They
 preserve unselected destination elements and clear the mask on success.
 The model requires readable memory for all participating lanes and
@@ -117,6 +122,7 @@ python3 tests/generate_exec.py --fp --check
 python3 tests/generate_exec.py --avx --check
 python3 tests/generate_exec.py --avx-fp --check
 python3 tests/generate_exec.py --f16c --check
+python3 tests/generate_exec.py --fma --check
 ```
 
 Omit `--check` to regenerate the case and replay theories. `--fp` checks
@@ -131,6 +137,8 @@ and user-mode FSGSBASE.
 `--avx-fp` also checks the FP result, rounding, comparison flags,
 MXCSR and unmasked SIMD faults on the native CPU. The separate
 `--f16c` suite also checks both half-precision conversion instructions.
+`--fma` requires FMA3 and checks each form, fused rounding, special values
+and MXCSR.
 
 ## Coverage
 
