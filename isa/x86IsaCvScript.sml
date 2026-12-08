@@ -152,6 +152,14 @@ Proof
   simp[abstract_state_def, functional_storage_def, finite_storage_def]
 QED
 
+Triviality abstract_write_masked_bytes:
+  ∀n a v m s. write_masked_bytes functional_storage n a v m (abstract_state s) =
+              abstract_state (write_masked_bytes finite_storage n a v m s)
+Proof
+  Induct >> simp[write_masked_bytes_def] >>
+  rpt gen_tac >> IF_CASES_TAC >> simp[abstract_write_bytes]
+QED
+
 Triviality abstract_read_bytes:
   ∀n s a. read_bytes functional_storage n (abstract_state s) a =
           read_bytes finite_storage n s a
@@ -474,7 +482,7 @@ Proof
          abstract_execute_vfma,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
          abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, write_vex_vec_def,
-         abstract_maskmov, abstract_segment_base, abstract_read_gather,
+         abstract_maskmov, abstract_write_masked_bytes, abstract_segment_base, abstract_read_gather,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
          abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
          abstract_next_rip, abstract_result_def, case_abstract_result,
@@ -572,6 +580,19 @@ Triviality cv_write_bytes_eq:
   ∀bs a s. cv_write_bytes bs a s = write_bytes finite_storage bs a s
 Proof
   Induct >> simp[cv_write_bytes_def, write_bytes_def, finite_storage_def]
+QED
+
+Definition cv_write_masked_bytes_def:
+  cv_write_masked_bytes 0 (a:word64) (v:word128) (m:word128) (s:finite_state) = s ∧
+  cv_write_masked_bytes (SUC n) a v m s =
+    cv_write_masked_bytes n (a + 1w) (v >>> 8) (m >>> 8)
+      (if word_bit 7 m then cv_write_bytes [w2w v] a s else s)
+End
+
+Triviality cv_write_masked_bytes_eq:
+  ∀n a v m s. cv_write_masked_bytes n a v m s = write_masked_bytes finite_storage n a v m s
+Proof
+  Induct >> simp[cv_write_masked_bytes_def, write_masked_bytes_def, cv_write_bytes_eq]
 QED
 
 Definition cv_address_of_def:
@@ -753,6 +774,7 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_store_vex_vec_def, cv_pcmpstr_result_def,
                cv_gather_load_def, cv_read_gather_def,
                cv_zero_vec_regs_eq, cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
+               cv_write_masked_bytes_eq,
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
@@ -858,14 +880,14 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             vex_pbinop_high_def, vex_high_imm_def, vex_imm_src_def, blend_mask_def,
                             vex_aligned_def, vstr_size_def, pshufd_def, word16_at_def, pshufw_def,
                             pshufb_def, pshift_def, psrad_def,
-                            ptest_flags_def, crc32c_bit_def, crc32c_bits_def, pshiftdq_def,
+                            ptest_flags_def, movmsk_half_def, crc32c_bit_def, crc32c_bits_def, pshiftdq_def,
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,
                             pblendvb_def, pcmpd_lane_def, pcmpd_def, pwiden_byte_def,
                             pwiden_pair_def, pwiden_def, pbinop_result_def, pimm_result_def];
 val () = app cv_auto_trans
   [vperm2_half_def, vperm_lane_def, vperm32_half_def, vperm64_half_def, vpermil_lanes_def,
    vpermil_half_def, vpermil_imm_half_def, broadcast_bytes_def, broadcast_lanes_def,
-   broadcast_half_def, vshift_lanes_def, vshift_half_def, vtest_flags_def, vmask_merge_def,
+   broadcast_half_def, vshift_lanes_def, vshift_half_def, vptest_flags_def, vtest_flags_def, vmask_merge_def,
    gather_layout_def, gather_lanes_def];
 val () = cv_auto_trans
   (SIMP_RULE (srw_ss())
@@ -896,7 +918,7 @@ val () = app cv_auto_trans
    fp_fma_lane_def, fma_signs_def, fma_scalar_signs_def, fma_operands_def,
    fp_fma_lanes_def, vfma_half_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
-                        cv_write_bytes_def];
+                        cv_write_bytes_def, cv_write_masked_bytes_def];
 val () = app translate_specialised
   [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def, read_ymmh_def, write_ymmh_def,
    write_vex_vec_def];

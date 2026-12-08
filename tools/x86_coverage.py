@@ -29,10 +29,11 @@ operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
 invalid); UNREACHABLE names each with its reason, and the report flags any
 other unreached tier-1 iform and any of these the sweep reaches.
 
-Tier-2 forms the model leaves out (MMX register operands) are named by
-class in LEFT_OUT with the reason. The tool exits
-non-zero when a tier-2 iform is not covered and not named there, or named
-there and covered.
+Tier-2 and tier-3 forms the model leaves out are named by class in
+LEFT_OUT with the reason. The tool exits non-zero when a tier-2 or tier-3
+iform is neither covered nor left out, or is left out but covered.
+Tier 3 also requires the seven 64-bit-invalid LOCK forms in UNREACHABLE
+to remain unreached.
 
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
@@ -69,7 +70,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 XED_COMMIT = "0bcb6237345c5066726dcc08b3d87928df3b5b26"
@@ -107,10 +108,11 @@ EXCLUDED = {
     "cache hint": "PREFETCHW PREFETCH_EXCLUSIVE PREFETCH_RESERVED",
 }
 EXCLUDED_CLASSES = {c: why for why, names in EXCLUDED.items() for c in names.split()}
-# Classes of tier 2 the model leaves out, with the reason.
+# Classes of tiers 2 and 3 the model leaves out, with the reason.
 LEFT_OUT = {
     "MMX register operand": "MOVDQ2Q MOVQ2DQ CVTPI2PS CVTPS2PI CVTTPS2PI CVTPI2PD CVTPD2PI "
                             "CVTTPD2PI",
+    "system call": "SYSCALL",
 }
 LEFT_OUT_CLASSES = {c: why for why, names in LEFT_OUT.items() for c in names.split()}
 # Opcode digits the SDM leaves undocumented that CPUs run as SHL and TEST.
@@ -122,15 +124,15 @@ SEGMENT_IFORMS = {"MOV_GPRv_SEG", "MOV_MEMw_SEG", "MOV_SEG_GPR16", "MOV_SEG_MEMw
 
 def tier_of(iform: str, iclass: str, isa_set: str, category: str) -> tuple[str, str]:
     """The tier of an iform, and why it is outside tier 1 if a tier-1 set has
-    it, or why the model leaves it out if it is in tier 2."""
+    it, or why the model leaves it out if it is in tier 2 or 3."""
     if category == "MMX":
         return "out", "MMX"
     if (iclass, isa_set) in TIER1_FORMS:
         return "1", ""
     if iclass in CLASS_TIERS:
-        return CLASS_TIERS[iclass], ""
+        return CLASS_TIERS[iclass], LEFT_OUT_CLASSES.get(iclass, "")
     if iclass.endswith("_LOCK"):
-        return "3", "LOCK form"
+        return "3", ""
     if isa_set in TIER1_ISA_SETS:
         if iform in SEGMENT_IFORMS:
             return "out", "segment register"
@@ -329,7 +331,8 @@ for _v in ("V128", "V256"):
                             ("ShrvQ", "VPSRLVQ"), ("SarvD", "VPSRAVD")):
         HOL_FORMS[f"VShiftVar {_v} {_shift}"] = {_iclass}
 for _sz in ("S8", "S32", "S64"):
-    HOL_FORMS[f"Movmsk {_sz}"] |= vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
+    HOL_FORMS[f"VMovmsk {_sz}"] = vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
+    HOL_FORMS[f"Movmsk {_sz}"] |= HOL_FORMS[f"VMovmsk {_sz}"]
 for _op in ("AESENC", "AESENCLAST", "AESDEC", "AESDECLAST"):
     HOL_FORMS[f"VAesRound {_op}"] = {f"V{_op}"}
 for _widths, _fp in (("DD", "DPS"), ("DQ", "DPD"), ("QD", "QPS"), ("QQ", "QPD")):
@@ -338,6 +341,7 @@ for _widths, _fp in (("DD", "DPS"), ("DQ", "DPD"), ("QD", "QPS"), ("QQ", "QPD"))
 for _key in ("VecLoad", "VecStore", "VecMov", "Ptest", "MovdXmm S32", "MovdXmm S64",
              "Pinsr S8", "Pinsr S16", "Pinsr S32", "Pinsr S64"):
     HOL_FORMS[f"V{_key}"] = vex_classes(HOL_FORMS[_key])
+HOL_FORMS["VMaskmovdqu"] = {"VMASKMOVDQU"}
 for _sz in ("S8", "S16", "S32", "S64"):
     HOL_FORMS[f"Pextr {_sz}"] |= vex_classes(HOL_FORMS[f"Pextr {_sz}"])
 for _length, _legacy in (("VImplicit", "NONE"), ("VExplicit32", "S32"), ("VExplicit64", "S64")):
@@ -388,7 +392,7 @@ HOL_KEY_WORDS = {
     constructor: count
     for count, names in (
         (2, "ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
-            "VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp"),
+            "VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
         (3, "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
             "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
         (4, "StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
@@ -727,8 +731,15 @@ def llvm_decodes(words: list[bytes], llvm: Path | None) -> list[Reading]:
 
 STATES = ("covered", "partial", "missing", "unsampled", "unreached")
 
-# The tier-1 iforms XED defines only outside 64-bit mode, and why.
+# The LOCK forms with opcode 82 are invalid in 64-bit mode.
+TIER3_UNREACHABLE = {
+    f"{op}_LOCK_MEMb_IMMb_82r{digit}": "82 is invalid in 64-bit mode"
+    for digit, op in enumerate(("ADD", "OR", "ADC", "SBB", "AND", "SUB", "XOR"))
+}
+
+# The tier-1 and tier-3 iforms XED defines only outside 64-bit mode, and why.
 UNREACHABLE = {
+    **TIER3_UNREACHABLE,
     **{f"{op}_{form}_IMMb_82r{digit}": "82 is invalid in 64-bit mode"
        for digit, op in enumerate(["ADD", "OR", "ADC", "SBB", "AND", "SUB", "XOR", "CMP"])
        for form in ("GPR8", "MEMb")},
@@ -742,6 +753,61 @@ UNREACHABLE = {
     "MOVSX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
     "MOVZX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
 }
+
+
+@dataclass(frozen=True)
+class IformReport:
+    iform: str
+    iclass: str
+    isa_set: str
+    tier: str
+    excluded: str
+    words: int
+    samples: int
+    in_scope: int
+    decoded: int
+    state: str
+
+    def coverage_gap(self) -> str:
+        if self.excluded:
+            return f"left out ({self.excluded}), but covered" if self.state == "covered" else ""
+        if self.state == "covered":
+            return ""
+        return f"{self.state}, {self.decoded}/{self.in_scope}, NOT EXPECTED"
+
+
+def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
+    gaps = [r for r in report if r.tier == "1" and r.state not in ("covered", "unreached")]
+    if gaps:
+        print(f"tier 1 iforms not covered: {len(gaps)}")
+        for r in gaps:
+            print(f"  {r.iform} ({r.state}, {r.decoded}/{r.in_scope})")
+    unreached = {r.iform for r in report if r.tier == "1" and r.state == "unreached"}
+    print(f"tier 1 iforms unreached: {len(unreached)}")
+    for name in sorted(unreached):
+        print(f"  {name}: {UNREACHABLE.get(name, 'NOT EXPECTED')}")
+    for name in sorted(UNREACHABLE.keys() - TIER3_UNREACHABLE.keys() - unreached):
+        print(f"  {name}: expected unreached, but reached")
+
+    failures = {"2": 0, "3": 0}
+    for tier in failures:
+        forms = [r for r in report if r.tier == tier]
+        left_out = Counter(r.excluded for r in forms if r.excluded)
+        print(f"tier {tier} iforms left out: " + ", ".join(
+            f"{n} {why}" for why, n in sorted(left_out.items())))
+        allowed_unreached = TIER3_UNREACHABLE if tier == "3" else {}
+        unreached = {r.iform for r in forms if r.state == "unreached"}
+        for name, reason in sorted(allowed_unreached.items()):
+            if name in unreached:
+                print(f"  {name}: {reason}")
+            else:
+                print(f"  {name}: expected unreached, but reached")
+                failures[tier] += 1
+        for r in forms:
+            if r.iform not in allowed_unreached and (reason := r.coverage_gap()):
+                print(f"  {r.iform}: {reason}")
+                failures[tier] += 1
+    return failures
 
 
 def main() -> None:
@@ -828,39 +894,20 @@ def main() -> None:
         c = per_iform[iform.name]
         state = ("unreached" if not iform.words else "unsampled" if not c["in scope"] else "covered" if c["decoded"] == c["in scope"]
                  else "partial" if c["decoded"] else "missing")
-        report.append({"iform": iform.name, "iclass": iform.iclass, "isa_set": iform.isa_set,
-                       "tier": iform.tier, "excluded": iform.why, "words": iform.words,
-                       "samples": c["samples"], "in_scope": c["in scope"],
-                       "decoded": c["decoded"], "state": state})
+        report.append(IformReport(iform.name, iform.iclass, iform.isa_set, iform.tier,
+                                  iform.why, iform.words, c["samples"], c["in scope"], c["decoded"], state))
 
-    reached = sum(r["state"] != "unreached" for r in report)
+    reached = sum(r.state != "unreached" for r in report)
     xed_commit = None if args.xed else XED_COMMIT
     xed = f"XED @ {xed_commit[:12]}" if xed_commit else f"XED from {args.xed} (unpinned)"
     print(f"{xed}: {reached} of {len(iforms)} iforms reached, "
           f"{len(words)} words decoded by HOL4 and llvm-objdump")
-    tiers = {tier: Counter(r["state"] for r in report if r["tier"] == tier)
+    tiers = {tier: Counter(r.state for r in report if r.tier == tier)
              for tier in ("1", "2", "3", "out")}
     print(f"{'tier':6} {'iforms':>7}" + "".join(f" {s:>9}" for s in STATES))
     for tier, t in tiers.items():
         print(f"{tier:6} {sum(t.values()):7}" + "".join(f" {t[s]:9}" for s in STATES))
-    gaps = [r for r in report if r["tier"] == "1" and r["state"] not in ("covered", "unreached")]
-    if gaps:
-        print(f"tier 1 iforms not covered: {len(gaps)}")
-        for r in gaps:
-            print(f"  {r['iform']} ({r['state']}, {r['decoded']}/{r['in_scope']})")
-    unreached = {r["iform"] for r in report if r["tier"] == "1" and r["state"] == "unreached"}
-    print(f"tier 1 iforms unreached: {len(unreached)}")
-    for name in sorted(unreached):
-        print(f"  {name}: {UNREACHABLE.get(name, 'NOT EXPECTED')}")
-    for name in sorted(UNREACHABLE.keys() - unreached):
-        print(f"  {name}: expected unreached, but reached")
-    tier2 = [r for r in report if r["tier"] == "2"]
-    unexpected = [r for r in tier2 if (r["state"] == "covered") == bool(r["excluded"])]
-    print("tier 2 iforms left out: " + ", ".join(
-        f"{n} {why}" for why, n in sorted(Counter(r["excluded"] for r in tier2 if r["excluded"]).items())))
-    for r in unexpected:
-        print(f"  {r['iform']}: " + (f"left out ({r['excluded']}), but covered" if r["excluded"]
-                                     else f"{r['state']}, {r['decoded']}/{r['in_scope']}, NOT EXPECTED"))
+    coverage_failures = print_coverage_gates(report)
     for row in rows[1:]:
         print(f"{row if row == BEFORE_VEX else row + ' prefix'}: {per_row[row]['words']} words, "
               f"{per_row[row]['decoded']} decoded by HOL4")
@@ -876,12 +923,13 @@ def main() -> None:
         args.json.write_text(json.dumps({"xed_commit": xed_commit,
                                          "tiers": {t: {s: c[s] for s in STATES}
                                                    for t, c in tiers.items()},
-                                         "iforms": report,
+                                         "iforms": [asdict(r) for r in report],
                                          "rows": per_row, "mismatches": mismatches,
                                          "reference_disagreements": disagreements},
                                         indent=1) + "\n")
-    if unexpected:
-        raise SystemExit(f"{len(unexpected)} tier-2 iforms are not as LEFT_OUT expects")
+    for tier, failures in coverage_failures.items():
+        if failures:
+            raise SystemExit(f"{failures} unexpected tier-{tier} iforms")
 
 
 if __name__ == "__main__":
