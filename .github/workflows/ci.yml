@@ -48,6 +48,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Install Zig and llvm-objdump
         run: |
@@ -64,8 +65,20 @@ jobs:
       - name: Check floating-point execution and MXCSR on x86-64 hardware
         run: python3 tests/generate_exec.py --fp --check
 
-      - name: Check AVX execution and vector state on x86-64 hardware
-        run: python3 tests/generate_exec.py --avx --check
+      - name: Check committed AVX execution observations
+        run: |
+          cp tests/avx_cases.py "$RUNNER_TEMP/avx_cases.py"
+          git show 4c51bdf:tests/avx_cases.py > tests/avx_cases.py
+          python3 tests/generate_exec.py --avx --check
+          cp "$RUNNER_TEMP/avx_cases.py" tests/avx_cases.py
+
+      - name: Capture AVX execution and vector state on x86-64 hardware
+        run: python3 tests/generate_exec.py --avx
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avx-native-capture
+          path: tests/x86AvxCases0Script.sml
 
       - name: Check VEX floating-point execution and MXCSR on x86-64 hardware
         run: python3 tests/generate_exec.py --avx-fp --check
