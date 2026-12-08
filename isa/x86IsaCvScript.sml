@@ -473,6 +473,8 @@ Triviality abstract_execute:
     abstract_result (execute_with finite_storage cpu u i len s)
 Proof
   Cases_on `i` >>
+  TRY (rename1 `execute_with _ _ _ (Xchg _ dst src) _ _ = _` >>
+       Cases_on `dst` >> Cases_on `src`) >>
   (* Focus each constructor so holbuild times its tactics separately. *)
   (ALL_TAC >-
    (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
