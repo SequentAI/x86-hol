@@ -4,4 +4,4 @@ Ancestors x86TestHarness x86AvxCases0
 Libs wordsLib x86CaseReplayLib
 
 val () = x86CaseReplayLib.check (DB.fetch "x86AvxCases0")
-  "avx_case" 0 151 ``avx_agrees``;
+  "avx_case" 0 160 ``avx_agrees``;
