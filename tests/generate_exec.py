@@ -31,6 +31,7 @@ from cases import (
     M32,
     MXCSR_RESET,
     OUTCOME_MASK,
+    RDI,
     RSP,
     STACK_BASE,
     STACK_TOP,
