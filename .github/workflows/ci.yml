@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Install Zig and llvm-objdump
         run: |
@@ -73,7 +73,9 @@ jobs:
           cp "$RUNNER_TEMP/avx_cases.py" tests/avx_cases.py
 
       - name: Capture AVX execution and vector state on x86-64 hardware
-        run: python3 tests/generate_exec.py --avx
+        run: |
+          grep -q '^vendor_id[[:space:]]*:[[:space:]]*AuthenticAMD$' /proc/cpuinfo
+          python3 tests/generate_exec.py --avx
 
       - uses: actions/upload-artifact@v6
         with:
