@@ -19,6 +19,31 @@ Datatype:
   eflags = <| CF : bool; PF : bool; AF : bool; ZF : bool; SF : bool; OF : bool |>
 End
 
+Type word80 = ``:80 word``
+
+Datatype:
+  x87_state = <|
+    st : 'f;
+    top : word3;
+    fcw : word16;
+    fsw : word16;
+    tags : word8;
+    fip : word64;
+    fdp : word64;
+    fop : word11
+  |>
+End
+
+Definition x87_init_def:
+  x87_init st = x87_state st 0w 0x037Fw 0w 0w 0w 0w 0w
+End
+
+(* FSW bits 13:11 come from TOP. Tags use physical register order, with 1
+   for a nonempty register. *)
+Definition x87_status_word_def:
+  x87_status_word x = (x.fsw && 0xC7FFw) || (w2w x.top << 11)
+End
+
 Datatype:
   x86_machine = <|
     regs : 'g;
@@ -30,6 +55,7 @@ Datatype:
     flags : eflags;
     df : bool;
     mxcsr : word32;
+    x87 : 'f x87_state;
     mem : 'm;
     perms : 'p
   |>
@@ -38,7 +64,7 @@ End
 (* Registers are numbered as in ModRM/REX: 0 RAX, 1 RCX, 2 RDX, 3 RBX,
    4 RSP, 5 RBP, 6 RSI, 7 RDI, 8..15 R8..R15; and 0..15 XMM0..XMM15, the
    REX bit giving the high half. *)
-Type x86_state = ``:(word4 -> word64, word64 -> word8, word64 -> perm, word4 -> word128) x86_machine``
+Type x86_state = ``:(word3 -> word80, word4 -> word64, word64 -> word8, word64 -> perm, word4 -> word128) x86_machine``
 
 Datatype:
   x86_storage = <|
@@ -46,6 +72,8 @@ Datatype:
     put_reg : word4 -> word64 -> 'g -> 'g;
     get_xmm : 'x -> word4 -> word128;
     put_xmm : word4 -> word128 -> 'x -> 'x;
+    get_st : 'f -> word3 -> word80;
+    put_st : word3 -> word80 -> 'f -> 'f;
     get_byte : 'm -> word64 -> word8;
     put_byte : word64 -> word8 -> 'm -> 'm;
     get_perm : 'p -> word64 -> perm
@@ -58,6 +86,8 @@ Definition functional_storage_def:
     put_reg := (λ(r:word4) (v:word64) f. (r =+ v) f);
     get_xmm := (λf (r:word4). f r);
     put_xmm := (λ(r:word4) (v:word128) f. (r =+ v) f);
+    get_st := (λf (r:word3). f r);
+    put_st := (λ(r:word3) (v:word80) f. (r =+ v) f);
     get_byte := (λf (a:word64). f a);
     put_byte := (λ(a:word64) (v:word8) f. (a =+ v) f);
     get_perm := (λf (a:word64). f a)
@@ -304,6 +334,15 @@ End
    address size (a 67 prefix): ECX, EBX, ESI and EDI in place of RCX, RBX,
    RSI and RDI. *)
 Datatype:
+  x87_store = X87Copy | X87CopyPop | X87CopyPopNoCheck
+End
+
+Datatype:
+  x87_control = X87IncTop | X87DecTop | X87Init | X87Clear | X87Wait
+              | X87Nop | X87EnableInterrupts | X87DisableInterrupts | X87SetProtectedMode
+End
+
+Datatype:
   x86_instr =
     MovImm size rm word64               (* B0+r ib, B8+r iw/id/io, C6 /0 ib, C7 /0 iz *)
   | Mov size rm rm                      (* 88..8B /r; A0..A3 moffs64 *)
@@ -371,6 +410,21 @@ Datatype:
   | StringOp strop size rep bool (segment option)  (* A4..A7, AA..AF *)
   | Nop                                 (* 90, F3 90, the hint NOPs 0F 0D, 0F 18..1F /r and
                                            the prefetches 0F 18 /0..3 *)
+  | X87Load80 address
+  | X87LoadStack word3
+  | X87Store80 address
+  | X87StoreStack x87_store word3
+  | X87Exchange word3
+  | X87Free bool word3
+  | X87Control x87_control
+  | X87LoadCW address
+  | X87StoreCW address
+  | X87StoreSW rm
+  | MmxLoad size word3 rm
+  | MmxStore size rm word3
+  | MmxLoadQ word3 rm
+  | MmxStoreQ rm word3
+  | Emms
   | Ldmxcsr address
   | Stmxcsr address
   | FpBinary fp_format fp_op word4 rm
@@ -1077,6 +1131,21 @@ Definition decode_0f38_def:
         | other => unmatched other
 End
 
+(* A REX prefix can extend a memory address or a GPR, but not an MMX index. *)
+Definition decode_mmx_move_def:
+  decode_mmx_move pf b rest =
+    let sz = if word_bit 3 pf.rex then S64 else S32 in
+      case decode_modrm (modrm_bits pf) rest of
+        Decoded (r, src) n =>
+          let mm = w2w r in
+            Decoded
+              (if b = 0x6Ew then MmxLoad sz mm src
+               else if b = 0x7Ew then MmxStore sz src mm
+               else if b = 0x6Fw then MmxLoadQ mm src
+               else MmxStoreQ src mm) (2 + n)
+      | other => unmatched other
+End
+
 (* The two-byte opcodes 0F b after the prefixes, with the bytes from b on
    and the number of bytes from the 0F on. A repeat prefix is ignored where
    the opcode doesn't use it; the vector forms take F2 or F3 as their
@@ -1105,6 +1174,10 @@ Definition decode_0f_def:
                else case modrm_imm bits 0 rest of
                       Decoded _ n => Decoded Nop (2 + n)
                     | other => unmatched other)
+      else if ¬pf.opsize ∧ pf.rep = 0w ∧
+              (b = 0x6Ew ∨ b = 0x6Fw ∨ b = 0x7Ew ∨ b = 0x7Fw) then
+        decode_mmx_move pf b rest
+      else if b = 0x77w ∧ ¬pf.opsize ∧ pf.rep = 0w then Decoded Emms 2
       else if b = 0xAEw ∧ pf.rep = 0xF3w then
         (case rest of
            [] => Truncated
@@ -1686,6 +1759,65 @@ Definition decode_vex_def:
     | other => unmatched other
 End
 
+Definition decode_x87_reg_def:
+  decode_x87_reg op (m:word8) =
+    let d = (5 >< 3) m : word3; r = (2 >< 0) m : word3 in
+      if op = 0xD9w then
+        if d = 0w then SOME (X87LoadStack r)
+        else if d = 1w then SOME (X87Exchange r)
+        else if m = 0xD0w then SOME (X87Control X87Nop)
+        else if d = 3w then SOME (X87StoreStack X87CopyPopNoCheck r)
+        else if m = 0xF6w then SOME (X87Control X87DecTop)
+        else if m = 0xF7w then SOME (X87Control X87IncTop)
+        else NONE
+      else if op = 0xDBw then
+        if m = 0xE0w then SOME (X87Control X87EnableInterrupts)
+        else if m = 0xE1w then SOME (X87Control X87DisableInterrupts)
+        else if m = 0xE2w then SOME (X87Control X87Clear)
+        else if m = 0xE3w then SOME (X87Control X87Init)
+        else if m = 0xE4w then SOME (X87Control X87SetProtectedMode)
+        else NONE
+      else if op = 0xDDw then
+        if d = 0w then SOME (X87Free F r)
+        else if d = 1w then SOME (X87Exchange r)
+        else if d = 2w then SOME (X87StoreStack X87Copy r)
+        else if d = 3w then SOME (X87StoreStack X87CopyPop r)
+        else NONE
+      else if op = 0xDFw then
+        if d = 0w then SOME (X87Free T r)
+        else if d = 1w then SOME (X87Exchange r)
+        else if d = 2w ∨ d = 3w then SOME (X87StoreStack X87CopyPop r)
+        else if m = 0xE0w then SOME (X87StoreSW (RmReg 0w))
+        else NONE
+      else NONE
+End
+
+Definition decode_x87_mem_def:
+  decode_x87_mem op (d:word3) a =
+    if op = 0xDBw ∧ d = 5w then SOME (X87Load80 a)
+    else if op = 0xDBw ∧ d = 7w then SOME (X87Store80 a)
+    else if op = 0xD9w ∧ d = 5w then SOME (X87LoadCW a)
+    else if op = 0xD9w ∧ d = 7w then SOME (X87StoreCW a)
+    else if op = 0xDDw ∧ d = 7w then SOME (X87StoreSW (RmMem a))
+    else NONE
+End
+
+Definition decode_x87_def:
+  decode_x87 bits op [] = Truncated ∧
+  decode_x87 bits op (m::rest) =
+    if (7 >< 6) m = (3w:word2) then
+      (case decode_x87_reg op m of
+         SOME i => Decoded i 2
+       | NONE => Rejected)
+    else
+      case decode_modrm bits (m::rest) of
+        Decoded (_, RmMem a) n =>
+          (case decode_x87_mem op ((5 >< 3) m) a of
+             SOME i => Decoded i (1 + n)
+           | NONE => Rejected)
+      | other => unmatched other
+End
+
 (* The instruction after the prefixes, from its opcode byte op on, with the
    number of bytes from op on. A 66 prefix before a near branch is rejected:
    Intel and AMD CPUs execute it differently. *)
@@ -1757,6 +1889,7 @@ Definition decode_one_def:
          else Decoded (Xchg sz (RmReg rb) (RmReg 0w)) 1)
       else if op = 0x98w then Decoded (Cbw sz) 1
       else if op = 0x99w then Decoded (Cwd sz) 1
+      else if op = 0x9Bw then Decoded (X87Control X87Wait) 1
       else if op = 0x9Cw then Decoded (Pushf ssz) 1
       else if op = 0x9Dw then Decoded (Popf ssz) 1
       else if op = 0x9Ew then Decoded Sahf 1
@@ -1817,6 +1950,7 @@ Definition decode_one_def:
          | _ => Truncated)
       else if op = 0xC9w then Decoded (Leave ssz) 1
       else if op = 0xD7w then Decoded (Xlat pf.addr32 pf.seg) 1
+      else if op && 0xF8w = 0xD8w then decode_x87 bits op rest
       else if op && 0xFCw = 0xE0w then
         (if pf.opsize then Rejected
          else case immediate 1 rest of
@@ -1941,6 +2075,16 @@ End
 
 Definition write_xmm_def:
   write_xmm ops x v s = s with xmm := ops.put_xmm x v s.xmm
+End
+
+Definition x87_read_phys_def:
+  x87_read_phys ops x r = ops.get_st x.st r
+End
+
+Definition x87_write_phys_def:
+  x87_write_phys ops r v x =
+    x with <| st := ops.put_st r v x.st;
+              tags := x.tags || (1w << w2n r) |>
 End
 
 Definition read_ymmh_def:
@@ -3567,14 +3711,14 @@ End
 
 (* An n-byte little-endian load, NONE if any byte is unreadable. *)
 Definition load_def:
-  load (ops:('g,'m,'p,'x) x86_storage) n a (s:('g,'m,'p,'x) x86_machine) =
+  load (ops:('f,'g,'m,'p,'x) x86_storage) n a (s:('f,'g,'m,'p,'x) x86_machine) =
     if access_ok ops Read n s a then SOME (le_word (read_bytes ops n s a)) else NONE
 End
 
 (* An n-byte little-endian store. All n bytes are checked before any is
    written, so a store that faults changes nothing. *)
 Definition store_def:
-  store (ops:('g,'m,'p,'x) x86_storage) n a (v:word64) (s:('g,'m,'p,'x) x86_machine) =
+  store (ops:('f,'g,'m,'p,'x) x86_storage) n a (v:word64) (s:('f,'g,'m,'p,'x) x86_machine) =
     if access_ok ops Write n s a then Next (write_bytes ops (le_bytes n v) a s)
     else Fault Store
 End
@@ -3583,7 +3727,7 @@ End
    bytes are checked before any is read or written; no alignment is
    required (MOVUPS, MOVDQU). *)
 Definition load128_def:
-  load128 (ops:('g,'m,'p,'x) x86_storage) a (s:('g,'m,'p,'x) x86_machine) =
+  load128 (ops:('f,'g,'m,'p,'x) x86_storage) a (s:('f,'g,'m,'p,'x) x86_machine) =
     if access_ok ops Read 16 s a then
       SOME ((w2w (le_word (read_bytes ops 8 s (a + 8w))) << 64) ‖
             w2w (le_word (read_bytes ops 8 s a)) : word128)
@@ -3591,9 +3735,24 @@ Definition load128_def:
 End
 
 Definition store128_def:
-  store128 (ops:('g,'m,'p,'x) x86_storage) a (v:word128) (s:('g,'m,'p,'x) x86_machine) =
+  store128 (ops:('f,'g,'m,'p,'x) x86_storage) a (v:word128) (s:('f,'g,'m,'p,'x) x86_machine) =
     if access_ok ops Write 16 s a then
       Next (write_bytes ops (le_bytes 8 (w2w v) ++ le_bytes 8 (w2w (v >>> 64))) a s)
+    else Fault Store
+End
+
+Definition load80_def:
+  load80 ops a s =
+    if access_ok ops Read 10 s a then
+      SOME ((w2w (le_word (read_bytes ops 2 s (a + 8w))) << 64) ||
+            w2w (le_word (read_bytes ops 8 s a)) : word80)
+    else NONE
+End
+
+Definition store80_def:
+  store80 ops a (v:word80) s =
+    if access_ok ops Write 10 s a then
+      Next (write_bytes ops (le_bytes 8 (w2w v) ++ le_bytes 2 (w2w (v >>> 64))) a s)
     else Fault Store
 End
 
@@ -4936,6 +5095,90 @@ Definition vstr_size_def:
   vstr_size VImplicit = NONE ∧ vstr_size VExplicit32 = SOME S32 ∧ vstr_size VExplicit64 = SOME S64
 End
 
+Definition x87_pending_def:
+  x87_pending x ⇔ x.fsw && ¬x.fcw && 0x3Fw ≠ 0w
+End
+
+Definition x87_cc_def:
+  x87_cc u c1 x =
+    x with fsw := (x.fsw && ¬0x4700w) ||
+      (if u.CF then 0x0100w else 0w) ||
+      (if c1 then 0x0200w else 0w) ||
+      (if u.PF then 0x0400w else 0w) ||
+      (if u.ZF then 0x4000w else 0w)
+End
+
+Definition x87_empty_def:
+  x87_empty x r ⇔ ¬word_bit (w2n r) x.tags
+End
+
+Definition x87_free_def:
+  x87_free r x = x with tags := x.tags && ¬(1w << w2n r)
+End
+
+Definition x87_pop_def:
+  x87_pop x = x87_free x.top (x with top := x.top + 1w)
+End
+
+Definition x87_indefinite_def:
+  x87_indefinite = 0xFFFFC000000000000000w : word80
+End
+
+Definition x87_stack_status_def:
+  x87_stack_status u x87_fault x87_overflow x =
+    let y = x87_cc u (x87_fault ∧ x87_overflow) x in
+      if x87_fault then y with fsw := y.fsw || 0x0041w else y
+End
+
+Definition x87_push_def:
+  x87_push ops u x87_underflow v len s =
+    let x = s.x87; r = x.top - 1w; x87_overflow = (¬x87_underflow ∧ ¬x87_empty x r);
+        x87_fault = (x87_underflow ∨ x87_overflow)
+    in
+      if x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+      else
+        let y = x87_write_phys ops r (if x87_fault then x87_indefinite else v)
+                  (x87_stack_status u x87_fault x87_overflow x)
+        in
+          Next (s with <| x87 := y with top := r; rip := s.rip + n2w len |>)
+End
+
+Definition x87_control_def:
+  x87_control u X87Init x = SOME (x87_init x.st) ∧
+  x87_control u X87Clear x = SOME (x87_cc u u.OF (x with fsw := x.fsw && 0x7F00w)) ∧
+  x87_control u X87EnableInterrupts x = SOME x ∧
+  x87_control u X87DisableInterrupts x = SOME x ∧
+  x87_control u X87SetProtectedMode x = SOME x ∧
+  x87_control u X87Wait x = (if x87_pending x then NONE else SOME x) ∧
+  x87_control u X87Nop x = (if x87_pending x then NONE else SOME (x87_cc u u.OF x)) ∧
+  x87_control u X87IncTop x =
+    (if x87_pending x then NONE else SOME (x87_cc u F (x with top := x.top + 1w))) ∧
+  x87_control u X87DecTop x =
+    (if x87_pending x then NONE else SOME (x87_cc u F (x with top := x.top - 1w)))
+End
+
+Definition x87_mmx_def:
+  x87_mmx x = x with <| top := 0w; tags := 0xFFw |>
+End
+
+Definition mmx_write_def:
+  mmx_write ops r (v:word64) x =
+    x87_mmx (x87_write_phys ops r ((0xFFFFw << 64) || w2w v) x)
+End
+
+Definition mmx_read_q_def:
+  mmx_read_q ops s len (RmReg r) = SOME (w2w (x87_read_phys ops s.x87 (w2w r)) : word64) ∧
+  mmx_read_q ops s len (RmHigh _) = NONE ∧
+  mmx_read_q ops s len (RmMem a) = load ops 8 (address_of ops s len a) s
+End
+
+Definition mmx_write_q_def:
+  mmx_write_q ops len (RmReg r) v s = Next (s with x87 := mmx_write ops (w2w r) v s.x87) ∧
+  mmx_write_q ops len (RmHigh _) v s = Fault Unsupported ∧
+  mmx_write_q ops len (RmMem a) v s =
+    store ops 8 (address_of ops s len a) v (s with x87 := x87_mmx s.x87)
+End
+
 Definition execute_with_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
@@ -5380,6 +5623,92 @@ Definition execute_with_def:
                in
                  Next (if stop then t with rip := s.rip + n2w len else t)) ∧
   execute_with ops cpu u Nop len s = Next (s with rip := s.rip + n2w len) ∧
+  execute_with ops cpu u (X87Load80 a) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case load80 ops (address_of ops s len a) s of
+         NONE => Fault Load
+       | SOME v => x87_push ops u F v len s) ∧
+  execute_with ops cpu u (X87LoadStack i) len s =
+    (let x = s.x87; r = x.top + i in
+       if x87_pending x then Fault Unsupported
+       else x87_push ops u (x87_empty x r) (x87_read_phys ops x r) len s) ∧
+  execute_with ops cpu u (X87Store80 a) len s =
+    (let x = s.x87; st_empty = x87_empty x x.top in
+       if x87_pending x ∨ st_empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+       else
+         let adr = address_of ops s len a;
+             v = if st_empty then x87_indefinite else x87_read_phys ops x x.top;
+             y = x87_pop (x87_stack_status u st_empty F x)
+         in next_rip len (store80 ops adr v (s with x87 := y))) ∧
+  execute_with ops cpu u (X87StoreStack x87_mode i) len s =
+    (let x = s.x87; st_empty = x87_empty x x.top;
+         x87_fault = (st_empty ∧ x87_mode ≠ X87CopyPopNoCheck)
+     in
+       if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+       else
+         let y = x87_stack_status u x87_fault F x;
+             v = if x87_fault then x87_indefinite else x87_read_phys ops x x.top;
+             z = if st_empty ∧ ¬x87_fault then y else x87_write_phys ops (x.top + i) v y
+         in
+           Next (s with <| x87 := (if x87_mode = X87Copy then z else x87_pop z);
+                           rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (X87Exchange i) len s =
+    (let x = s.x87; r = x.top + i;
+         e0 = x87_empty x x.top; ei = x87_empty x r; x87_fault = (e0 ∨ ei)
+     in
+       if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+       else
+         let v0 = if e0 then x87_indefinite else x87_read_phys ops x x.top;
+             vi = if ei then x87_indefinite else x87_read_phys ops x r;
+             y = x87_write_phys ops r v0 (x87_stack_status u x87_fault F x)
+         in Next (s with <| x87 := x87_write_phys ops x.top vi y;
+                            rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (X87Free pop i) len s =
+    (let x = s.x87 in
+       if x87_pending x then Fault Unsupported else
+         let y = x87_free (x.top + i) (x87_cc u u.OF x) in
+           Next (s with <| x87 := (if pop then x87_pop y else y);
+                           rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (X87Control op) len s =
+    (case x87_control u op s.x87 of
+       NONE => Fault Unsupported
+     | SOME x => Next (s with <| x87 := x; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (X87LoadCW a) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case load ops 2 (address_of ops s len a) s of
+         NONE => Fault Load
+       | SOME v =>
+           let x = x87_cc u u.OF (s.x87 with fcw := (w2w v && 0x1F3Fw) || 0x0040w) in
+             Next (s with <| x87 := x; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (X87StoreCW a) len s =
+    next_rip len (store ops 2 (address_of ops s len a) (w2w s.x87.fcw)
+                  (s with x87 := x87_cc u u.OF s.x87)) ∧
+  execute_with ops cpu u (X87StoreSW d) len s =
+    next_rip len (write_operand ops S16 (s with x87 := x87_cc u u.OF s.x87)
+                    len d (w2w (x87_status_word s.x87))) ∧
+  execute_with ops cpu u (MmxLoad sz r src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case read_operand ops sz s len src of
+         NONE => Fault Load
+       | SOME v => Next (s with <| x87 := mmx_write ops r v s.x87;
+                                   rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxStore sz d r) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       next_rip len (write_operand ops sz (s with x87 := x87_mmx s.x87)
+                    len d (w2w (x87_read_phys ops s.x87 r)))) ∧
+  execute_with ops cpu u (MmxLoadQ r src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case mmx_read_q ops s len src of
+         NONE => Fault Load
+       | SOME v => Next (s with <| x87 := mmx_write ops r v s.x87;
+                                   rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxStoreQ d r) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       next_rip len (mmx_write_q ops len d (w2w (x87_read_phys ops s.x87 r)) s)) ∧
+  execute_with ops cpu u Emms len s =
+    (if x87_pending s.x87 then Fault Unsupported
+     else Next (s with <| x87 := s.x87 with tags := 0w;
+                          rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (Ldmxcsr a) len s =
     (case load ops 4 (address_of ops s len a) s of
        NONE => Fault Load
@@ -5906,6 +6235,12 @@ Theorem write_bytes_fields:
            (write_bytes ops bs a s).rip = s.rip ∧
            (write_bytes ops bs a s).flags = s.flags ∧
            (write_bytes ops bs a s).perms = s.perms
+Proof
+  Induct >> simp[write_bytes_def]
+QED
+
+Theorem write_bytes_x87[simp]:
+  ∀bs a s. (write_bytes ops bs a s).x87 = s.x87
 Proof
   Induct >> simp[write_bytes_def]
 QED

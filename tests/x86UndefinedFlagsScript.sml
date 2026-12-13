@@ -35,7 +35,16 @@
    OF, SF, PF and AF undefined. XADD, CMPXCHG, CMPS and SCAS set the flags
    as ADD and CMP do; CMPXCHG8B and CMPXCHG16B write ZF only (Intel SDM). *)
 Theory x86UndefinedFlags
-Ancestors x86Isa
+Ancestors x86Isa words
+
+Theorem x87_undefined_conditions:
+  (word_bit 8 (x87_cc u c1 x).fsw ⇔ u.CF) ∧
+  (word_bit 9 (x87_cc u c1 x).fsw ⇔ c1) ∧
+  (word_bit 10 (x87_cc u c1 x).fsw ⇔ u.PF) ∧
+  (word_bit 14 (x87_cc u c1 x).fsw ⇔ u.ZF)
+Proof
+  simp[x87_cc_def] >> blastLib.BBLAST_TAC
+QED
 
 Theorem logic_flags:
   op = OR ∨ op = AND ∨ op = XOR ∨ op = TEST ⇒
@@ -370,8 +379,8 @@ QED
    and PF after IMUL and one-operand MUL and IMUL; every flag after DIV and
    IDIV; OF, SF, PF and AF after TZCNT, LZCNT and the bit tests; CF, OF,
    SF, PF and AF after BSF and BSR; AF and PF after ANDN, BZHI, BLSR, BLSI
-   and BLSMSK; AF, SF and PF after BEXTR; none after any other
-   instruction. *)
+   and BLSMSK; AF, SF and PF after BEXTR. x87 condition codes draw
+   C0, C1, C2 and C3 from CF, OF, PF and ZF when undefined. *)
 Triviality shift_result_fst:
   ∀u u' f sz op a k. FST (shift_result u f sz op a k) = FST (shift_result u' f sz op a k)
 Proof
@@ -405,6 +414,19 @@ Theorem execute_undefined_flags:
    | Bzhi sz d a n => u.AF = u'.AF ∧ u.PF = u'.PF
    | Bls op sz d a => u.AF = u'.AF ∧ u.PF = u'.PF
    | Bextr sz d a c => u.AF = u'.AF ∧ u.SF = u'.SF ∧ u.PF = u'.PF
+   | X87Load80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Store80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87LoadStack _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87StoreStack _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Exchange _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Free _ _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87LoadCW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87StoreCW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87StoreSW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Control ctl =>
+       (ctl = X87Clear ∨ ctl = X87Nop ∨ ctl = X87IncTop ∨ ctl = X87DecTop ⇒
+        u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF) ∧
+       (ctl = X87Clear ∨ ctl = X87Nop ⇒ u.OF = u'.OF)
    | _ => T) ⇒
   execute_with ops cpu u i len s = execute_with ops cpu u' i len s
 Proof
@@ -462,8 +484,12 @@ Proof
       qmatch_goalsub_abbrev_tac `shift_result u fl sz' op' a' k'` >>
       `shift_result u fl sz' op' a' k' = shift_result u' fl sz' op' a' k'`
         by (irule shift_agrees >> gvs[shift_count_def, Abbr `k'`]) >>
-      simp[]) >>
-  simp[execute_with_def]
+      simp[])
+  >~ [`X87Control ctl`]
+  >- (Cases_on `ctl` >> rw[execute_with_def, x87_control_def] >>
+      gvs[x87_cc_def]) >>
+  simp[execute_with_def] >> strip_tac >>
+  simp[x87_stack_status_def, x87_push_def, x87_cc_def]
 QED
 
 (* DIV, IDIV, BSF, BSR, narrow SHL and SHR, and 16-bit SHLD and SHRD
@@ -540,14 +566,32 @@ Proof
   rw[FUN_EQ_THM, bextr_flags_def]
 QED
 
+Definition x87_uses_cc_stream_def:
+  x87_uses_cc_stream i ⇔
+    case i of
+      X87Load80 _ => T
+    | X87Store80 _ => T
+    | X87LoadStack _ => T
+    | X87StoreStack _ _ => T
+    | X87Exchange _ => T
+    | X87Free _ _ => T
+    | X87LoadCW _ => T
+    | X87StoreCW _ => T
+    | X87StoreSW _ => T
+    | X87Control ctl =>
+        ctl = X87Clear ∨ ctl = X87Nop ∨ ctl = X87IncTop ∨ ctl = X87DecTop
+    | _ => F
+End
+
 Theorem execute_ignores_undefined_cf:
+  ¬x87_uses_cc_stream i ∧
   (∀sg sz r. i ≠ Div sg sz r) ∧ (∀rv sz r src. i ≠ BitScan rv sz r src) ∧
   (∀op sz d cnt. i = Shift op sz d cnt ⇒ sz = S32 ∨ sz = S64) ∧
   (∀left d src cnt. i = ShiftDouble left S16 d src cnt ⇒
                     shift_count ops s S16 cnt ≤ 16) ⇒
   execute_with ops cpu (u with CF := x) i len s = execute_with ops cpu u i len s
 Proof
-  Cases_on `i` >> simp[]
+  Cases_on `i` >> simp[x87_uses_cc_stream_def]
   >~ [`Shift`]
   >- (rw[] >> simp[execute_with_def, shift_ignores_undefined_cf])
   >~ [`ShiftDouble`]
@@ -556,7 +600,9 @@ Proof
           shift_count_def, GSYM arithmeticTheory.NOT_LESS])
   >~ [`ShiftX`]
   >- (qspecl_then [`u with CF := x`, `u`] assume_tac shift_result_fst >>
-      asm_simp_tac (srw_ss()) [execute_with_def]) >>
+      asm_simp_tac (srw_ss()) [execute_with_def])
+  >~ [`X87Control ctl`]
+  >- (Cases_on `ctl` >> simp[execute_with_def, x87_control_def]) >>
   REWRITE_TAC[execute_with_def, string_step_def, binop_ignores_undefined_cf,
               imul_ignores_undefined_cf,
               mul_wide_ignores_undefined_cf,
@@ -566,6 +612,8 @@ Proof
 QED
 
 Theorem step_ignores_undefined_cf:
+  (∀i n. decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
+                   s s.rip) = Decoded i n ⇒ ¬x87_uses_cc_stream i) ∧
   (∀sg sz r n. decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
                          s s.rip) ≠ Decoded (Div sg sz r) n) ∧
   (∀rv sz r src n. decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip)
