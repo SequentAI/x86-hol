@@ -43,20 +43,23 @@ _Static_assert(offsetof(struct fx_image, st) == 32 && offsetof(struct fx_image, 
 static const struct fx_image reset_image = {.fcw = 0x037f, .mxcsr = 0x1f80};
 
 static struct fx_image seed_image(int pending) {
-  static const struct binary80 registers[8] = {
-    {UINT64_C(0x8000000000000000), 0x3fff}, {0, 0},
-    {UINT64_C(0x8000000000000000), 0x7fff}, {UINT64_C(0x9000000000000000), 0x4001},
-    {UINT64_C(0xa000000000000000), 0x4002}, {UINT64_C(0xb000000000000000), 0x4003},
-    {UINT64_C(0xc000000000000000), 0x4004}, {UINT64_C(0x00000009fffffffd), 0xffff}
-  };
   struct fx_image seed = {
     .fcw = pending ? 0x037b : 0x037f,
     .fsw = pending ? 0x9884 : 0x1800,
     .ftw = 0x38,
     .fop = 0x345, .fip = UINT64_C(0x234556789abc), .fdp = UINT64_C(0x34566789abcd),
-    .mxcsr = 0x1f80
+    .mxcsr = 0x1f80,
+    .st = {
+      {.value = {UINT64_C(0x8000000000000000), 0x3fff}},
+      {.value = {0, 0}},
+      {.value = {UINT64_C(0x8000000000000000), 0x7fff}},
+      {.value = {UINT64_C(0x9000000000000000), 0x4001}},
+      {.value = {UINT64_C(0xa000000000000000), 0x4002}},
+      {.value = {UINT64_C(0xb000000000000000), 0x4003}},
+      {.value = {UINT64_C(0xc000000000000000), 0x4004}},
+      {.value = {UINT64_C(0x00000009fffffffd), 0xffff}}
+    }
   };
-  for (unsigned reg = 0; reg < 8; reg++) seed.st[reg].value = registers[reg];
   for (unsigned reg = 0; reg < 16; reg++)
     for (unsigned byte = 0; byte < 16; byte++)
       seed.xmm[reg][byte] = 16 * reg + byte;
@@ -78,8 +81,8 @@ static void print_binary80(struct binary80 value) {
   printf("%04x%016" PRIx64, value.sign_exp, value.significand);
 }
 
-static unsigned top(const struct fx_image *image) {
-  return image->fsw >> 11 & 7;
+static unsigned top(uint16_t fsw) {
+  return fsw >> 11 & 7;
 }
 
 static void mismatched_tags(const struct fx_image *seed) {
@@ -146,7 +149,7 @@ static int conversions(const struct fx_image *seed, int pending) {
     if (op == WAIT) wait_trap = trap;
     printf("%s pending=%d trap=%d", names[op], pending, trap);
     if (!trap) {
-      printf(" top=%u fcw=%04x fsw=%04x ftw=%02x xmm0=", top(&out), out.fcw, out.fsw, out.ftw);
+      printf(" top=%u fcw=%04x fsw=%04x ftw=%02x xmm0=", top(out.fsw), out.fcw, out.fsw, out.ftw);
       hex(out.xmm[0], sizeof out.xmm[0]);
     }
     putchar('\n');
@@ -211,16 +214,16 @@ static void legacy_images(const struct fx_image *seed, int narrow) {
   }
 #undef LEGACY
 
-  const size_t env_size = narrow ? 14 : 28;
-  const size_t state_size = narrow ? 94 : 108;
+  const size_t env_size = narrow ? 14 : sizeof env;
+  const size_t state_size = env_size + 8 * sizeof(struct binary80);
   printf("legacy operand-size=%u\n", narrow ? 16u : 32u);
   dump("fnstenv", env, env_size);
   printf("after fnstenv fcw=%04x fsw=%04x\n", cw_after_env, sw_after_env);
-  dump("fldenv then fxsave64", &fx_after_env, 32);
+  dump("fldenv then fxsave64", &fx_after_env, offsetof(struct fx_image, st));
   dump("fldenv then fnstenv", env_readback, env_size);
   dump("fnsave", state, state_size);
   printf("after fnsave fcw=%04x fsw=%04x ftw=%04x\n", after_save[0], after_save[2], after_save[4]);
-  dump("frstor then fxsave64", &fx_after_state, 160);
+  dump("frstor then fxsave64", &fx_after_state, offsetof(struct fx_image, xmm));
   dump("frstor then fnsave", state_readback, state_size);
 }
 
@@ -236,7 +239,7 @@ static void mmx_write(const struct fx_image *seed) {
     : [after] "+m"(after), [env] "=m"(env), [after_emms] "=m"(after_emms)
     : [seed] "m"(*seed), [value] "a"(value) : FX_CLOBBERS);
   printf("movq rax,mm0 value=%016" PRIx64 " top=%u ftw=%02x legacy_top=%u legacy_ftw=%04x\n",
-         value, top(&after), after.ftw, (unsigned)env[2] >> 11 & 7, env[4]);
+         value, top(after.fsw), after.ftw, top(env[2]), env[4]);
   dump("movq then fxsave64 registers", after.st, sizeof after.st);
   dump("movq then emms then fnsave", after_emms, sizeof after_emms);
 }
@@ -281,7 +284,7 @@ static void masked_pointers(const struct fx_image *seed, int exception) {
 #undef MASKED
 
   puts(name);
-  dump("masked fxsave64 baseline", &before, 32);
+  dump("masked fxsave64 baseline", &before, offsetof(struct fx_image, st));
   dump("masked fnstenv baseline", env_before, sizeof env_before);
   printf("masked fxsave64 fsw=%04x fop=%04x", after.fsw, after.fop);
   pointer_value("fip", after.fip, before.fip, ip, UINT64_C(0xa5a5a5a5a5a5a5a5));
@@ -329,7 +332,7 @@ static void compute(enum x87_op op, struct binary80 x, struct binary80 y) {
   }
   printf(" fsw=%04x ftw=%02x", out.fsw, out.ftw);
   for (unsigned i = 0; i < 2; i++) {
-    if (!(out.ftw >> ((top(&out) + i) & 7) & 1)) continue;
+    if (!(out.ftw >> ((top(out.fsw) + i) & 7) & 1)) continue;
     printf(" st%u=", i);
     print_binary80(out.st[i].value);
   }
