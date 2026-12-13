@@ -251,7 +251,7 @@ static void pointer_value(const char *name, uint64_t actual, uint64_t prior,
   else if (actual == unwritten) fputs("unwritten", stdout);
   else if (actual == prior) fputs("prior", stdout);
   else if (!actual) fputs("zero", stdout);
-  else fputs("other", stdout);
+  else printf("other:%016" PRIx64, actual);
 }
 
 static uint32_t legacy_pointer(const uint16_t words[2]) {
