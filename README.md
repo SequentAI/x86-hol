@@ -8,7 +8,7 @@ SIMD and cryptographic instructions, and rejects unsupported encodings.
 `x86Isa` defines instruction decoding and execution over a storage
 interface. Its state includes general-purpose and vector registers, the
 instruction pointer, six boolean status flags, the direction flag, MXCSR,
-FS and GS bases, and byte-addressed memory with read, write and execute
+FS and GS bases, x87 state, and byte-addressed memory with read, write and execute
 permissions.
 Each step takes its undefined
 flag values from an indexed stream. A REP string instruction does one
@@ -26,7 +26,18 @@ that can raise an SSE exception returns `Fault Unsupported` when any
 MXCSR exception mask is clear. RCP and RSQRT leave MXCSR and EFLAGS
 untouched.
 DPPS and DPPD also fault when a selected input or intermediate is NaN.
-The decoder rejects MMX-register forms.
+
+The x87 subset covers 80-bit loads and stores, stack register moves
+and exchanges, stack and control instructions, MMX MOVD/MOVQ, and EMMS.
+The eight physical 80-bit registers are shared with MMX. The model
+derives FSW bits 13:11 from TOP and draws undefined x87 condition
+codes from the step's flag stream. Waiting forms return
+`Fault Unsupported` for a pending unmasked x87 exception.
+`EMMS` resets TOP and empties all tags on success.
+`FNENI`, `FNDISI`, and `FNSETPM` leave x87 state unchanged on success.
+With an unmasked exception pending, hardware behavior varies by CPU.
+The model returns `Fault Unsupported` in that state, and the hardware
+probe records the observed CPU behavior.
 
 The AVX subset covers VEX-encoded SSE integer operations, vector moves,
 floating-point arithmetic, comparisons, conversions, rounding,
@@ -125,6 +136,7 @@ python3 tests/generate_exec.py --avx --check
 python3 tests/generate_exec.py --avx-fp --check
 python3 tests/generate_exec.py --f16c --check
 python3 tests/generate_exec.py --fma --check
+python3 tests/generate_exec.py --x87 --check
 ```
 
 Omit `--check` to regenerate the case and replay theories. `--fp` checks
@@ -140,7 +152,9 @@ and user-mode FSGSBASE.
 MXCSR and unmasked SIMD faults on the native CPU. The separate
 `--f16c` suite also checks both half-precision conversion instructions.
 `--fma` requires FMA3 and checks each form, fused rounding, special values
-and MXCSR.
+and MXCSR. `--x87` checks 80-bit physical registers, TOP, tags, the
+control word, defined status bits, and MXCSR preservation on native
+x86-64 Linux. Its cases include pending exceptions and masked stack faults.
 
 ## Coverage
 

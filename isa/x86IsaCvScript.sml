@@ -4,7 +4,7 @@ Theory x86IsaCv
 Ancestors x86Isa x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
 Libs cv_transLib wordsLib
 
-Type finite_state = ``:(word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
+Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
 
 Datatype:
   finite_cpu = CpuFault | CpuDeFacto
@@ -68,10 +68,18 @@ Definition finite_storage_def:
     put_reg := (λ(r:word4) (v:word64) f. insert_word r v f);
     get_xmm := (λf (r:word4). lookup_word (0w:word128) f r);
     put_xmm := (λ(r:word4) (v:word128) f. insert_word r v f);
+    get_st := (λf (r:word3). lookup_word (0w:word80) f r);
+    put_st := (λ(r:word3) (v:word80) f. insert_word r v f);
     get_byte := (λf (a:word64). lookup_word (0w:word8) f a);
     put_byte := (λ(a:word64) (v:word8) f. insert_word a v f);
     get_perm := (λf (a:word64). lookup_word no_access f a)
   |>
+End
+
+Definition abstract_x87_def:
+  abstract_x87 (x:word80 spt x87_state) : (word3 -> word80) x87_state =
+    <| st := lookup_word 0w x.st; top := x.top; fcw := x.fcw; fsw := x.fsw;
+       tags := x.tags; fip := x.fip; fdp := x.fdp; fop := x.fop |>
 End
 
 Definition abstract_state_def:
@@ -85,6 +93,7 @@ Definition abstract_state_def:
        flags := s.flags;
        df := s.df;
        mxcsr := s.mxcsr;
+       x87 := abstract_x87 s.x87;
        mem := lookup_word 0w s.mem;
        perms := lookup_word no_access s.perms |>
 End
@@ -468,6 +477,82 @@ Proof
   gvs[abstract_result_def, abstract_updates, abstract_reads, abstract_mxcsr, abstract_write_sized]
 QED
 
+Triviality abstract_state_x87:
+  (abstract_state s).x87 = abstract_x87 s.x87 ∧
+  (abstract_state s with x87 := abstract_x87 x) = abstract_state (s with x87 := x)
+Proof
+  simp[abstract_state_def]
+QED
+
+Triviality abstract_x87_ops:
+  x87_pending (abstract_x87 x) = x87_pending x ∧
+  x87_status_word (abstract_x87 x) = x87_status_word x ∧
+  x87_empty (abstract_x87 x) r = x87_empty x r ∧
+  (abstract_x87 x).top = x.top ∧
+  (abstract_x87 x).fcw = x.fcw ∧
+  (abstract_x87 x).fsw = x.fsw ∧
+  x87_read_phys functional_storage (abstract_x87 x) r = x87_read_phys finite_storage x r ∧
+  x87_write_phys functional_storage r v (abstract_x87 x) =
+    abstract_x87 (x87_write_phys finite_storage r v x) ∧
+  x87_stack_status u x87_fault x87_overflow (abstract_x87 x) =
+    abstract_x87 (x87_stack_status u x87_fault x87_overflow x) ∧
+  x87_cc u c1 (abstract_x87 x) = abstract_x87 (x87_cc u c1 x) ∧
+  x87_free r (abstract_x87 x) = abstract_x87 (x87_free r x) ∧
+  x87_pop (abstract_x87 x) = abstract_x87 (x87_pop x) ∧
+  x87_mmx (abstract_x87 x) = abstract_x87 (x87_mmx x) ∧
+  (abstract_x87 x with top := t) = abstract_x87 (x with top := t) ∧
+  (abstract_x87 x with fcw := c) = abstract_x87 (x with fcw := c) ∧
+  (abstract_x87 x with fsw := w) = abstract_x87 (x with fsw := w) ∧
+  (abstract_x87 x with tags := tags) = abstract_x87 (x with tags := tags)
+Proof
+  simp[abstract_x87_def, x87_pending_def, x87_status_word_def, x87_empty_def,
+       x87_read_phys_def, x87_write_phys_def, x87_cc_def, x87_stack_status_def,
+       x87_free_def, x87_pop_def, x87_mmx_def, functional_storage_def, finite_storage_def] >>
+  rw[]
+QED
+
+Triviality abstract_x87_control:
+  x87_control u op (abstract_x87 x) = OPTION_MAP abstract_x87 (x87_control u op x)
+Proof
+  Cases_on `op` >>
+  rw[x87_control_def, abstract_x87_def, x87_init_def, x87_pending_def, x87_cc_def] >>
+  simp[x87_state_component_equality]
+QED
+
+Triviality abstract_x87_push:
+  x87_push functional_storage u uf v len (abstract_state s) =
+    abstract_result (x87_push finite_storage u uf v len s)
+Proof
+  rw[x87_push_def, abstract_state_x87, abstract_x87_ops,
+     abstract_result_def, abstract_updates, abstract_reads]
+QED
+
+Triviality abstract_load80:
+  load80 functional_storage a (abstract_state s) = load80 finite_storage a s
+Proof
+  simp[load80_def, abstract_access_ok, abstract_read_bytes]
+QED
+
+Triviality abstract_store80:
+  store80 functional_storage a v (abstract_state s) =
+    abstract_result (store80 finite_storage a v s)
+Proof
+  rw[store80_def, abstract_access_ok, abstract_write_bytes, abstract_result_def]
+QED
+
+Triviality abstract_mmx:
+  mmx_write functional_storage r v (abstract_x87 x) =
+    abstract_x87 (mmx_write finite_storage r v x) ∧
+  mmx_read_q functional_storage (abstract_state s) len d = mmx_read_q finite_storage s len d ∧
+  mmx_write_q functional_storage len d v (abstract_state s) =
+    abstract_result (mmx_write_q finite_storage len d v s)
+Proof
+  Cases_on `d` >>
+  simp[mmx_write_def, mmx_read_q_def, mmx_write_q_def, abstract_state_x87,
+       abstract_x87_ops, abstract_address_of, abstract_load, abstract_store,
+       abstract_result_def]
+QED
+
 Triviality abstract_execute:
   execute_with functional_storage cpu u i len (abstract_state s) =
     abstract_result (execute_with finite_storage cpu u i len s)
@@ -479,6 +564,8 @@ Proof
   (ALL_TAC >-
    (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
+         abstract_state_x87, abstract_x87_ops, abstract_x87_control, abstract_x87_push,
+         abstract_load80, abstract_store80, abstract_mmx,
          abstract_execute_vfp, abstract_execute_vfp_convert, abstract_write_vfp, abstract_mxcsr,
          abstract_execute_vcvtph2ps, abstract_execute_vcvtps2ph,
          abstract_execute_vfma,
@@ -494,7 +581,7 @@ Proof
          Q.ISPEC `next_rip len` COND_RAND] >>
     rpt (BasicProvers.PURE_CASE_TAC >>
          simp[abstract_result_def, abstract_updates, abstract_reads, case_abstract_result,
-              abstract_write_vfp, abstract_mxcsr]) >>
+              abstract_write_vfp, abstract_mxcsr, abstract_x87_ops, abstract_state_x87]) >>
     rpt (pairarg_tac >> gvs[]) >>
     rw[pcmpstr_result_def, write_vex_vec_def, abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
        next_rip_def, abstract_reads, abstract_write_sized, abstract_push,
@@ -619,6 +706,38 @@ End
 
 Definition cv_store_def:
   cv_store n a v s = store finite_storage n a v s
+End
+
+Definition cv_load80_def:
+  cv_load80 a s = load80 finite_storage a s
+End
+
+Definition cv_store80_def:
+  cv_store80 a v s = store80 finite_storage a v s
+End
+
+Definition cv_x87_read_phys_def:
+  cv_x87_read_phys x r = x87_read_phys finite_storage x r
+End
+
+Definition cv_x87_write_phys_def:
+  cv_x87_write_phys r v x = x87_write_phys finite_storage r v x
+End
+
+Definition cv_x87_push_def:
+  cv_x87_push u uf v len s = x87_push finite_storage u uf v len s
+End
+
+Definition cv_mmx_write_def:
+  cv_mmx_write r v x = mmx_write finite_storage r v x
+End
+
+Definition cv_mmx_read_q_def:
+  cv_mmx_read_q s len d = mmx_read_q finite_storage s len d
+End
+
+Definition cv_mmx_write_q_def:
+  cv_mmx_write_q len d v s = mmx_write_q finite_storage len d v s
 End
 
 Definition cv_load128_def:
@@ -778,6 +897,8 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_zero_vec_regs_eq, cv_read_bytes_eq, cv_access_ok_eq, cv_fetchable_eq, cv_write_bytes_eq,
                cv_write_masked_bytes_eq,
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
+               cv_load80_def, cv_store80_def, cv_x87_read_phys_def, cv_x87_write_phys_def,
+               cv_x87_push_def, cv_mmx_read_q_def, cv_mmx_write_q_def, cv_mmx_write_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
                cv_write_operand_def, cv_write_sized_def, cv_push_def, cv_enter_frames_eq,
@@ -792,6 +913,8 @@ Triviality finite_storage_apply:
   finite_storage.put_reg r v f = insert_word r v f ∧
   finite_storage.get_xmm x g = lookup_word 0w x g ∧
   finite_storage.put_xmm g w x = insert_word g w x ∧
+  finite_storage.get_st st i = lookup_word 0w st i ∧
+  finite_storage.put_st i t st = insert_word i t st ∧
   finite_storage.get_byte m a = lookup_word 0w m a ∧
   finite_storage.put_byte a b m = insert_word a b m ∧
   finite_storage.get_perm p a = lookup_word no_access p a
@@ -919,6 +1042,14 @@ val () = app cv_auto_trans
   [fp_float_inf_def, fp_float_zero_def, fp_float_subnormal_def, fp_fma_arithmetic_def,
    fp_fma_lane_def, fma_signs_def, fma_scalar_signs_def, fma_operands_def,
    fp_fma_lanes_def, vfma_half_def];
+fun translate_x87 def =
+  cv_auto_trans (INST_TYPE (map (fn ty => ty |-> ``:word80 spt``)
+                           (type_vars_in_term (concl def))) def);
+
+val () = app translate_x87
+  [x87_init_def, x87_status_word_def, x87_pending_def, x87_cc_def, x87_empty_def,
+   x87_free_def, x87_pop_def, x87_indefinite_def, x87_stack_status_def,
+   x87_control_def, x87_mmx_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def, cv_write_masked_bytes_def];
 val () = app translate_specialised
@@ -935,9 +1066,40 @@ val () = app translate_specialised
 val () = translate_specialised
   (SIMP_RULE bool_ss [LET_THM, pairTheory.ELIM_UNCURRY] read_gather_def);
 val () = translate cv_enter_frames_def;
+Triviality x87_write_phys_constructor:
+  x87_write_phys ops r v x =
+    x87_state (ops.put_st r v x.st) x.top x.fcw x.fsw
+              (x.tags || (1w << w2n r)) x.fip x.fdp x.fop
+Proof
+  simp[x87_write_phys_def, x87_state_component_equality]
+QED
+
+Triviality cv_load80_eq:
+  cv_load80 a s =
+    if cv_access_ok Read 10 s a then
+      SOME ((w2w (le_word (cv_read_bytes 2 s (a + 8w))) << 64) ||
+            w2w (le_word (cv_read_bytes 8 s a)) : word80)
+    else NONE
+Proof
+  simp[cv_load80_def, load80_def, cv_access_ok_eq, cv_read_bytes_eq]
+QED
+
+Triviality cv_store80_eq:
+  cv_store80 a v s =
+    if cv_access_ok Write 10 s a then
+      Next (cv_write_bytes (le_bytes 8 (w2w v) ++ le_bytes 2 (w2w (v >>> 64))) a s)
+    else Fault Store
+Proof
+  simp[cv_store80_def, store80_def, cv_access_ok_eq, cv_write_bytes_eq]
+QED
+
+val () = app translate [cv_load80_eq, cv_store80_eq];
+
 val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,
    write_vfp_def, execute_vfp_def, execute_vfp_convert_def,
    execute_vcvtph2ps_def, write_vcvtps2ph_def, execute_vcvtps2ph_def,
    execute_vfma_def,
+   x87_read_phys_def, x87_write_phys_constructor,
+   x87_push_def, mmx_write_def, mmx_read_q_def, mmx_write_q_def,
    execute_with_def, step_with_def];

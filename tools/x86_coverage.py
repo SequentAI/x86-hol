@@ -16,7 +16,8 @@ Each iform is put in a tier by its XED ISA set and instruction class:
        ADX, MOVBE and CRC32, and the NOP, PAUSE and ENDBR64 hints
   2    128-bit SSE to SSE4.2, AES and PCLMULQDQ
   3    256-bit AVX, AVX2 and FMA; LOCK forms, fences, FS/GS base, SYSCALL
-  out  system and I/O, x87 and MMX, AVX-512, and everything newer
+  4    x87, MMX, FXSAVE and FXRSTOR
+  out  system and I/O, AVX-512, and everything newer
 
 Words with an FS or GS segment prefix or a LOCK prefix on a non-`*_LOCK`
 iform are reported in rows of their own and do not count towards their
@@ -33,7 +34,7 @@ Tier-2 and tier-3 forms the model leaves out are named by class in
 LEFT_OUT with the reason. The tool exits non-zero when a tier-2 or tier-3
 iform is neither covered nor left out, or is left out but covered.
 Tier 3 also requires the seven 64-bit-invalid LOCK forms in UNREACHABLE
-to remain unreached.
+to remain unreached. The report tracks tier-4 coverage as it grows.
 
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
@@ -86,6 +87,8 @@ TIER1_ISA_SETS = {"I86", "I186", "I386", "I486REAL", "LONGMODE", "CMOV", "CMPXCH
 TIER2_ISA_SETS = {"SSE", "SSE2", "SSE3", "SSSE3", "SSE4", "SSE42", "AES", "PCLMULQDQ",
                   "SSEMXCSR", "SSE_PREFETCH"}
 TIER3_ISA_SETS = {"AVX", "AVX2", "AVX2GATHER", "FMA", "F16C", "AVXAES", "RDWRFSGS"}
+TIER4_ISA_SETS = {"X87", "FCMOV", "FCOMI", "SSE3X87", "PENTIUMMMX", "SSSE3MMX",
+                  "SSE2MMX", "FXSAVE", "FXSAVE64"}
 
 # Classes placed by name, before the ISA set is consulted; CRC32 is tier 1 in
 # its SSE4.2 forms only (TIER1_FORMS).
@@ -122,11 +125,11 @@ SEGMENT_IFORMS = {"MOV_GPRv_SEG", "MOV_MEMw_SEG", "MOV_SEG_GPR16", "MOV_SEG_MEMw
                   "PUSH_CS", "PUSH_DS", "PUSH_ES", "PUSH_FS", "PUSH_GS", "PUSH_SS"}
 
 
-def tier_of(iform: str, iclass: str, isa_set: str, category: str) -> tuple[str, str]:
+def tier_of(iform: str, iclass: str, isa_set: str) -> tuple[str, str]:
     """The tier of an iform, and why it is outside tier 1 if a tier-1 set has
     it, or why the model leaves it out if it is in tier 2 or 3."""
-    if category == "MMX":
-        return "out", "MMX"
+    if isa_set in TIER4_ISA_SETS:
+        return "4", ""
     if (iclass, isa_set) in TIER1_FORMS:
         return "1", ""
     if iclass in CLASS_TIERS:
@@ -142,6 +145,8 @@ def tier_of(iform: str, iclass: str, isa_set: str, category: str) -> tuple[str, 
             return "out", EXCLUDED_CLASSES[iclass]
         return "1", ""
     if isa_set in TIER2_ISA_SETS:
+        if iform == "PMOVMSKB_GPR32_MMXq":
+            return "2", "MMX register operand"
         return "2", LEFT_OUT_CLASSES.get(iclass, "")
     if isa_set in TIER3_ISA_SETS:
         return "3", ""
@@ -187,12 +192,26 @@ STRING_OPS = ["MOVS", "CMPS", "STOS", "LODS", "SCAS"]
 KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble", "Adx",
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
          "PshiftImm", "AesRound", "VAesRound", "Pcmpd", "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan",
-         "Cmpxchg2", "FlagOp", "Loop", "VGather"}
+         "Cmpxchg2", "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free"}
 
 # Constructors keyed by a lane size where they have one.
-SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr"}
+SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr", "MmxLoad", "MmxStore"}
 
 HOL_FORMS: dict[str, set[str]] = {
+    "X87Load80": {"FLD"}, "X87LoadStack": {"FLD"}, "X87Store80": {"FSTP"},
+    "X87StoreStack X87Copy": {"FST"}, "X87StoreStack X87CopyPop": {"FSTP"},
+    "X87StoreStack X87CopyPopNoCheck": {"FSTPNCE"}, "X87Exchange": {"FXCH"},
+    "X87Free F": {"FFREE"}, "X87Free T": {"FFREEP"},
+    "X87Control X87IncTop": {"FINCSTP"}, "X87Control X87DecTop": {"FDECSTP"},
+    "X87Control X87Init": {"FNINIT"}, "X87Control X87Wait": {"FWAIT"},
+    "X87Control X87Nop": {"FNOP"}, "X87Control X87Clear": {"FNCLEX"},
+    "X87Control X87EnableInterrupts": {"FENI8087_NOP"},
+    "X87Control X87DisableInterrupts": {"FDISI8087_NOP"},
+    "X87Control X87SetProtectedMode": {"FSETPM287_NOP"},
+    "X87LoadCW": {"FLDCW"}, "X87StoreCW": {"FNSTCW"}, "X87StoreSW": {"FNSTSW"},
+    "MmxLoad S32": {"MOVD"}, "MmxLoad S64": {"MOVQ"},
+    "MmxStore S32": {"MOVD"}, "MmxStore S64": {"MOVQ"},
+    "MmxLoadQ": {"MOVQ"}, "MmxStoreQ": {"MOVQ"}, "Emms": {"EMMS"},
     "MovImm": {"MOV"}, "Mov": {"MOV", "MOVNTI"}, "Movx T": {"MOVSX", "MOVSXD"}, "Movx F": {"MOVZX"},
     "Cbw": {"CBW", "CWDE", "CDQE"}, "Cwd": {"CWD", "CDQ", "CQO"}, "Lea": {"LEA"},
     "Not": {"NOT"}, "Neg": {"NEG"}, "Inc": {"INC"}, "Dec": {"DEC"},
@@ -836,8 +855,8 @@ def main() -> None:
         iforms = {}
         for line in subprocess.run([str(probe), "iforms"], capture_output=True, text=True,
                                    check=True).stdout.splitlines():
-            name, iclass, isa_set, category = line.split()
-            iforms[name] = Iform(name, iclass, isa_set, *tier_of(name, iclass, isa_set, category))
+            name, iclass, isa_set, _category = line.split()
+            iforms[name] = Iform(name, iclass, isa_set, *tier_of(name, iclass, isa_set))
         sweep(probe, rng, iforms)
         rejected = rejected_words(probe, rng, args.rejected)
 
@@ -903,7 +922,7 @@ def main() -> None:
     print(f"{xed}: {reached} of {len(iforms)} iforms reached, "
           f"{len(words)} words decoded by HOL4 and llvm-objdump")
     tiers = {tier: Counter(r.state for r in report if r.tier == tier)
-             for tier in ("1", "2", "3", "out")}
+             for tier in ("1", "2", "3", "4", "out")}
     print(f"{'tier':6} {'iforms':>7}" + "".join(f" {s:>9}" for s in STATES))
     for tier, t in tiers.items():
         print(f"{tier:6} {sum(t.values()):7}" + "".join(f" {t[s]:9}" for s in STATES))
