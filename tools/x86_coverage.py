@@ -16,7 +16,8 @@ Each iform is put in a tier by its XED ISA set and instruction class:
        ADX, MOVBE and CRC32, and the NOP, PAUSE and ENDBR64 hints
   2    128-bit SSE to SSE4.2, AES and PCLMULQDQ
   3    256-bit AVX, AVX2 and FMA; LOCK forms, fences, FS/GS base, SYSCALL
-  out  system and I/O, x87 and MMX, AVX-512, and everything newer
+  4    x87, MMX, FXSAVE and FXRSTOR
+  out  system and I/O, AVX-512, and everything newer
 
 Words with an FS or GS segment prefix or a LOCK prefix on a non-`*_LOCK`
 iform are reported in rows of their own and do not count towards their
@@ -33,7 +34,7 @@ Tier-2 and tier-3 forms the model leaves out are named by class in
 LEFT_OUT with the reason. The tool exits non-zero when a tier-2 or tier-3
 iform is neither covered nor left out, or is left out but covered.
 Tier 3 also requires the seven 64-bit-invalid LOCK forms in UNREACHABLE
-to remain unreached.
+to remain unreached. The report tracks tier-4 coverage as it grows.
 
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
