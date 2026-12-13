@@ -600,14 +600,16 @@ Theorem execute_x87_undefined_conditions:
 Proof
   Cases_on `i` >> simp[execute_with_def]
   >~ [`x87_control u ctl`]
-  >- (Cases_on `ctl` >> rw[x87_control_def, x87_undefined_conditions])
+  >- (Cases_on `ctl` >> rw[x87_control_def] >>
+      simp[x86_machine_accfupds, x87_undefined_conditions])
   >~ [`write_operand`]
   >- (rename1 `write_operand _ _ _ _ dst _` >> Cases_on `dst` >>
       rw[write_operand_def, write_sized_def, write_reg_def, store_def,
-         next_rip_def, write_bytes_fields, x87_undefined_conditions]) >>
+         next_rip_def] >>
+      simp[write_bytes_fields, x86_machine_accfupds, x87_undefined_conditions]) >>
   (ALL_TAC >-
-   rw[AllCaseEqs(), store_def, next_rip_def, write_bytes_fields,
-      x87_pop_def, x87_free_def, x87_undefined_conditions])
+   (rw[AllCaseEqs(), store_def, next_rip_def, x87_pop_def, x87_free_def] >>
+    simp[write_bytes_fields, x86_machine_accfupds, x87_undefined_conditions]))
 QED
 
 Theorem execute_ignores_undefined_cf:
