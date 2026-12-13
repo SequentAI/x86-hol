@@ -424,9 +424,10 @@ Theorem execute_undefined_flags:
    | X87StoreCW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87StoreSW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Control ctl =>
-       (ctl = X87Clear ∨ ctl = X87Nop ∨ ctl = X87IncTop ∨ ctl = X87DecTop ⇒
+       (ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop ∨
+        ctl = X87IncTop ∨ ctl = X87DecTop ⇒
         u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF) ∧
-       (ctl = X87Clear ∨ ctl = X87Nop ⇒ u.OF = u'.OF)
+       (ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop ⇒ u.OF = u'.OF)
    | _ => T) ⇒
   execute_with ops cpu u i len s = execute_with ops cpu u' i len s
 Proof
@@ -579,9 +580,35 @@ Definition x87_uses_cc_stream_def:
     | X87StoreCW _ => T
     | X87StoreSW _ => T
     | X87Control ctl =>
-        ctl = X87Clear ∨ ctl = X87Nop ∨ ctl = X87IncTop ∨ ctl = X87DecTop
+        ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop ∨
+        ctl = X87IncTop ∨ ctl = X87DecTop
     | _ => F
 End
+
+Theorem execute_x87_undefined_conditions:
+  (case i of
+     X87Free _ _ => T
+   | X87LoadCW _ => T
+   | X87StoreCW _ => T
+   | X87StoreSW _ => T
+   | X87Control ctl => ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop
+   | _ => F) ∧ execute_with ops cpu u i len s = Next t ⇒
+  (word_bit 8 t.x87.fsw ⇔ u.CF) ∧
+  (word_bit 9 t.x87.fsw ⇔ u.OF) ∧
+  (word_bit 10 t.x87.fsw ⇔ u.PF) ∧
+  (word_bit 14 t.x87.fsw ⇔ u.ZF) ∧ t.flags = s.flags
+Proof
+  Cases_on `i` >> simp[execute_with_def]
+  >~ [`x87_control u ctl`]
+  >- (Cases_on `ctl` >> rw[x87_control_def, x87_undefined_conditions])
+  >~ [`write_operand`]
+  >- (rename1 `write_operand _ _ _ _ dst _` >> Cases_on `dst` >>
+      rw[write_operand_def, write_sized_def, write_reg_def, store_def,
+         next_rip_def, write_bytes_fields, x87_undefined_conditions]) >>
+  (ALL_TAC >-
+   rw[AllCaseEqs(), store_def, next_rip_def, write_bytes_fields,
+      x87_pop_def, x87_free_def, x87_undefined_conditions])
+QED
 
 Theorem execute_ignores_undefined_cf:
   ¬x87_uses_cc_stream i ∧

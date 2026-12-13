@@ -5160,7 +5160,7 @@ Definition x87_control_def:
   x87_control u X87EnableInterrupts x = SOME x ∧
   x87_control u X87DisableInterrupts x = SOME x ∧
   x87_control u X87SetProtectedMode x = SOME x ∧
-  x87_control u X87Wait x = (if x87_pending x then NONE else SOME x) ∧
+  x87_control u X87Wait x = (if x87_pending x then NONE else SOME (x87_cc u u.OF x)) ∧
   x87_control u X87Nop x = (if x87_pending x then NONE else SOME (x87_cc u u.OF x)) ∧
   x87_control u X87IncTop x =
     (if x87_pending x then NONE else SOME (x87_cc u F (x with top := x.top + 1w))) ∧
@@ -5689,8 +5689,10 @@ Definition execute_with_def:
        case load ops 2 (address_of ops s len a) s of
          NONE => Fault Load
        | SOME v =>
-           let x = x87_cc u u.OF (s.x87 with fcw := (w2w v && 0x1F3Fw) || 0x0040w) in
-             Next (s with <| x87 := x; rip := s.rip + n2w len |>)) ∧
+           let x = s.x87 with fcw := (w2w v && 0x1F3Fw) || 0x0040w;
+               fsw = (x.fsw && ¬0x8080w) || (if x87_pending x then 0x8080w else 0w)
+           in Next (s with <| x87 := x87_cc u u.OF (x with fsw := fsw);
+                              rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (X87StoreCW a) len s =
     next_rip len (store ops 2 (address_of ops s len a) (w2w s.x87.fcw)
                   (s with x87 := x87_cc u u.OF s.x87)) ∧

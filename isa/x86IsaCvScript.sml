@@ -490,6 +490,7 @@ Triviality abstract_x87_ops:
   x87_empty (abstract_x87 x) r = x87_empty x r ∧
   (abstract_x87 x).top = x.top ∧
   (abstract_x87 x).fcw = x.fcw ∧
+  (abstract_x87 x).fsw = x.fsw ∧
   x87_read_phys functional_storage (abstract_x87 x) r = x87_read_phys finite_storage x r ∧
   x87_write_phys functional_storage r v (abstract_x87 x) =
     abstract_x87 (x87_write_phys finite_storage r v x) ∧
@@ -501,6 +502,7 @@ Triviality abstract_x87_ops:
   x87_mmx (abstract_x87 x) = abstract_x87 (x87_mmx x) ∧
   (abstract_x87 x with top := t) = abstract_x87 (x with top := t) ∧
   (abstract_x87 x with fcw := c) = abstract_x87 (x with fcw := c) ∧
+  (abstract_x87 x with fsw := w) = abstract_x87 (x with fsw := w) ∧
   (abstract_x87 x with tags := tags) = abstract_x87 (x with tags := tags)
 Proof
   simp[abstract_x87_def, x87_pending_def, x87_status_word_def, x87_empty_def,

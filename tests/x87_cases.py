@@ -12,6 +12,8 @@ def x87_cases() -> list[ExecCase]:
     regs[RDI] = DATA_BASE
     physical = tuple(0x3FFF8000000000000000 + (r << 56) for r in range(8))
     start = X87State(physical, fsw=3 << 11, tags=1 << 3)
+    masked = replace(start, fsw=start.fsw | 0x0004)
+    pending = replace(masked, fcw=0x037B, fsw=masked.fsw | 0x8080)
     value = 0xC0009000000000000000
     data = value.to_bytes(10, "little")
     fld = bytes.fromhex("db2f")  # fld tbyte ptr [rdi]
@@ -25,5 +27,9 @@ def x87_cases() -> list[ExecCase]:
         ExecCase("FLD m80 then MOVQ and EMMS clear the tags", fld + movq + emms,
                  regs, 0, data=data, single=False, x87=start, x87_status_mask=0xBAFF),
         ExecCase("FWAIT takes a pending x87 exception", bytes.fromhex("9b"), regs, 0,
-                 expected_fault="x87", x87=replace(start, fcw=0x037B, fsw=start.fsw | 0x8084)),
+                 expected_fault="x87", x87=pending),
+        ExecCase("EMMS takes a pending x87 exception", emms, regs, 0,
+                 expected_fault="x87", x87=pending),
+        ExecCase("FLDCW unmasks a sticky x87 exception", bytes.fromhex("d92f"), regs, 0,
+                 data=pending.fcw.to_bytes(2, "little"), x87=masked, x87_status_mask=0xB8FF),
     ]
