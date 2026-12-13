@@ -151,8 +151,8 @@ MXCSR and unmasked SIMD faults on the native CPU. The separate
 `--f16c` suite also checks both half-precision conversion instructions.
 `--fma` requires FMA3 and checks each form, fused rounding, special values
 and MXCSR. `--x87` checks 80-bit physical registers, TOP, tags, the
-control word, defined status bits, and pending exceptions on native
-x86-64 Linux.
+control word, defined status bits, and MXCSR preservation on native
+x86-64 Linux. Its cases include pending exceptions and masked stack faults.
 
 ## Coverage
 

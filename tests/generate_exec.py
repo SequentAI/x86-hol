@@ -547,9 +547,14 @@ def x87_term(x87: X87State, mask: int) -> str:
 
 def render_x87(case: ExecCase, outcome: Outcome) -> list[str]:
     assert case.x87 is not None and outcome.x87 is not None
+    if outcome.mxcsr != case.mxcsr:
+        raise SystemExit(
+            f"{case.name}: expected MXCSR {case.mxcsr:#010x}, captured {outcome.mxcsr:#010x}"
+        )
     mask = case.x87_status_mask
     lines = [f"    ({x87_term(case.x87, 0xFFFF)},",
              f"     {x87_term(outcome.x87, mask)}, 0x{mask:04x}w, 0x{outcome.rip:x}w,",
+             f"     0x{case.mxcsr:08x}w,",
              *(" " + line for row in render_case(case, outcome) for line in row.splitlines())]
     lines[-1] += ")"
     return lines

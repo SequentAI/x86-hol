@@ -45,4 +45,10 @@ def x87_cases() -> list[ExecCase]:
                      expected_fault="x87", x87=pending),
             ExecCase(f"{name} preserves x87 state", code, regs, 0, x87=with_conditions),
         ])
+    cases.extend([
+        ExecCase("FLD m80 masks stack overflow", fld, regs, 0, data=data,
+                 x87=replace(start, tags=0xFF), x87_status_mask=0xBAFF, mxcsr=0x5F80),
+        ExecCase("FLD ST(1) masks stack underflow", bytes.fromhex("d9c1"), regs, 0,
+                 x87=start, x87_status_mask=0xBAFF, mxcsr=0x5F80),
+    ])
     return cases

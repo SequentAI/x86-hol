@@ -612,6 +612,45 @@ Proof
     simp[write_bytes_fields, x86_machine_accfupds, x87_undefined_conditions]))
 QED
 
+Triviality x87_stack_condition_bits:
+  (word_bit 8 (x87_stack_status u fault overflow x).fsw ⇔ u.CF) ∧
+  (word_bit 9 (x87_stack_status u fault overflow x).fsw ⇔ fault ∧ overflow) ∧
+  (word_bit 10 (x87_stack_status u fault overflow x).fsw ⇔ u.PF) ∧
+  (word_bit 14 (x87_stack_status u fault overflow x).fsw ⇔ u.ZF)
+Proof
+  rw[x87_stack_status_def, word_bit_or, x87_undefined_conditions] >>
+  CONV_TAC (DEPTH_CONV wordsLib.WORD_EVAL_CONV) >> simp[]
+QED
+
+Theorem execute_x87_stack_conditions:
+  (case i of
+     X87Load80 _ => T
+   | X87Store80 _ => T
+   | X87LoadStack _ => T
+   | X87StoreStack _ _ => T
+   | X87Exchange _ => T
+   | X87Control ctl => ctl = X87IncTop ∨ ctl = X87DecTop
+   | _ => F) ∧ execute_with ops cpu u i len s = Next t ⇒
+  (word_bit 8 t.x87.fsw ⇔ u.CF) ∧
+  (word_bit 9 t.x87.fsw ⇔
+   case i of
+     X87Load80 _ => ¬x87_empty s.x87 (s.x87.top - 1w)
+   | X87LoadStack r =>
+       ¬x87_empty s.x87 (s.x87.top + r) ∧ ¬x87_empty s.x87 (s.x87.top - 1w)
+   | _ => F) ∧
+  (word_bit 10 t.x87.fsw ⇔ u.PF) ∧
+  (word_bit 14 t.x87.fsw ⇔ u.ZF) ∧ t.flags = s.flags
+Proof
+  Cases_on `i` >> simp[execute_with_def]
+  >~ [`x87_control u ctl`]
+  >- (Cases_on `ctl` >> rw[x87_control_def] >>
+      simp[x86_machine_accfupds, x87_undefined_conditions]) >>
+  rw[AllCaseEqs(), x87_push_def, store80_def, next_rip_def] >>
+  simp[write_bytes_fields, x86_machine_accfupds, x87_write_phys_def,
+       x87_free_def, x87_pop_def, x87_stack_condition_bits] >>
+  metis_tac[]
+QED
+
 Theorem execute_ignores_undefined_cf:
   ¬x87_uses_cc_stream i ∧
   (∀sg sz r. i ≠ Div sg sz r) ∧ (∀rv sz r src. i ≠ BitScan rv sz r src) ∧
