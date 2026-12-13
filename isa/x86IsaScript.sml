@@ -61,6 +61,17 @@ Datatype:
   |>
 End
 
+Theorem x86_machine_size_MAP:
+  ∀f1 f2 f3 f4 f5 x.
+    x86_machine_size (λv. v) (λv. v) (λv. v) (λv. v) (λv. v)
+      (x86_machineMAP f1 f2 f3 f4 f5 x) =
+    x86_machine_size f1 f2 f3 f4 f5 x
+Proof
+  rpt gen_tac >> Cases_on `x` >>
+  simp[DB.fetch "-" "x86_machineMAP_thm", DB.fetch "-" "x86_machine_size_def",
+       DB.fetch "-" "x87_state_size_MAP"]
+QED
+
 (* Registers are numbered as in ModRM/REX: 0 RAX, 1 RCX, 2 RDX, 3 RBX,
    4 RSP, 5 RBP, 6 RSI, 7 RDI, 8..15 R8..R15; and 0..15 XMM0..XMM15, the
    REX bit giving the high half. *)
