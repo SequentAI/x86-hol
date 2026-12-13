@@ -11,7 +11,7 @@
    data is the DATA_SIZE bytes at DATA_BASE and stack the STACK_WINDOW bytes
    at the top of the stack page, where the case stopped. */
 #define _GNU_SOURCE
-#include <cpuid.h>
+#include "cpu_features.h"
 #include <setjmp.h>
 #include <signal.h>
 #include <stddef.h>
@@ -19,7 +19,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <ucontext.h>
 
@@ -202,26 +201,15 @@ static void load_page(uintptr_t base, const uint8_t *bytes, int prot) {
 
 /* XCR0 says whether the OS saves XMM and YMM state; HWCAP2 whether the
    kernel enabled CR4.FSGSBASE for user code. */
-static uint32_t print_features(void) {
-  unsigned brand[12], a, b, c, d, b7, c7;
-  for (unsigned i = 0; i < 3; i++)
-    __cpuid(0x80000002 + i, brand[4 * i], brand[4 * i + 1], brand[4 * i + 2], brand[4 * i + 3]);
-  fprintf(stderr, "CPU model %.48s\n", (char *)brand);
-  __cpuid(1, a, b, c, d);
-  __cpuid_count(7, 0, a, b7, c7, d);
-  unsigned xcr0 = 0;
-  if (c >> 27 & 1) __asm__("xgetbv" : "=a"(xcr0) : "c"(0) : "edx");
-  unsigned long fsgsbase = getauxval(AT_HWCAP2) >> 1 & 1;
-  fprintf(stderr, "CPU features avx %u avx2 %u fma %u f16c %u aes %u vaes %u fsgsbase %u "
-          "xcr0 %x hwcap2_fsgsbase %lu\n", c >> 28 & 1, b7 >> 5 & 1, c >> 12 & 1, c >> 29 & 1,
-          c >> 25 & 1, c7 >> 9 & 1, b7 & 1, xcr0, fsgsbase);
-  if (!(c >> 28 & 1) || (xcr0 & 6) != 6 || !fsgsbase) return 0;
-  const uint32_t features = AVX | ((b7 >> 5 & 1) ? AVX2 : 0) |
-                           ((c >> 25 & 1) ? AES : 0) | ((c >> 1 & 1) ? PCLMUL : 0) |
-                           ((c >> 29 & 1) ? F16C : 0) |
-                           ((c >> 12 & 1) ? FMA : 0);
-  __cpuid_count(0xD, 2, a, ymmh_offset, c, d);
-  return features;
+static uint32_t available_features(void) {
+  const struct cpu_features cpu = report_cpu_features(stderr);
+  const unsigned c = cpu.leaf1_ecx, b7 = cpu.leaf7_ebx;
+  if (!(c >> 28 & 1) || (cpu.xcr0 & 6) != 6 || !cpu.fsgsbase) return 0;
+  unsigned a, d, unused;
+  __cpuid_count(0xD, 2, a, ymmh_offset, unused, d);
+  return AVX | ((b7 >> 5 & 1) ? AVX2 : 0) |
+         ((c >> 25 & 1) ? AES : 0) | ((c >> 1 & 1) ? PCLMUL : 0) |
+         ((c >> 29 & 1) ? F16C : 0) | ((c >> 12 & 1) ? FMA : 0);
 }
 
 static void print_vectors(const struct _libc_xmmreg regs[16]) {
@@ -232,10 +220,7 @@ static void print_vectors(const struct _libc_xmmreg regs[16]) {
 }
 
 int main(void) {
-  unsigned eax, ebx, ecx, edx;
-  __cpuid(0, eax, ebx, ecx, edx);
-  fprintf(stderr, "CPU vendor %.4s%.4s%.4s\n", (char *)&ebx, (char *)&edx, (char *)&ecx);
-  const uint32_t available = print_features();
+  const uint32_t available = available_features();
   /* A line per case, so a run that stalls shows the case it stalled on. */
   setvbuf(stdout, NULL, _IOLBF, 0);
   /* Each page is followed by an inaccessible one, as in the model's test
