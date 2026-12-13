@@ -2,7 +2,7 @@ Theory x86ExecRegression
 Ancestors x86TestHarness
 Libs cv_transLib wordsLib
 
-(* Fail-closed cases hardware can't show with the harness's fixed pages. *)
+(* Model-only checks for fail-closed behavior. *)
 Definition place_def:
   place address bytes (s:finite_state) = s with mem := put_many address bytes s.mem
 End
@@ -139,6 +139,16 @@ val () = check_fault "a32_rep_stos_zero_count_with_upper_rdi_is_unsupported"
   ``test_state [0x67w; 0xF3w; 0xAAw]
       (0x100100w, REPLICATE 7 0w ++ 0x100200000w::REPLICATE 8 0w, REPLICATE 16 0w, 0w, [], 0w,
        perm T T F, perm T T F)`` ``Unsupported``;
+
+(* CPUs differ on whether these obsolete controls check pending exceptions. *)
+val pending_x87 = ``^start with x87 :=
+  (x87_init (LN:word80 spt) with <| fcw := 0x037Bw; fsw := 0x8084w; top := 3w |>)``;
+
+val () = List.app (fn (name, opcode) =>
+    check_fault name ``place 0x100100 [0xDBw; ^opcode] ^pending_x87`` ``Unsupported``)
+  [("fneni_pending_is_unsupported", ``0xE0w:word8``),
+   ("fndisi_pending_is_unsupported", ``0xE1w:word8``),
+   ("fnsetpm_pending_is_unsupported", ``0xE4w:word8``)];
 
 (* rep stosb with RCX 3: one step stores one byte, counts RCX down and
    advances RDI, leaving RIP on the instruction until RCX reaches 0. *)

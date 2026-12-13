@@ -39,12 +39,8 @@ def x87_cases() -> list[ExecCase]:
                  x87=with_conditions, x87_status_mask=0xB8FF),
     ]
     for name, opcode in (("FNENI", 0xE0), ("FNDISI", 0xE1), ("FNSETPM", 0xE4)):
-        code = bytes((0xDB, opcode))
-        cases.extend([
-            ExecCase(f"{name} takes a pending x87 exception", code, regs, 0,
-                     expected_fault="x87", x87=pending),
-            ExecCase(f"{name} preserves x87 state", code, regs, 0, x87=with_conditions),
-        ])
+        cases.append(ExecCase(f"{name} preserves x87 state", bytes((0xDB, opcode)),
+                              regs, 0, x87=with_conditions))
     cases.extend([
         ExecCase("FLD m80 masks stack overflow", fld, regs, 0, data=data,
                  x87=replace(start, tags=0xFF), x87_status_mask=0xBAFF, mxcsr=0x5F80),
