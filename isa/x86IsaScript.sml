@@ -5158,9 +5158,9 @@ End
 Definition x87_control_def:
   x87_control u X87Init x = SOME (x87_init x.st) ∧
   x87_control u X87Clear x = SOME (x87_cc u u.OF (x with fsw := x.fsw && 0x7F00w)) ∧
-  x87_control u X87EnableInterrupts x = SOME x ∧
-  x87_control u X87DisableInterrupts x = SOME x ∧
-  x87_control u X87SetProtectedMode x = SOME x ∧
+  x87_control u X87EnableInterrupts x = (if x87_pending x then NONE else SOME x) ∧
+  x87_control u X87DisableInterrupts x = (if x87_pending x then NONE else SOME x) ∧
+  x87_control u X87SetProtectedMode x = (if x87_pending x then NONE else SOME x) ∧
   x87_control u X87Wait x = (if x87_pending x then NONE else SOME (x87_cc u u.OF x)) ∧
   x87_control u X87Nop x = (if x87_pending x then NONE else SOME (x87_cc u u.OF x)) ∧
   x87_control u X87IncTop x =
@@ -5721,7 +5721,7 @@ Definition execute_with_def:
        next_rip len (mmx_write_q ops len d (w2w (x87_read_phys ops s.x87 r)) s)) ∧
   execute_with ops cpu u Emms len s =
     (if x87_pending s.x87 then Fault Unsupported
-     else Next (s with <| x87 := s.x87 with tags := 0w;
+     else Next (s with <| x87 := s.x87 with <| top := 0w; tags := 0w |>;
                           rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (Ldmxcsr a) len s =
     (case load ops 4 (address_of ops s len a) s of

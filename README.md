@@ -33,6 +33,9 @@ The eight physical 80-bit registers are shared with MMX. The model
 derives FSW bits 13:11 from TOP and draws undefined x87 condition
 codes from the step's flag stream. Waiting forms return
 `Fault Unsupported` for a pending unmasked x87 exception.
+`EMMS` resets TOP and empties all tags on success. The obsolete
+`FNENI`, `FNDISI`, and `FNSETPM` forms check for pending exceptions
+and leave x87 state unchanged on success.
 
 The AVX subset covers VEX-encoded SSE integer operations, vector moves,
 floating-point arithmetic, comparisons, conversions, rounding,
