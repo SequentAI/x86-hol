@@ -235,31 +235,43 @@ static void mmx_write(const struct fx_image *seed) {
     "emms\n\tfnsave %[after_emms]\n\tfninit"
     : [after] "+m"(after), [env] "=m"(env), [after_emms] "=m"(after_emms)
     : [seed] "m"(*seed), [value] "a"(value) : FX_CLOBBERS);
-  printf("movq rax,mm0 value=%016" PRIx64 " top=%u ftw=%02x legacy_ftw=%04x\n",
-         value, top(&after), after.ftw, env[4]);
+  printf("movq rax,mm0 value=%016" PRIx64 " top=%u ftw=%02x legacy_top=%u legacy_ftw=%04x\n",
+         value, top(&after), after.ftw, (unsigned)env[2] >> 11 & 7, env[4]);
   dump("movq then fxsave64 registers", after.st, sizeof after.st);
   dump("movq then emms then fnsave", after_emms, sizeof after_emms);
 }
 
-static void pointer_value(const char *name, uint64_t actual, uint64_t prior, uintptr_t address) {
+static void pointer_value(const char *name, uint64_t actual, uint64_t prior,
+                          uintptr_t address, uint64_t unwritten) {
   printf(" %s=", name);
-  if (actual == address && address) fputs("address", stdout);
+  if (actual == address) fputs("address", stdout);
+  else if (actual == unwritten) fputs("unwritten", stdout);
   else if (actual == prior) fputs("prior", stdout);
   else if (!actual) fputs("zero", stdout);
   else fputs("other", stdout);
 }
 
+static uint32_t legacy_pointer(const uint16_t words[2]) {
+  return (uint32_t)words[0] | (uint32_t)words[1] << 16;
+}
+
 static void masked_pointers(const struct fx_image *seed, int exception) {
   const float operand = exception ? 0.0f : 1.0f;
+  const char *name = exception ? "fdivs zero" : "fadds one";
   uintptr_t ip;
-  struct fx_image image = {0};
-  uint16_t env[14];
+  struct fx_image before, after;
+  uint16_t env_before[14], env_after[14];
+  memset(&before, 0xa5, sizeof before);
+  memset(&after, 0xa5, sizeof after);
+  memset(env_before, 0xa5, sizeof env_before);
+  memset(env_after, 0xa5, sizeof env_after);
 
 #define MASKED(op) \
   __asm__ volatile( \
-    "fxrstor64 %[seed]\n\tleaq 1f(%%rip), %[ip]\n\t1: " op " (%%rdi)\n\t" \
-    "fxsave64 %[image]\n\tfnstenv %[env]\n\tfninit" \
-    : [ip] "=&r"(ip), [image] "+m"(image), [env] "=m"(env) \
+    "fninit\n\tfxrstor64 %[seed]\n\tfxsave64 %[before]\n\tfnstenv %[env_before]\n\t" \
+    "leaq 1f(%%rip), %[ip]\n\t1: " op " (%%rdi)\n\tfxsave64 %[after]\n\tfnstenv %[env_after]\n\tfninit" \
+    : [ip] "=&r"(ip), [before] "+m"(before), [after] "+m"(after), \
+      [env_before] "+m"(env_before), [env_after] "+m"(env_after) \
     : [seed] "m"(*seed), "D"(&operand), "m"(operand) : FX_CLOBBERS)
   if (exception) {
     MASKED("fdivs");
@@ -267,16 +279,17 @@ static void masked_pointers(const struct fx_image *seed, int exception) {
     MASKED("fadds");
   }
 #undef MASKED
-  printf("%s masked fxsave64 fsw=%04x fop=%04x", exception ? "fdivs zero" : "fadds one",
-         image.fsw, image.fop);
-  pointer_value("fip", image.fip, seed->fip, ip);
-  pointer_value("fdp", image.fdp, seed->fdp, (uintptr_t)&operand);
-  printf("\n%s masked fnstenv fsw=%04x fop=%04x", exception ? "fdivs zero" : "fadds one",
-         env[2], (unsigned)env[9] & 0x07ff);
-  const uint32_t fip = (uint32_t)env[6] | (uint32_t)env[7] << 16;
-  const uint32_t fdp = (uint32_t)env[10] | (uint32_t)env[11] << 16;
-  pointer_value("fip", fip, (uint32_t)seed->fip, (uint32_t)ip);
-  pointer_value("fdp", fdp, (uint32_t)seed->fdp, (uint32_t)(uintptr_t)&operand);
+
+  puts(name);
+  dump("masked fxsave64 baseline", &before, 32);
+  dump("masked fnstenv baseline", env_before, sizeof env_before);
+  printf("masked fxsave64 fsw=%04x fop=%04x", after.fsw, after.fop);
+  pointer_value("fip", after.fip, before.fip, ip, UINT64_C(0xa5a5a5a5a5a5a5a5));
+  pointer_value("fdp", after.fdp, before.fdp, (uintptr_t)&operand, UINT64_C(0xa5a5a5a5a5a5a5a5));
+  printf("\nmasked fnstenv fsw=%04x fop=%04x", env_after[2], (unsigned)env_after[9] & 0x07ff);
+  pointer_value("fip", legacy_pointer(env_after + 6), legacy_pointer(env_before + 6), (uint32_t)ip, 0xa5a5a5a5);
+  pointer_value("fdp", legacy_pointer(env_after + 10), legacy_pointer(env_before + 10),
+                (uint32_t)(uintptr_t)&operand, 0xa5a5a5a5);
   putchar('\n');
 }
 

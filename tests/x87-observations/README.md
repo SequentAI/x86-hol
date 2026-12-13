@@ -20,5 +20,6 @@ pending-exception setup. Trap 16 is the x87 floating-point exception.
 FXSAVE buffers in the image probe start filled with `a5` so unwritten
 bytes are visible. The save/restore tests use synthetic pointer values.
 For live masked instructions, `address` means the instruction or
-operand address matched, and `prior` means the synthetic pointer
-matched. This keeps randomized addresses out of the records.
+operand address matched, and `prior` means the saved baseline
+matched. `unwritten` means the field kept its initial `a5` bytes. This keeps
+randomized addresses out of the records.
