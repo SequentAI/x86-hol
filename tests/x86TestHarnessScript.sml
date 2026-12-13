@@ -54,13 +54,13 @@ Definition test_state_def:
       (test_mem code data ret) (test_perms data_perm stack_perm) : finite_state
 End
 
-(* The fault that stopped the run, if any, and the last state reached:
-   at stop, or before the faulting step. *)
+(* The architectural fault, if any, and the last state at stop,
+   before the faulting step, or when fuel runs out. *)
 Definition run_to_def:
   run_to cpu stop fuel u (s:finite_state) =
     if s.rip = stop then (NONE, s)
     else case fuel of
-           0 => (SOME Unsupported, s)
+           0 => (NONE, s)
          | SUC n => case step_cv cpu u s of
                       Next t => run_to cpu stop n u t
                     | Fault k => (SOME k, s)
@@ -88,7 +88,7 @@ End
 
 Definition outcome_agrees_def:
   (outcome_agrees (Reached rip regs xmm flag_bits mask) (fault, t:finite_state) ⇔
-    fault = NONE ∧ read_regs 16 0 t.regs = regs ∧ read_xmms 16 0 t.xmm = xmm ∧
+    fault = NONE ∧ t.rip = rip ∧ read_regs 16 0 t.regs = regs ∧ read_xmms 16 0 t.xmm = xmm ∧
     flags_word t.flags t.df && mask = flag_bits) ∧
   (outcome_agrees (Faulted k) (fault, t) ⇔ fault = SOME k)
 End

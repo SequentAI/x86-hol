@@ -1152,8 +1152,9 @@ Definition decode_mmx_move_def:
             Decoded
               (if b = 0x6Ew then MmxLoad sz mm src
                else if b = 0x7Ew then MmxStore sz src mm
-               else if b = 0x6Fw then MmxLoadQ mm src
-               else MmxStoreQ src mm) (2 + n)
+               else
+                 let operand = case src of RmReg index => RmReg (index && 7w) | _ => src
+                 in if b = 0x6Fw then MmxLoadQ mm operand else MmxStoreQ operand mm) (2 + n)
       | other => unmatched other
 End
 
