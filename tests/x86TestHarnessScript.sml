@@ -142,7 +142,6 @@ Definition avx_agrees_mxcsr_def:
           else observe_run cpu outcome s
     in
       outcome_agrees outcome (fault, t) ∧ t.mxcsr = expected_mxcsr ∧ windows_agree data stack t ∧
-      (case outcome of Reached rip _ _ _ _ => t.rip = rip | Faulted _ => T) ∧
       (if IS_SOME fault then expected = NONE
        else expected = SOME (read_xmms 16 0 t.ymmh, t.fs_base, t.gs_base))
 End

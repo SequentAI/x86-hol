@@ -310,8 +310,9 @@ int main(void) {
     const uint32_t reset = 0x1f80;
     __asm__ volatile ("ldmxcsr %0" : : "m" (reset));
     uint64_t rip = (uint64_t)caught_context.gregs[REG_RIP];
+    uint64_t stop_rip = rip - (caught_signal == SIGTRAP);
     if (caught_signal == SIGTRAP) {
-      printf("reached %llx", (unsigned long long)(rip - 1));
+      printf("reached %llx", (unsigned long long)stop_rip);
       for (int i = 0; i < 16; i++)
         printf(" %llx", (unsigned long long)caught_context.gregs[order[i]]);
       printf(" %llx", (unsigned long long)(caught_context.gregs[REG_EFL] & OUTCOME_MASK));
@@ -343,7 +344,7 @@ int main(void) {
     print_bytes(DATA_BASE, test.observe_x87 ? X87_DATA_SIZE : DATA_SIZE);
     print_bytes(STACK_BASE + PAGE - STACK_WINDOW, STACK_WINDOW);
     if (test.observe_x87) {
-      printf(" x87-state %llx ", (unsigned long long)(rip - (caught_signal == SIGTRAP)));
+      printf(" x87-state %llx ", (unsigned long long)stop_rip);
       print_hex(caught_x87, sizeof caught_x87);
     }
     putchar('\n');

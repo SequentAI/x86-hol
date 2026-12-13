@@ -1789,17 +1789,12 @@ Definition decode_x87_reg_def:
         else if m = 0xE3w then SOME (X87Control X87Init)
         else if m = 0xE4w then SOME (X87Control X87SetProtectedMode)
         else NONE
-      else if op = 0xDDw then
-        if d = 0w then SOME (X87Free F r)
+      else if op = 0xDDw ∨ op = 0xDFw then
+        if d = 0w then SOME (X87Free (op = 0xDFw) r)
         else if d = 1w then SOME (X87Exchange r)
-        else if d = 2w then SOME (X87StoreStack X87Copy r)
-        else if d = 3w then SOME (X87StoreStack X87CopyPop r)
-        else NONE
-      else if op = 0xDFw then
-        if d = 0w then SOME (X87Free T r)
-        else if d = 1w then SOME (X87Exchange r)
+        else if d = 2w ∧ op = 0xDDw then SOME (X87StoreStack X87Copy r)
         else if d = 2w ∨ d = 3w then SOME (X87StoreStack X87CopyPop r)
-        else if m = 0xE0w then SOME (X87StoreSW (RmReg 0w))
+        else if op = 0xDFw ∧ m = 0xE0w then SOME (X87StoreSW (RmReg 0w))
         else NONE
       else NONE
 End

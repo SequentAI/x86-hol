@@ -140,6 +140,7 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
         binary = Path(temporary) / "native_harness"
         subprocess.run([cc, "-O1", "-fstack-protector-strong", "-o", str(binary), str(harness)], check=True)
         payload = bytearray()
+        default_x87 = frstor_image(X87State())
         for case in cases:
             code, data, stack = pages(case)
             payload += code + data + stack
@@ -152,7 +153,7 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
             payload += struct.pack("<II", case.mxcsr, features)
             payload += b"".join(x.to_bytes(16, "little") for x in avx.ymmh)
             payload += struct.pack("<QQ", avx.fs_base, avx.gs_base)
-            payload += frstor_image(case.x87 or X87State())
+            payload += frstor_image(case.x87) if case.x87 else default_x87
             payload += struct.pack("<I", case.x87 is not None)
         try:
             output = subprocess.run([str(binary)], input=bytes(payload), stdout=subprocess.PIPE,
@@ -511,12 +512,16 @@ def render_case(case: ExecCase, outcome: Outcome) -> list[str]:
             f"     {words(outcome.stack[STACK_WINDOW - case.stack_watch:], 2)})"]
 
 
-def render_fp(case: ExecCase, outcome: Outcome) -> list[str]:
-    outcome = check_approximation(case, outcome)
-    lines = [f"    (0x{case.mxcsr:x}w, 0x{outcome.mxcsr:x}w,",
+def render_wrapped_case(case: ExecCase, outcome: Outcome, *header: str) -> list[str]:
+    lines = [*header,
              *(" " + line for row in render_case(case, outcome) for line in row.splitlines())]
     lines[-1] += ")"
     return lines
+
+
+def render_fp(case: ExecCase, outcome: Outcome) -> list[str]:
+    outcome = check_approximation(case, outcome)
+    return render_wrapped_case(case, outcome, f"    (0x{case.mxcsr:x}w, 0x{outcome.mxcsr:x}w,")
 
 
 def avx_term(avx: AvxState) -> str:
@@ -526,10 +531,7 @@ def avx_term(avx: AvxState) -> str:
 def render_avx(case: ExecCase, outcome: Outcome) -> list[str]:
     assert case.avx is not None
     observed = "NONE" if outcome.avx is None else f"SOME {avx_term(outcome.avx)}"
-    lines = [f"    ({avx_term(case.avx)},", f"     {observed},",
-             *(" " + line for row in render_case(case, outcome) for line in row.splitlines())]
-    lines[-1] += ")"
-    return lines
+    return render_wrapped_case(case, outcome, f"    ({avx_term(case.avx)},", f"     {observed},")
 
 
 def render_avx_fp(case: ExecCase, outcome: Outcome) -> list[str]:
@@ -552,12 +554,12 @@ def render_x87(case: ExecCase, outcome: Outcome) -> list[str]:
             f"{case.name}: expected MXCSR {case.mxcsr:#010x}, captured {outcome.mxcsr:#010x}"
         )
     mask = case.x87_status_mask
-    lines = [f"    ({x87_term(case.x87, 0xFFFF)},",
-             f"     {x87_term(outcome.x87, mask)}, 0x{mask:04x}w, 0x{outcome.rip:x}w,",
-             f"     0x{case.mxcsr:08x}w,",
-             *(" " + line for row in render_case(case, outcome) for line in row.splitlines())]
-    lines[-1] += ")"
-    return lines
+    return render_wrapped_case(
+        case, outcome,
+        f"    ({x87_term(case.x87, 0xFFFF)},",
+        f"     {x87_term(outcome.x87, mask)}, 0x{mask:04x}w, 0x{outcome.rip:x}w,",
+        f"     0x{case.mxcsr:08x}w,",
+    )
 
 
 def check_approximation(case: ExecCase, outcome: Outcome) -> Outcome:
