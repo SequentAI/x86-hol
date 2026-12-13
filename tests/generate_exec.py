@@ -10,7 +10,8 @@ recorded only where the architecture defines them. Where a case stops, at
 an int3 or a fault, its data window and the watched bytes at the top of the
 stack page are recorded too. --fp records MXCSR and --avx checks AVX and gathers and records the YMM
 upper halves and segment bases. --avx-fp records both MXCSR and the
-extended vector state, as do --f16c and --fma. These suites use the native backend.
+extended vector state, as do --f16c and --fma. --x87 compares x87
+stack state after x87 and MMX instructions. These suites use the native backend.
 """
 import argparse
 import re
@@ -39,17 +40,20 @@ from cases import (
     AvxFeature,
     AvxState,
     ExecCase,
+    X87State,
     exec_cases,
 )
 from f16c_cases import f16c_cases
 from fma_cases import fma_cases
 from fp_cases import fp_cases
+from x87_cases import x87_cases
 
 PAGE = 4096
 TIMEOUT = 60  # seconds for all native cases; each takes microseconds
 PROT_BITS = {"r": 1, "w": 2, "x": 4}  # PROT_READ, PROT_WRITE, PROT_EXEC
 FAULTS = {"fetch": "Fetch", "load": "Load", "store": "Store", "divide": "Divide",
-          "alignment": "Alignment", "unsupported": "Unsupported", "simd": "Unsupported"}
+          "alignment": "Alignment", "unsupported": "Unsupported", "simd": "Unsupported",
+          "x87": "Unsupported"}
 
 
 @dataclass
@@ -63,6 +67,7 @@ class Outcome:
     flags: int = 0
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
+    x87: X87State | None = None
 
 
 # The VEX 0F38 forms whose SDM result the unicorn backend records, by
@@ -115,6 +120,20 @@ def pages(case: ExecCase) -> tuple[bytes, bytes, bytes]:
     return bytes(code), bytes(data), bytes(stack)
 
 
+def frstor_image(x87: X87State) -> bytes:
+    tags = sum(3 << (2 * r) for r in range(8) if not x87.tags & (1 << r))
+    regs = b"".join(x87.st[(x87.top + i) % 8].to_bytes(10, "little") for i in range(8))
+    return struct.pack("<7I", x87.fcw, x87.fsw, tags, 0, 0, 0, 0) + regs
+
+
+def fxsave_x87(image: bytes) -> X87State:
+    fcw, fsw, tags = struct.unpack_from("<HHB", image)
+    top = (fsw >> 11) & 7
+    registers = tuple(int.from_bytes(image[offset:offset + 10], "little")
+                      for offset in range(32, 160, 16))
+    return X87State(tuple(registers[(r - top) % 8] for r in range(8)), fcw, fsw, tags)
+
+
 def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
     harness = Path(__file__).resolve().parent / "native_harness.c"
     with tempfile.TemporaryDirectory(prefix="x86-native-") as temporary:
@@ -133,6 +152,8 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
             payload += struct.pack("<II", case.mxcsr, features)
             payload += b"".join(x.to_bytes(16, "little") for x in avx.ymmh)
             payload += struct.pack("<QQ", avx.fs_base, avx.gs_base)
+            payload += frstor_image(case.x87 or X87State())
+            payload += struct.pack("<I", case.x87 is not None)
         try:
             output = subprocess.run([str(binary)], input=bytes(payload), stdout=subprocess.PIPE,
                                     check=True, timeout=TIMEOUT).stdout.decode()
@@ -141,16 +162,23 @@ def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
             raise SystemExit(f"{stalled.name}: no int3 or fault within {TIMEOUT} s") from None
     outcomes = []
     for line in output.splitlines():
-        words = line.split()
+        result, separator, suffix = line.partition(" x87-state ")
+        x87 = None
+        fault_rip = 0
+        if separator:
+            rip_text, image = suffix.split()
+            x87 = fxsave_x87(bytes.fromhex(image))
+            fault_rip = int(rip_text, 16)
+        words = result.split()
         data, stack = bytes.fromhex(words[-2]), bytes.fromhex(words[-1])
         mxcsr = int(words[-3], 16)
         if words[0] == "fault":
-            outcomes.append(Outcome(words[1], data, stack, mxcsr=mxcsr))
+            outcomes.append(Outcome(words[1], data, stack, rip=fault_rip, mxcsr=mxcsr, x87=x87))
         else:
             values = [int(w, 16) for w in words[1:-3]]
             avx = AvxState(tuple(values[34:50]), values[50], values[51]) if len(values) > 34 else None
             outcomes.append(Outcome(None, data, stack, values[0], tuple(values[1:17]),
-                                    tuple(values[18:34]), values[17], mxcsr, avx))
+                                    tuple(values[18:34]), values[17], mxcsr, avx, x87))
     if len(outcomes) != len(cases):
         raise SystemExit(f"harness reported {len(outcomes)} outcomes for {len(cases)} cases")
     return outcomes
@@ -513,6 +541,20 @@ def render_avx_fp(case: ExecCase, outcome: Outcome) -> list[str]:
     return lines
 
 
+def x87_term(x87: X87State, mask: int) -> str:
+    return f"({words(x87.st, 20)}, 0x{x87.fcw:04x}w, 0x{x87.fsw & mask:04x}w, 0x{x87.tags:02x}w)"
+
+
+def render_x87(case: ExecCase, outcome: Outcome) -> list[str]:
+    assert case.x87 is not None and outcome.x87 is not None
+    mask = case.x87_status_mask
+    lines = [f"    ({x87_term(case.x87, 0xFFFF)},",
+             f"     {x87_term(outcome.x87, mask)}, 0x{mask:04x}w, 0x{outcome.rip:x}w,",
+             *(" " + line for row in render_case(case, outcome) for line in row.splitlines())]
+    lines[-1] += ")"
+    return lines
+
+
 def check_approximation(case: ExecCase, outcome: Outcome) -> Outcome:
     if not case.ymm0_approximations or outcome.fault:
         return outcome
@@ -642,12 +684,16 @@ def main() -> None:
     suites.add_argument("--avx-fp", action="store_true", help="generate native AVX floating-point cases")
     suites.add_argument("--f16c", action="store_true", help="generate native F16C cases")
     suites.add_argument("--fma", action="store_true", help="generate native FMA cases")
+    suites.add_argument("--x87", action="store_true", help="generate native x87 and MMX cases")
     parser.add_argument("--check", action="store_true",
                         help="fail if a committed case or replay theory differs")
     args = parser.parse_args()
-    if (args.fp or args.avx or args.avx_fp or args.f16c or args.fma) and args.backend != "native":
-        parser.error("--fp, --avx, --avx-fp, --f16c and --fma require the native backend")
-    if args.f16c:
+    if (args.fp or args.avx or args.avx_fp or args.f16c or args.fma or args.x87) and args.backend != "native":
+        parser.error("--fp, --avx, --avx-fp, --f16c, --fma and --x87 require the native backend")
+    if args.x87:
+        families = [_Family("X87", "x87_case", "x87_case", "x87_agrees",
+                            x87_cases(), render_x87)]
+    elif args.f16c:
         families = [_Family("F16c", "f16c_case", "avx_fp_case", "avx_fp_agrees",
                             f16c_cases(), render_avx_fp)]
     elif args.fma:
@@ -668,7 +714,7 @@ def main() -> None:
     cases = [case for family in families for case in family.cases]
     outcomes = (capture_native(cases, args.cc, avx=args.avx)
                 if args.backend == "native" else run_unicorn(cases))
-    check_outcomes(cases, outcomes, args.backend, check_all_faults=args.fma)
+    check_outcomes(cases, outcomes, args.backend, check_all_faults=args.fma or args.x87)
     if args.fma:
         check_scalar_fma_length_bit(cases, outcomes, args.cc)
     captured = iter(outcomes)

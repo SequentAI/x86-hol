@@ -513,11 +513,9 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("pcmpeqb mmx (0F 74 without 66)", "0f74c1"),
     ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
     ("pmovmskb with a memory operand (66 0F D7)", "660fd707"),
-    ("movq mm, r64 (REX.W 0F 6E without 66)", "480f6ec0"),
     ("pcmpgtd mmx without 66", "0f66c1"),
     ("pcmpeqd mmx without 66", "0f76c1"),
     ("palignr mmx (0F 3A 0F without 66)", "0f3a0fc104"),
-    ("movd mm, r32 (0F 6E without 66)", "0f6ec0"),
     ("pabsd mmx without 66", "0f381ec1"),
     ("phaddd mmx without 66", "0f3802c1"),
     ("pmuludq mmx without 66", "0ff4c1"),
@@ -547,6 +545,32 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
 # Extra LLVM decode cases, including conflicting legacy prefixes where
 # unicorn lets 66 win over F2 or F3.
 DECODED = {name: bytes.fromhex(h) for name, h in [
+    ("fld m80", "db2f"),
+    ("fstp m80", "db3f"),
+    ("fld st(1)", "d9c1"),
+    ("fst st(1)", "ddd1"),
+    ("fstp st(1)", "ddd9"),
+    ("fxch st(1)", "d9c9"),
+    ("fincstp", "d9f7"),
+    ("fdecstp", "d9f6"),
+    ("ffree st(1)", "ddc1"),
+    ("ffreep st(1)", "dfc1"),
+    ("fninit", "dbe3"),
+    ("fldcw m16", "d92f"),
+    ("fnstcw m16", "d93f"),
+    ("fnstsw m16", "dd3f"),
+    ("fnstsw ax", "dfe0"),
+    ("fnclex", "dbe2"),
+    ("fwait", "9b"),
+    ("fnop", "d9d0"),
+    ("movq mm, r64 (REX.W 0F 6E without 66)", "480f6ec0"),
+    ("movd mm, r32 (0F 6E without 66)", "0f6ec0"),
+    ("movq mm, mm (0F 6F)", "0f6fc1"),
+    ("movq mm, mm (0F 7F)", "0f7fc1"),
+    ("movq mm, m64", "0f6f07"),
+    ("movq m64, mm", "0f7f07"),
+    ("movd r32, mm", "0f7ec0"),
+    ("emms", "0f77"),
     ("vzeroupper (C4)", "c4e1f877"),
     ("vpextrq from xmm0 to rax", "c4e3f916c001"),
     ("roundps (66 0F 3A 08)", "660f3a08c104"),
@@ -710,6 +734,18 @@ class AvxState:
     gs_base: int = 0
 
 
+@dataclass(frozen=True)
+class X87State:
+    st: tuple[int, ...] = (0,) * 8  # physical order
+    fcw: int = 0x037F
+    fsw: int = 0  # includes TOP in the native image
+    tags: int = 0  # abridged occupancy in physical order
+
+    @property
+    def top(self) -> int:
+        return (self.fsw >> 11) & 7
+
+
 class AvxFeature(IntFlag):
     AVX = 1 << 0
     AVX2 = 1 << 1
@@ -752,6 +788,8 @@ class ExecCase:
     expected_fault: str | None = None  # native fault tag
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
+    x87: X87State | None = None
+    x87_status_mask: int = 0xFFFF
     avx_features: AvxFeature = AvxFeature(0)
     ymm0_approximations: tuple[LaneApproximation, ...] = ()
 

@@ -1,0 +1,29 @@
+from dataclasses import replace
+
+from cases import DATA_BASE, RAX, RDI, RSP, STACK_TOP, ExecCase, X87State
+
+__all__ = ["x87_cases"]
+
+
+def x87_cases() -> list[ExecCase]:
+    regs = [0] * 16
+    regs[RAX] = 0x0123456789ABCDEF
+    regs[RSP] = STACK_TOP
+    regs[RDI] = DATA_BASE
+    physical = tuple(0x3FFF8000000000000000 + (r << 56) for r in range(8))
+    start = X87State(physical, fsw=3 << 11, tags=1 << 3)
+    value = 0xC0009000000000000000
+    data = value.to_bytes(10, "little")
+    fld = bytes.fromhex("db2f")  # fld tbyte ptr [rdi]
+    movq = bytes.fromhex("480f6ef0")  # movq mm6, rax
+    emms = bytes.fromhex("0f77")
+    return [
+        ExecCase("FLD m80 pushes at nonzero TOP", fld, regs, 0, data=data,
+                 x87=start, x87_status_mask=0xBAFF),
+        ExecCase("FLD m80 then MOVQ aliases the physical register file", fld + movq,
+                 regs, 0, data=data, single=False, x87=start, x87_status_mask=0xBAFF),
+        ExecCase("FLD m80 then MOVQ and EMMS clear the tags", fld + movq + emms,
+                 regs, 0, data=data, single=False, x87=start, x87_status_mask=0xBAFF),
+        ExecCase("FWAIT takes a pending x87 exception", bytes.fromhex("9b"), regs, 0,
+                 expected_fault="x87", x87=replace(start, fcw=0x037B, fsw=start.fsw | 0x8084)),
+    ]

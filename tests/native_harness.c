@@ -9,7 +9,8 @@
      fault fetch|load|store|divide|simd|alignment|unsupported <mxcsr> <data> <stack>
    in hex, where rip is the int3's address, flags keeps CF PF AF ZF SF DF OF,
    data is the DATA_SIZE bytes at DATA_BASE and stack the STACK_WINDOW bytes
-   at the top of the stack page, where the case stopped. */
+   at the top of the stack page, where the case stopped. An x87 case
+   appends its stop address and the x87 portion of the signal frame. */
 #define _GNU_SOURCE
 #include "cpu_features.h"
 #include <setjmp.h>
@@ -29,6 +30,9 @@
 #define FLAG_MASK 0x8d5UL /* CF PF AF ZF SF OF: the flags a case sets */
 #define OUTCOME_MASK 0xcd5UL /* and DF: the flags an outcome records */
 #define DATA_SIZE 256
+#define X87_DATA_SIZE 512
+#define FRSTOR_SIZE 108
+#define FXSAVE_X87_SIZE 160
 #define STACK_WINDOW 128
 #define XSAVE_SW_BYTES 464
 #define XSAVE_HEADER 512
@@ -55,6 +59,8 @@ struct test_case {
   uint8_t ymmh[16][16];
   uint64_t fs_base;
   uint64_t gs_base;
+  uint8_t x87[FRSTOR_SIZE];
+  uint32_t observe_x87;
 };
 
 struct context {
@@ -66,13 +72,17 @@ struct context {
   uint32_t features;
   uint64_t fs_base;
   uint64_t gs_base;
+  uint8_t x87[FRSTOR_SIZE];
+  uint32_t observe_x87;
 };
 
 _Static_assert(offsetof(struct context, ymm) == 144 &&
                offsetof(struct context, mxcsr) == 656 &&
                offsetof(struct context, features) == 660 &&
                offsetof(struct context, fs_base) == 664 &&
-               offsetof(struct context, gs_base) == 672, "enter context layout");
+               offsetof(struct context, gs_base) == 672 &&
+               offsetof(struct context, x87) == 680 &&
+               offsetof(struct context, observe_x87) == 788, "enter context layout");
 
 void enter(struct context *context);
 void *jump_target;
@@ -81,6 +91,11 @@ __asm__(
     ".text\n"
     ".globl enter\n"
     "enter:\n"
+    "  fninit\n"
+    "  cmpl $0, 788(%rdi)\n"
+    "  je 0f\n"
+    "  frstor 680(%rdi)\n"
+    "0:\n"
     "  ldmxcsr 656(%rdi)\n"
     "  cmpl $0, 660(%rdi)\n"
     "  je 1f\n"
@@ -126,6 +141,7 @@ static mcontext_t caught_context;
    is gone after siglongjmp. */
 static struct _libc_xmmreg caught_xmm[16];
 static uint32_t caught_mxcsr;
+static uint8_t caught_x87[FXSAVE_X87_SIZE];
 static struct _libc_xmmreg caught_ymmh[16];
 static unsigned ymmh_offset;
 static int caught_ymmh_valid;
@@ -178,6 +194,7 @@ static void on_signal(int signal, siginfo_t *info, void *context, uint64_t fs, u
   caught_context = ((ucontext_t *)context)->uc_mcontext;
   memcpy(caught_xmm, caught_context.fpregs->_xmm, sizeof caught_xmm);
   caught_mxcsr = caught_context.fpregs->mxcsr;
+  memcpy(caught_x87, caught_context.fpregs, sizeof caught_x87);
   if (avx_active) capture_ymmh((const uint8_t *)caught_context.fpregs);
   siglongjmp(resume, 1);
 }
@@ -187,10 +204,14 @@ static void fail(const char *what) {
   exit(2);
 }
 
+static void print_hex(const uint8_t *bytes, size_t size) {
+  for (size_t i = 0; i < size; i++) printf("%02x", bytes[i]);
+}
+
 static void print_bytes(uintptr_t base, size_t size) {
   if (mprotect((void *)(base & ~(PAGE - 1)), PAGE, PROT_READ)) fail("mprotect");
   putchar(' ');
-  for (size_t i = 0; i < size; i++) printf("%02x", ((const uint8_t *)base)[i]);
+  print_hex((const uint8_t *)base, size);
 }
 
 static void load_page(uintptr_t base, const uint8_t *bytes, int prot) {
@@ -272,6 +293,8 @@ int main(void) {
     context.features = test.features;
     context.fs_base = test.fs_base;
     context.gs_base = test.gs_base;
+    memcpy(context.x87, test.x87, sizeof context.x87);
+    context.observe_x87 = test.observe_x87;
     if (sigsetjmp(resume, 1) == 0) {
       if ((test.features & AVX)) {
         __asm__ volatile ("rdfsbase %0; rdgsbase %1" : "=r"(harness_fs), "=r"(harness_gs));
@@ -308,6 +331,8 @@ int main(void) {
       printf("fault divide"); /* the divide error (#DE) of DIV and IDIV */
     } else if (caught_signal == SIGFPE && caught_context.gregs[REG_TRAPNO] == 19) {
       printf("fault simd"); /* an unmasked SIMD floating-point exception (#XM) */
+    } else if (caught_signal == SIGFPE && caught_context.gregs[REG_TRAPNO] == 16) {
+      printf("fault x87"); /* #MF */
     } else if (caught_signal == SIGILL && caught_context.gregs[REG_TRAPNO] == 6) {
       printf("fault unsupported"); /* invalid opcode (#UD) */
     } else {
@@ -315,8 +340,12 @@ int main(void) {
       return 1;
     }
     printf(" %x", caught_mxcsr);
-    print_bytes(DATA_BASE, DATA_SIZE);
+    print_bytes(DATA_BASE, test.observe_x87 ? X87_DATA_SIZE : DATA_SIZE);
     print_bytes(STACK_BASE + PAGE - STACK_WINDOW, STACK_WINDOW);
+    if (test.observe_x87) {
+      printf(" x87-state %llx ", (unsigned long long)(rip - (caught_signal == SIGTRAP)));
+      print_hex(caught_x87, sizeof caught_x87);
+    }
     putchar('\n');
   }
   return 0;

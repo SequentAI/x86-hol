@@ -50,7 +50,7 @@ End
 Definition test_state_def:
   test_state code ((entry, regs, xmm, flag_bits, data, ret, data_perm, stack_perm) : exec_input) =
     x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) LN 0w 0w entry
-      (word_flags flag_bits) F 0x1F80w
+      (word_flags flag_bits) F 0x1F80w (x87_init LN)
       (test_mem code data ret) (test_perms data_perm stack_perm) : finite_state
 End
 
@@ -160,3 +160,24 @@ Definition avx_fp_agrees_def:
 End
 
 val () = cv_auto_trans avx_fp_agrees_def;
+
+Definition st_snapshot_def:
+  st_snapshot 0 r st = [] : word80 list ∧
+  st_snapshot (SUC n) r st =
+    lookup_word 0w st (n2w r : word3) :: st_snapshot n (r + 1) st
+End
+
+Definition x87_agrees_def:
+  x87_agrees (((st, fcw, fsw, tags), (observed, cw, sw, tw), mask, rip,
+                code, input, outcome, data, stack) : x87_case) ⇔
+    let x = x87_init (put_many 0 st LN) with
+          <| fcw := fcw; fsw := fsw && 0xC7FFw; top := w2w (fsw >>> 11); tags := tags |>;
+        s = test_state code input with x87 := x;
+        (fault, t) = observe_run CpuFault outcome s
+    in
+      outcome_agrees outcome (fault,t) ∧ t.rip = rip ∧ t.x87.fcw = cw ∧
+      x87_status_word t.x87 && mask = sw ∧ t.x87.tags = tw ∧
+      st_snapshot 8 0 t.x87.st = observed ∧ windows_agree data stack t
+End
+
+val () = cv_auto_trans x87_agrees_def;
