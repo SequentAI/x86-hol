@@ -485,7 +485,7 @@ def mmx_move(d: Disassembled) -> str:
     return f"MmxStoreQ {mmx_operand(dst)} {mmx_reg(src)}"
 
 
-def mmx_instruction(d: Disassembled) -> str:
+def mmx_transfer(d: Disassembled) -> str:
     m, ops = d.mnemonic, d.operands
     if m in ("movd", "movq"):
         return mmx_move(d)
@@ -500,6 +500,13 @@ def mmx_instruction(d: Disassembled) -> str:
     if m in ("cvtps2pi", "cvttps2pi", "cvtpd2pi", "cvttpd2pi"):
         return (f"CvtXmm2Pi {flag('pd' in m)} {flag(m.startswith('cvtt'))} "
                 f"{mmx_reg(ops[1])} {vector_source(ops[0])}")
+    raise ValueError(f"unexpected MMX move or conversion {m} {ops}")
+
+
+def mmx_instruction(d: Disassembled) -> str:
+    m, ops = d.mnemonic, d.operands
+    if m.startswith(("mov", "cvt")):
+        return mmx_transfer(d)
     if m == "pinsrw":
         return f"MmxInsert {mmx_reg(ops[2])} {rm(ops[1])} 0x{number(ops[0]):x}w"
     if m == "pextrw":
