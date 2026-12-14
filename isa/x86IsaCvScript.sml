@@ -1118,6 +1118,9 @@ QED
 
 val () = app translate [cv_load80_eq, cv_store80_eq];
 
+(* The binary32 and binary64 ancestors both translate integer ABS. *)
+val () = cv_rep_delete "binary32Arith.cv_ABS_thm";
+
 val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,
    write_vfp_def, execute_vfp_def, execute_vfp_convert_def,
