@@ -23,3 +23,7 @@ Type fp_case = ``:word32 # word32 # exec_case``
 Type avx_state = ``:word128 list # word64 # word64``
 Type avx_case = ``:avx_state # avx_state option # exec_case``
 Type avx_fp_case = ``:word32 # word32 # avx_case``
+
+(* Physical registers, FCW, FSW including TOP, and the abridged tag word. *)
+Type x87_snapshot = ``:word80 list # word16 # word16 # word8``
+Type x87_case = ``:x87_snapshot # x87_snapshot # word16 # word64 # word32 # exec_case``

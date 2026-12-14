@@ -110,7 +110,7 @@ static void conversion_fault(int sig, siginfo_t *info, void *context) {
   siglongjmp(conversion_stop, (int)uc->uc_mcontext.gregs[REG_TRAPNO]);
 }
 
-enum conversion { PS_MEM, PS_REG, PD_MEM, PD_REG, WAIT };
+enum conversion { PS_MEM, PS_REG, PD_MEM, PD_REG, WAIT, FNENI, FNDISI, FNSETPM };
 
 static int convert(enum conversion op, const struct fx_image *seed, struct fx_image *out) {
   static const int32_t input[2] = {-3, 9};
@@ -126,6 +126,9 @@ static int convert(enum conversion op, const struct fx_image *seed, struct fx_im
     case PD_MEM: CONVERT("cvtpi2pd %[src], %%xmm0"); break;
     case PD_REG: CONVERT("cvtpi2pd %%mm2, %%xmm0"); break;
     case WAIT: CONVERT("fwait"); break;
+    case FNENI: CONVERT(".byte 0xdb, 0xe0"); break;
+    case FNDISI: CONVERT(".byte 0xdb, 0xe1"); break;
+    case FNSETPM: CONVERT(".byte 0xdb, 0xe4"); break;
   }
 #undef CONVERT
   return 0;
@@ -133,17 +136,19 @@ static int convert(enum conversion op, const struct fx_image *seed, struct fx_im
 
 static int conversions(const struct fx_image *seed, int pending) {
   static const char *const names[] = {
-    "cvtpi2ps mem", "cvtpi2ps mm2", "cvtpi2pd mem", "cvtpi2pd mm2", "fwait"
+    "cvtpi2ps mem", "cvtpi2ps mm2", "cvtpi2pd mem", "cvtpi2pd mm2", "fwait",
+    "fneni", "fndisi", "fnsetpm"
   };
-  struct sigaction previous, action = {.sa_sigaction = conversion_fault, .sa_flags = SA_SIGINFO};
+  struct sigaction previous_fpe, previous_ill;
+  struct sigaction action = {.sa_sigaction = conversion_fault, .sa_flags = SA_SIGINFO};
   sigemptyset(&action.sa_mask);
-  if (sigaction(SIGFPE, &action, &previous)) {
+  if (sigaction(SIGFPE, &action, &previous_fpe) || sigaction(SIGILL, &action, &previous_ill)) {
     perror("sigaction");
     exit(EXIT_FAILURE);
   }
 
   int wait_trap = 0;
-  for (enum conversion op = PS_MEM; op <= WAIT; op++) {
+  for (enum conversion op = PS_MEM; op <= FNSETPM; op++) {
     struct fx_image out = {0};
     const int trap = convert(op, seed, &out);
     if (op == WAIT) wait_trap = trap;
@@ -153,8 +158,9 @@ static int conversions(const struct fx_image *seed, int pending) {
       hex(out.xmm[0], sizeof out.xmm[0]);
     }
     putchar('\n');
+    if (trap == 6 && op <= WAIT) exit(EXIT_FAILURE);
   }
-  if (sigaction(SIGFPE, &previous, NULL)) {
+  if (sigaction(SIGFPE, &previous_fpe, NULL) || sigaction(SIGILL, &previous_ill, NULL)) {
     perror("sigaction");
     exit(EXIT_FAILURE);
   }

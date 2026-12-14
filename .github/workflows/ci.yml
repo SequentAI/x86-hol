@@ -88,3 +88,6 @@ jobs:
 
       - name: Check FMA execution and MXCSR on x86-64 hardware
         run: python3 tests/generate_exec.py --fma --check
+
+      - name: Check x87 and MMX execution and shared register state
+        run: python3 tests/generate_exec.py --x87 --check

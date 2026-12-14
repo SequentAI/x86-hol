@@ -442,8 +442,54 @@ def instruction(d: Disassembled) -> str:
     return legacy_instruction(d)
 
 
+X87_MEMORY = {
+    "fldt": "X87Load80", "fstpt": "X87Store80", "fldcw": "X87LoadCW", "fnstcw": "X87StoreCW",
+}
+X87_STACK = {
+    "fld": "X87LoadStack", "fst": "X87StoreStack X87Copy",
+    "fstp": "X87StoreStack X87CopyPop", "fxch": "X87Exchange",
+    "ffree": "X87Free F", "ffreep": "X87Free T",
+}
+X87_CONTROL = {
+    "fincstp": "X87IncTop", "fdecstp": "X87DecTop", "fninit": "X87Init",
+    "fnclex": "X87Clear", "wait": "X87Wait", "fnop": "X87Nop",
+}
+
+
+def mmx_operand(text: str) -> str:
+    if text.startswith("%mm"):
+        return f"(RmReg {text.removeprefix('%mm')}w)"
+    return rm(text)
+
+
+def mmx_move(d: Disassembled) -> str:
+    src, dst = d.operands
+    opcode = d.raw[prefix_length(d.raw) + 1]
+    width = "S32" if d.mnemonic == "movd" else "S64"
+    if opcode == 0x6E:
+        return f"MmxLoad {width} {dst.removeprefix('%mm')}w {rm(src)}"
+    if opcode == 0x7E:
+        return f"MmxStore {width} {rm(dst)} {src.removeprefix('%mm')}w"
+    if opcode == 0x6F:
+        return f"MmxLoadQ {dst.removeprefix('%mm')}w {mmx_operand(src)}"
+    return f"MmxStoreQ {mmx_operand(dst)} {src.removeprefix('%mm')}w"
+
+
 def legacy_instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic, d.operands
+    if m in X87_MEMORY:
+        return f"{X87_MEMORY[m]} {memory(ops[0])}"
+    if m in X87_STACK:
+        operand = ops[0].removeprefix("%st(").removesuffix(")") if ops else "1"
+        return f"{X87_STACK[m]} {operand}w"
+    if m in X87_CONTROL:
+        return f"X87Control {X87_CONTROL[m]}"
+    if m == "fnstsw":
+        return f"X87StoreSW {rm(ops[0])}"
+    if m == "emms":
+        return "Emms"
+    if m in ("movd", "movq") and any(o.startswith("%mm") for o in ops):
+        return mmx_move(d)
     # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
     # read as PREFETCHRST2 and PREFETCHIT0.
     if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0",
