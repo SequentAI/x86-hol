@@ -20,6 +20,8 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from difflib import unified_diff
+from itertools import islice
 from pathlib import Path
 
 from avx_cases import avx_cases, gather_cases
@@ -553,6 +555,16 @@ def render_x87(case: ExecCase, outcome: Outcome) -> list[str]:
         raise SystemExit(
             f"{case.name}: expected MXCSR {case.mxcsr:#010x}, captured {outcome.mxcsr:#010x}"
         )
+    if case.x87_fault_flag:
+        raised = outcome.x87.fsw & ~case.x87.fcw & 0x3F
+        if (outcome.fault != "x87" or case.code[-1] != 0x9B
+                or outcome.rip != case.entry + len(case.code) - 1 or raised != case.x87_fault_flag):
+            raise SystemExit(
+                f"{case.name}: expected #MF on FWAIT with flag {case.x87_fault_flag:#x}, "
+                f"captured {outcome.fault} at {outcome.rip:#x} with unmasked flags {raised:#x}"
+            )
+        # The model faults at the arithmetic instruction, before writing its result.
+        outcome = replace(outcome, x87=case.x87, rip=case.entry)
     mask = case.x87_status_mask
     return render_wrapped_case(
         case, outcome,
@@ -637,8 +649,13 @@ class _Family:
                 raise SystemExit(f"obsolete case or replay theories: {', '.join(path.name for path in obsolete)}")
             for name, source in sources.items():
                 path = directory / name
-                if not path.is_file() or path.read_bytes() != source.encode():
-                    raise SystemExit(f"{backend} cases or replay differ from {name}")
+                if not path.is_file():
+                    raise SystemExit(f"missing {backend} cases or replay file {name}")
+                committed = path.read_text()
+                if committed != source:
+                    diff = unified_diff(committed.splitlines(), source.splitlines(),
+                                        fromfile=name, tofile=backend, lineterm="")
+                    raise SystemExit("\n".join(islice(diff, 30)))
             print(f"{len(self.cases)} {self.name} execution cases match on {backend}")
             return
 

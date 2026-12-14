@@ -1,7 +1,7 @@
 (* An executable instance of x86Isa over sparse maps, translated for cv_eval,
    with a kernel-checked refinement of the function-valued step. *)
 Theory x86IsaCv
-Ancestors x86Isa x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
+Ancestors x86Isa binary80 x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
 Libs cv_transLib wordsLib
 
 Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
@@ -527,6 +527,19 @@ Proof
      abstract_result_def, abstract_updates, abstract_reads]
 QED
 
+Triviality abstract_x87_arith:
+  x87_arith_load functional_storage dbl addr (abstract_state s) =
+    x87_arith_load finite_storage dbl addr s ∧
+  x87_arith_write functional_storage u dst pop empty calc len (abstract_state s) =
+    abstract_result (x87_arith_write finite_storage u dst pop empty calc len s)
+Proof
+  conj_tac
+  >- simp[x87_arith_load_def, abstract_load] >>
+  PairCases_on `calc` >> Cases_on `empty` >> Cases_on `pop` >>
+  simp[x87_arith_write_def, abstract_state_x87, abstract_x87_ops, abstract_reads] >>
+  IF_CASES_TAC >> simp[abstract_result_def, abstract_updates]
+QED
+
 Triviality abstract_load80:
   load80 functional_storage a (abstract_state s) = load80 finite_storage a s
 Proof
@@ -564,7 +577,7 @@ Proof
   (ALL_TAC >-
    (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
-         abstract_state_x87, abstract_x87_ops, abstract_x87_control, abstract_x87_push,
+         abstract_state_x87, abstract_x87_ops, abstract_x87_control, abstract_x87_push, abstract_x87_arith,
          abstract_load80, abstract_store80, abstract_mmx,
          abstract_execute_vfp, abstract_execute_vfp_convert, abstract_write_vfp, abstract_mxcsr,
          abstract_execute_vcvtph2ps, abstract_execute_vcvtps2ph,
@@ -726,6 +739,15 @@ End
 
 Definition cv_x87_push_def:
   cv_x87_push u uf v len s = x87_push finite_storage u uf v len s
+End
+
+Definition cv_x87_arith_load_def:
+  cv_x87_arith_load dbl addr s = x87_arith_load finite_storage dbl addr s
+End
+
+Definition cv_x87_arith_write_def:
+  cv_x87_arith_write u dst pop empty calc len s =
+    x87_arith_write finite_storage u dst pop empty calc len s
 End
 
 Definition cv_mmx_write_def:
@@ -898,7 +920,8 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_write_masked_bytes_eq,
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
                cv_load80_def, cv_store80_def, cv_x87_read_phys_def, cv_x87_write_phys_def,
-               cv_x87_push_def, cv_mmx_read_q_def, cv_mmx_write_q_def, cv_mmx_write_def,
+               cv_x87_push_def, cv_x87_arith_load_def, cv_x87_arith_write_def,
+               cv_mmx_read_q_def, cv_mmx_write_q_def, cv_mmx_write_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
                cv_write_operand_def, cv_write_sized_def, cv_push_def, cv_enter_frames_eq,
@@ -1048,7 +1071,7 @@ fun translate_x87 def =
 
 val () = app translate_x87
   [x87_init_def, x87_status_word_def, x87_pending_def, x87_cc_def, x87_empty_def,
-   x87_free_def, x87_pop_def, x87_indefinite_def, x87_stack_status_def,
+   x87_free_def, x87_pop_def, x87_stack_status_def,
    x87_control_def, x87_mmx_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def, cv_write_masked_bytes_def];
@@ -1101,5 +1124,6 @@ val () = app translate_specialised
    execute_vcvtph2ps_def, write_vcvtps2ph_def, execute_vcvtps2ph_def,
    execute_vfma_def,
    x87_read_phys_def, x87_write_phys_constructor,
-   x87_push_def, mmx_write_def, mmx_read_q_def, mmx_write_q_def,
+   x87_push_def, x87_arith_load_def, x87_arith_write_def,
+   mmx_write_def, mmx_read_q_def, mmx_write_q_def,
    execute_with_def, step_with_def];

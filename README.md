@@ -27,8 +27,12 @@ MXCSR exception mask is clear. RCP and RSQRT leave MXCSR and EFLAGS
 untouched.
 DPPS and DPPD also fault when a selected input or intermediate is NaN.
 
-The x87 subset covers 80-bit loads and stores, stack register moves
-and exchanges, stack and control instructions, MMX MOVD/MOVQ, and EMMS.
+The x87 subset covers 80-bit loads and stores, stack and control
+instructions, MMX MOVD/MOVQ, and EMMS. FADD, FSUB, FSUBR, FMUL, FDIV, and
+FDIVR cover stack operands and binary32 and binary64 memory operands.
+These operations and FSQRT use the precision and rounding controls in
+FCW. Arithmetic records masked exceptions in FSW and returns
+`Fault Unsupported` for an exception whose mask is clear.
 The eight physical 80-bit registers are shared with MMX. The model
 derives FSW bits 13:11 from TOP and draws undefined x87 condition
 codes from the step's flag stream. Waiting forms return
@@ -154,7 +158,11 @@ MXCSR and unmasked SIMD faults on the native CPU. The separate
 `--fma` requires FMA3 and checks each form, fused rounding, special values
 and MXCSR. `--x87` checks 80-bit physical registers, TOP, tags, the
 control word, defined status bits, and MXCSR preservation on native
-x86-64 Linux. Its cases include pending exceptions and masked stack faults.
+x86-64 Linux. It exercises every arithmetic form, precision and rounding
+control, pending exceptions, and masked stack faults. For an unmasked
+arithmetic exception it checks that native FWAIT traps with the
+corresponding flag set, then replays the model's fault at the arithmetic
+instruction.
 
 ## Coverage
 

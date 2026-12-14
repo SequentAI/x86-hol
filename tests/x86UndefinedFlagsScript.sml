@@ -388,6 +388,14 @@ Proof
   COND_CASES_TAC >> REWRITE_TAC [pairTheory.FST]
 QED
 
+Triviality x87_arith_ignores_defined_cc:
+  u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF ⇒
+  x87_arith_write ops u dst pop empty calc len s =
+  x87_arith_write ops u' dst pop empty calc len s
+Proof
+  PairCases_on `calc` >> rw[x87_arith_write_def, x87_cc_def]
+QED
+
 Theorem execute_undefined_flags:
   (case i of
      Binop op sz d r => op = ADD ∨ op = ADC ∨ op = SUB ∨ op = SBB ∨ op = CMP ∨ u.AF = u'.AF
@@ -414,6 +422,9 @@ Theorem execute_undefined_flags:
    | Bzhi sz d a n => u.AF = u'.AF ∧ u.PF = u'.PF
    | Bls op sz d a => u.AF = u'.AF ∧ u.PF = u'.PF
    | Bextr sz d a c => u.AF = u'.AF ∧ u.SF = u'.SF ∧ u.PF = u'.PF
+   | X87Arith _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87ArithMem _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Sqrt => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Load80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Store80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87LoadStack _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
@@ -490,7 +501,8 @@ Proof
   >- (Cases_on `ctl` >> rw[execute_with_def, x87_control_def] >>
       gvs[x87_cc_def]) >>
   simp[execute_with_def] >> strip_tac >>
-  simp[x87_stack_status_def, x87_push_def, x87_cc_def]
+  simp[x87_stack_status_def, x87_push_def, x87_cc_def, x87_arith_ignores_defined_cc] >>
+  rpt (BasicProvers.PURE_CASE_TAC >> simp[x87_arith_ignores_defined_cc])
 QED
 
 (* DIV, IDIV, BSF, BSR, narrow SHL and SHR, and 16-bit SHLD and SHRD
@@ -570,7 +582,10 @@ QED
 Definition x87_uses_cc_stream_def:
   x87_uses_cc_stream i ⇔
     case i of
-      X87Load80 _ => T
+      X87Arith _ _ _ => T
+    | X87ArithMem _ _ _ => T
+    | X87Sqrt => T
+    | X87Load80 _ => T
     | X87Store80 _ => T
     | X87LoadStack _ => T
     | X87StoreStack _ _ => T
@@ -649,6 +664,32 @@ Proof
   simp[write_bytes_fields, x86_machine_accfupds, x87_write_phys_def,
        x87_free_def, x87_pop_def, x87_stack_condition_bits] >>
   metis_tac[]
+QED
+
+Triviality x87_arith_condition_bits:
+  x87_arith_write ops u dst pop empty calc len s = Next t ⇒
+  (word_bit 8 t.x87.fsw ⇔ u.CF) ∧ (word_bit 9 t.x87.fsw ⇔ ¬empty ∧ SND (SND calc)) ∧
+  (word_bit 10 t.x87.fsw ⇔ u.PF) ∧ (word_bit 14 t.x87.fsw ⇔ u.ZF) ∧
+  t.flags = s.flags
+Proof
+  PairCases_on `calc` >> Cases_on `pop` >> Cases_on `empty` >>
+  rw[x87_arith_write_def, x87_write_phys_def, x87_pop_def, x87_free_def] >>
+  simp[x86_machine_accfupds, x87_undefined_conditions]
+QED
+
+Theorem execute_x87_arithmetic_conditions:
+  (case i of
+     X87Arith _ _ _ => T
+   | X87ArithMem _ _ _ => T
+   | X87Sqrt => T
+   | _ => F) ∧ execute_with ops cpu u i len s = Next t ⇒
+  (word_bit 8 t.x87.fsw ⇔ u.CF) ∧
+  (word_bit 10 t.x87.fsw ⇔ u.PF) ∧
+  (word_bit 14 t.x87.fsw ⇔ u.ZF) ∧ t.flags = s.flags
+Proof
+  Cases_on `i` >> simp[execute_with_def, LET_THM] >>
+  rpt (BasicProvers.PURE_CASE_TAC >> simp[]) >>
+  strip_tac >> drule x87_arith_condition_bits >> simp[]
 QED
 
 Theorem execute_ignores_undefined_cf:
