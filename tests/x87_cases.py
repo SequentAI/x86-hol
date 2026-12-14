@@ -211,10 +211,16 @@ class _ExactCases:
     def add_memory(self) -> None:
         for ext, name in enumerate(("FIADD", "FIMUL", "FICOM", "FICOMP", "FISUB",
                                     "FISUBR", "FIDIV", "FIDIVR")):
+            if name == "FICOM":
+                lhs, cc, mask = _ONE, 0x4400, 0xFFFF
+            elif name == "FICOMP":
+                lhs, cc, mask = _TWO, 0x0500, 0xFFFF
+            else:
+                lhs, cc, mask = _THREE, 0, 0xBAFF
             for op, width in ((0xDE, 2), (0xDA, 4)):
-                self._add(f"{name} m{8 * width}", f"{op:02x}{7 + 8 * ext:02x}",
+                self._add(f"{name} m{8 * width}", f"{op:02x}{7 + 8 * ext:02x}", lhs,
                     data=(2).to_bytes(width, "little", signed=True),
-                    mask=0xFFFF if ext in (2, 3) else 0xBAFF)
+                    fsw=_EXACT_START.fsw | cc, mask=mask)
         for op, width in ((0xDF, 2), (0xDB, 4)):
             self._add(f"FILD m{8 * width}", f"{op:02x}07", data=(-1).to_bytes(width, "little", signed=True))
             for ext, name in ((1, "FISTTP"), (2, "FIST"), (3, "FISTP")):
@@ -222,7 +228,7 @@ class _ExactCases:
                     data=bytes(width))
         for modrm, name in (("2f", "FILD"), ("3f", "FISTP")):
             self._add(f"{name} m64", "df" + modrm, _THREE_HALVES, data=(-1 << 63).to_bytes(8, "little", signed=True))
-        self._add("FISTTP m64 ignores upward rounding", "dd0f", _SIGN | _THREE_HALVES, fcw=0x0B7F, data=bytes(8))
+        self._add("FISTTP m64 ignores upward rounding", "dd0f", _THREE_HALVES, fcw=0x0B7F, data=bytes(8))
         self._add("FISTP stores integer indefinite on overflow", "df1f", 0x400E8000000000000000, data=bytes(2))
         self._add("FISTP raises unmasked invalid before FWAIT", "df1f", _INFINITY, fcw=0x037E,
             data=b"\x55\x55", raised=1)
