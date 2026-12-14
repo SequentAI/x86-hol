@@ -95,8 +95,8 @@ Datatype:
   f80_binop = F80Add | F80Mul | F80Sub | F80SubR | F80Div | F80DivR
 End
 
-Definition x87_indefinite_def:
-  x87_indefinite = 0xFFFFC000000000000000w : 80 word
+Definition f80_indefinite_def:
+  f80_indefinite = 0xFFFFC000000000000000w : 80 word
 End
 
 Definition f80_nan_result_def:
@@ -124,10 +124,10 @@ Definition f80_binary_def:
            else ai ∧ bi ∧ negative);
         denormal =
           ((if source_denormal ∨ f80_denormal c1 ∨ f80_denormal c2 then 2w else 0w) : word16)
-    in if c1 = B80Unsupported ∨ c2 = B80Unsupported then (x87_indefinite, 1w, F)
+    in if c1 = B80Unsupported ∨ c2 = B80Unsupported then (f80_indefinite, 1w, F)
        else if c1 = B80QuietNaN ∨ c1 = B80SignallingNaN ∨
                c2 = B80QuietNaN ∨ c2 = B80SignallingNaN then f80_nan_result c1 c2 a b
-       else if invalid then (x87_indefinite, 1w, F)
+       else if invalid then (f80_indefinite, 1w, F)
        else if divide ∧ ¬ai ∧ bz then (f80_pack negative 32767 (2 ** 63), 4w, F)
        else if ai ∨ bi then
          (if divide ∧ bi then f80_pack negative 0 0
@@ -160,7 +160,7 @@ Definition f80_sqrt_def:
     let c = f80_class w in
     if c = B80QuietNaN ∨ c = B80SignallingNaN then f80_nan_result c c w w
     else if c = B80Zero then (w, 0w, F)
-    else if f80_sign w ∨ c = B80Unsupported then (x87_indefinite, 1w, F)
+    else if f80_sign w ∨ c = B80Unsupported then (f80_indefinite, 1w, F)
     else if c = B80Infinity then (w, 0w, F)
     else
       let target = f80_units w * 2 ** (16319 + 2 * f);
@@ -173,5 +173,5 @@ Definition f80_sqrt_def:
 End
 
 val _ = List.app cv_auto_trans
-  [f80_widen_def, f80_round_def, f80_signed_units_def, x87_indefinite_def,
+  [f80_widen_def, f80_round_def, f80_signed_units_def, f80_indefinite_def,
    f80_nan_result_def, f80_binary_def, f80_arith_def, f80_sqrt_def];

@@ -1071,7 +1071,7 @@ fun translate_x87 def =
 
 val () = app translate_x87
   [x87_init_def, x87_status_word_def, x87_pending_def, x87_cc_def, x87_empty_def,
-   x87_free_def, x87_pop_def, x87_stack_status_def,
+   x87_free_def, x87_pop_def, x87_indefinite_def, x87_stack_status_def,
    x87_control_def, x87_mmx_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
                         cv_write_bytes_def, cv_write_masked_bytes_def];

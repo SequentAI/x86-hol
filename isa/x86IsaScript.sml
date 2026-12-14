@@ -5152,6 +5152,10 @@ Definition x87_pop_def:
   x87_pop x = x87_free x.top (x with top := x.top + 1w)
 End
 
+Definition x87_indefinite_def:
+  x87_indefinite = f80_indefinite
+End
+
 Definition x87_stack_status_def:
   x87_stack_status u x87_fault x87_overflow x =
     let y = x87_cc u (x87_fault ∧ x87_overflow) x in
