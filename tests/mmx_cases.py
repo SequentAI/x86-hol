@@ -64,10 +64,12 @@ def mmx_cases() -> list[ExecCase]:
     for escape, family in (("0f", _PACKED_0F), ("0f38", _PACKED_0F38)):
         for opcode, name in family:
             base = f"{escape}{opcode:02x}"
-            # Use a small count in every shift's register case.
-            shift = name.startswith(("PSLL", "PSRL", "PSRA"))
-            state = replace(start, st=(start.st[0], 0x3FFF0000000000000003, *start.st[2:])) if shift else start
-            count_or_src = (0x100 if shift else 0xFF017F0180FE0180).to_bytes(8, "little")
+            if name.startswith(("PSLL", "PSRL", "PSRA")):
+                state = replace(start, st=(start.st[0], 0x3FFF0000000000000003, *start.st[2:]))
+                count_or_src = (0x100).to_bytes(8, "little")
+            else:
+                state = start
+                count_or_src = (0xFF017F0180FE0180).to_bytes(8, "little")
             add(f"{name} MM0, MM1", base + "c1", x87=state)
             add(f"{name} MM0, memory", base + "07", data=count_or_src)
 
@@ -117,9 +119,8 @@ def mmx_cases() -> list[ExecCase]:
             data=ints, x87=pending, expected_xmm=(0, to_float))
         floats = struct.pack(f"<2{fmt}", -1.75, 2.75)
         float_reg = [*xmm[:9], int.from_bytes(floats, "little"), *xmm[10:]]
-        for trunc in (False, True):
-            name = f"CVT{'T' if trunc else ''}{suffix}2PI"
-            opcode = "2c" if trunc else "2d"
+        for mnemonic, opcode in (("CVT", "2d"), ("CVTT", "2c")):
+            name = f"{mnemonic}{suffix}2PI"
             add(f"{name} rounds XMM9 into MM0", prefix + f"450f{opcode}c1", vectors=float_reg)
             add(f"{name} rounds memory into MM0", prefix + f"0f{opcode}07", data=floats)
 

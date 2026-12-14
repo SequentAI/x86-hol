@@ -19,6 +19,7 @@ import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, replace
+from itertools import chain
 from pathlib import Path
 
 from avx_cases import avx_cases, gather_cases
@@ -885,7 +886,8 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
             singles.setdefault(case.code, case.name)
     for name, code in DECODED.items():
         singles.setdefault(code, name)
-    for case in (*fp_cases(), *avx_cases(), *gather_cases(), *f16c_cases(), *mmx_cases()):
+    case_families = (fp_cases, avx_cases, gather_cases, f16c_cases, mmx_cases)
+    for case in chain.from_iterable(make_cases() for make_cases in case_families):
         if case.single:
             singles.setdefault(case.code, case.name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}
