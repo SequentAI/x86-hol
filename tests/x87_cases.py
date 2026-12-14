@@ -132,4 +132,6 @@ def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
     ):
         cases.append(ExecCase(f"{name} takes a pending x87 exception", code, regs, 0,
                               data=data, expected_fault="x87", x87=pending))
+    add("FADD quiets a signalling NaN in ST(0)", fadd, signalling_nan, one)
+    add("FADD quiets a signalling NaN in ST(1)", fadd, one, signalling_nan)
     return cases
