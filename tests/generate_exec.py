@@ -20,8 +20,6 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from difflib import unified_diff
-from itertools import islice
 from pathlib import Path
 
 from avx_cases import avx_cases, gather_cases
@@ -48,6 +46,7 @@ from cases import (
 from f16c_cases import f16c_cases
 from fma_cases import fma_cases
 from fp_cases import fp_cases
+from generated import check_generated
 from x87_cases import x87_cases
 
 PAGE = 4096
@@ -651,16 +650,12 @@ class _Family:
                 path = directory / name
                 if not path.is_file():
                     raise SystemExit(f"missing {backend} cases or replay file {name}")
-                committed = path.read_bytes()
-                if committed != source.encode():
-                    diff = unified_diff(committed.decode(errors="replace").splitlines(), source.splitlines(),
-                                        fromfile=name, tofile=backend, lineterm="")
-                    raise SystemExit("\n".join(islice(diff, 30)) or f"{name} differs from {backend} output")
+                check_generated(path, source, backend)
             print(f"{len(self.cases)} {self.name} execution cases match on {backend}")
             return
 
         for name, source in sources.items():
-            (directory / name).write_text(source)
+            (directory / name).write_bytes(source.encode())
         for path in obsolete:
             path.unlink()
 

@@ -122,4 +122,14 @@ def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
         0x3FFE8000000000000000, fcw=0x036F, fault=16)
     add("FADD raises unmasked precision before FWAIT", fadd, one, half_ulp53,
         fcw=0x025F, fault=32)
+    add("FADD selects the positive NaN on a reversed payload tie", fadd,
+        quiet_nan | sign_bit, quiet_nan)
+    pending = replace(start, fcw=0x037B, fsw=start.fsw | 0x8084)
+    for name, code, data in (
+        ("FADD ST(0), ST(1)", fadd, b""),
+        ("FADD m32", bytes.fromhex("d807"), struct.pack("<f", 2.5)),
+        ("FSQRT", fsqrt, b""),
+    ):
+        cases.append(ExecCase(f"{name} takes a pending x87 exception", code, regs, 0,
+                              data=data, expected_fault="x87", x87=pending))
     return cases

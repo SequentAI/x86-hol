@@ -36,6 +36,7 @@ from cases import (
     exec_cases,
 )
 from fp_cases import fp_cases
+from generated import check_generated
 
 WINDOW = 15
 CONDITIONS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
@@ -913,11 +914,10 @@ def main() -> None:
     rebuilt = render(vectors(args.zig, args.objdump))
     output = directory / "x86DecodeCasesScript.sml"
     if args.check:
-        if output.read_text() != rebuilt:
-            raise SystemExit("llvm-objdump's decoding differs from x86DecodeCasesScript.sml")
+        check_generated(output, rebuilt, "llvm-objdump")
         print("decode vectors match llvm-objdump")
     else:
-        output.write_text(rebuilt)
+        output.write_bytes(rebuilt.encode())
 
 
 if __name__ == "__main__":
