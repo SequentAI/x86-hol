@@ -52,6 +52,7 @@ def x87_cases() -> list[ExecCase]:
 
 
 def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
+    sign_bit = 1 << 79
     one = 0x3FFF8000000000000000
     two = 0x40008000000000000000
     three = 0x4000C000000000000000
@@ -73,19 +74,25 @@ def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
         reverse = ext ^ 1 if ext >= 4 else ext
         add(f"{name} ST(1), ST(0)", bytes((0xDC, 0xC1 | reverse << 3)))
         add(f"{name}P ST(1), ST(0)", bytes((0xDE, 0xC1 | reverse << 3)))
-        add(f"{name} m32", bytes((0xD8, 0x07 | ext << 3)), data=struct.pack("<f", 1.5))
-        add(f"{name} m64", bytes((0xDC, 0x07 | ext << 3)), data=struct.pack("<d", 1.5))
-    add("FSQRT ST(0)", bytes.fromhex("d9fa"), two)
+        add(f"{name} m32", bytes((0xD8, 0x07 | ext << 3)), data=struct.pack("<f", 2.5))
+        add(f"{name} m64", bytes((0xDC, 0x07 | ext << 3)), data=struct.pack("<d", 2.5))
+    fsqrt = bytes.fromhex("d9fa")
+    add("FSQRT ST(0)", fsqrt, two)
 
     fadd = bytes.fromhex("d8c1")
     fmul = bytes.fromhex("d8c9")
     fdiv = bytes.fromhex("d8f1")
     for pc, bits in ((0, 24), (2, 53), (3, 64)):
-        half_ulp = one - (bits << 64)
+        three_quarters_ulp = (one - (bits << 64)) | (1 << 62)
         for rc, rounding in enumerate(("nearest", "down", "up", "zero")):
-            add(f"FADD PC{bits} rounds a halfway sum {rounding}", fadd, one, half_ulp,
-                fcw=0x007F | pc << 8 | rc << 10)
-    add("FADD PC64 preserves the PC53 halfway addend", fadd, one, one - (53 << 64))
+            fcw = 0x007F | pc << 8 | rc << 10
+            add(f"FADD PC{bits} rounds a positive sum {rounding}", fadd,
+                one, three_quarters_ulp, fcw=fcw)
+            add(f"FADD PC{bits} rounds a negative sum {rounding}", fadd,
+                one | sign_bit, three_quarters_ulp | sign_bit, fcw=fcw)
+    half_ulp53 = one - (53 << 64)
+    add("FADD PC53 rounds the halfway sum to even", fadd, one, half_ulp53, fcw=0x027F)
+    add("FADD PC64 preserves the PC53 halfway addend", fadd, one, half_ulp53)
     add("FMUL PC53 tiny fraction rounds on the subnormal grid", fmul, minimum,
         0x3FFE8000000000000600, fcw=0x027F)
     add("FMUL PC53 rounds a tiny result in one step", fmul, minimum,
@@ -97,15 +104,22 @@ def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
     add("FADD masks an unnormal operand", fadd, 0x3FFF0000000000000001, one)
     add("FADD masks a pseudo-infinity operand", fadd, 0x7FFF0000000000000000, one)
     add("FADD masks a pseudo-NaN operand", fadd, 0x7FFF4000000000000000, one)
+    quiet_nan = 0x7FFFC000000000000015
+    signalling_nan = 0x7FFF800000000000003F
+    add("FADD propagates the larger quiet NaN payload", fadd, quiet_nan,
+        0xFFFFC00000000000002A)
+    add("FADD selects the positive NaN on a payload tie", fadd, quiet_nan, quiet_nan | sign_bit)
+    add("FADD propagates quiet NaN with a signalling NaN", fadd, signalling_nan, quiet_nan)
+    add("FSQRT quiets a signalling NaN", fsqrt, signalling_nan)
     add("FADD masks stack underflow", fadd, one, two, tags=0x08)
     add("FADD widens a binary32 denormal operand", bytes.fromhex("d807"), 0,
         data=(1).to_bytes(4, "little"))
     add("FDIV masks division by zero", fdiv, one, 0x80000000000000000000)
-    add("FSQRT masks an invalid negative input", bytes.fromhex("d9fa"), one | (1 << 79))
+    add("FSQRT masks an invalid negative input", fsqrt, one | sign_bit)
     add("FADD completes with divide-by-zero unmasked", fadd, one, one, fcw=0x037B)
     add("FDIV raises unmasked divide-by-zero before FWAIT", fdiv, one, 0, fcw=0x037B, fault=4)
     add("FMUL raises unmasked exact underflow before FWAIT", fmul, minimum,
         0x3FFE8000000000000000, fcw=0x036F, fault=16)
-    add("FADD raises unmasked precision before FWAIT", fadd, one, one - (53 << 64),
+    add("FADD raises unmasked precision before FWAIT", fadd, one, half_ulp53,
         fcw=0x025F, fault=32)
     return cases

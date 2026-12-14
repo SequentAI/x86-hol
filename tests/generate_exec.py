@@ -651,11 +651,11 @@ class _Family:
                 path = directory / name
                 if not path.is_file():
                     raise SystemExit(f"missing {backend} cases or replay file {name}")
-                committed = path.read_text()
-                if committed != source:
-                    diff = unified_diff(committed.splitlines(), source.splitlines(),
+                committed = path.read_bytes()
+                if committed != source.encode():
+                    diff = unified_diff(committed.decode(errors="replace").splitlines(), source.splitlines(),
                                         fromfile=name, tofile=backend, lineterm="")
-                    raise SystemExit("\n".join(islice(diff, 30)))
+                    raise SystemExit("\n".join(islice(diff, 30)) or f"{name} differs from {backend} output")
             print(f"{len(self.cases)} {self.name} execution cases match on {backend}")
             return
 
