@@ -438,6 +438,8 @@ def instruction(d: Disassembled) -> str:
         mark = lambda o: ("*" + A32 + o[1:] if o.startswith("*") else A32 + o)
         d = replace(d, addr32=True, operands=[mark(o) if is_memory(o.removeprefix("*")) else o
                                               for o in d.operands])
+    if d.mnemonic == "fld1":
+        return "X87LoadConst X87One"
     if d.mnemonic in GATHER_SHAPES:
         return vex_gather(d, GATHER_SHAPES[d.mnemonic])
     if d.mnemonic.startswith("v"):

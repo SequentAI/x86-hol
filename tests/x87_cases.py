@@ -48,7 +48,7 @@ def x87_cases() -> list[ExecCase]:
         ExecCase("FLD ST(1) masks stack underflow", bytes.fromhex("d9c1"), regs, 0,
                  x87=start, x87_status_mask=0xBAFF, mxcsr=0x5F80),
     ])
-    return cases + _arithmetic_cases(regs)
+    return cases + _arithmetic_cases(regs) + _exact_cases(regs)
 
 
 def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
@@ -134,4 +134,126 @@ def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
                               data=data, expected_fault="x87", x87=pending))
     add("FADD quiets a signalling NaN in ST(0)", fadd, signalling_nan, one)
     add("FADD quiets a signalling NaN in ST(1)", fadd, one, signalling_nan)
+    return cases
+
+
+def _exact_cases(regs: list[int]) -> list[ExecCase]:
+    sign = 1 << 79
+    zero = 0
+    one = 0x3FFF8000000000000000
+    two = 0x40008000000000000000
+    three = 0x4000C000000000000000
+    three_halves = 0x3FFFC000000000000000
+    infinity = 0x7FFF8000000000000000
+    quiet_nan = 0x7FFFC000000000000012
+    signalling_nan = 0x7FFF8000000000000012
+    start = X87State(fsw=3 << 11, tags=0x18)
+    cases: list[ExecCase] = []
+
+    def add(name: str, encoding: str, a: int = three, b: int = two, *,
+            fcw: int = 0x037F, fsw: int = start.fsw, tags: int = 0x18,
+            data: bytes = b"", flags: int = 0, mask: int = 0xBAFF, raised: int = 0) -> None:
+        state = replace(start, st=(0, 0, 0, a, b, 0, 0, 0), fcw=fcw, fsw=fsw, tags=tags)
+        code = bytes.fromhex(encoding) + (b"\x9b" if raised else b"")
+        cases.append(ExecCase(name, code, regs, flags, data=data, single=not raised, x87=state,
+                              expected_fault="x87" if raised else None,
+                              x87_status_mask=mask, x87_fault_flag=raised))
+
+    for name, encoding in (
+        ("FCOM", "d8d1"), ("FCOMP", "d8d9"), ("FCOMPP", "ded9"),
+        ("FCOM DCD1", "dcd1"), ("FCOMP DCD9", "dcd9"), ("FCOMP DED1", "ded1"),
+        ("FUCOM", "dde1"), ("FUCOMP", "dde9"), ("FUCOMPP", "dae9"),
+    ):
+        add(name, encoding, two, three, mask=0xFFFF)
+    for name, encoding in (("FCOMI", "dbf1"), ("FCOMIP", "dff1"),
+                           ("FUCOMI", "dbe9"), ("FUCOMIP", "dfe9")):
+        add(name, encoding, one, two, flags=0x8D4, fsw=start.fsw | 0x4500, mask=0xFFFF)
+    add("FCOM marks a quiet NaN invalid", "d8d1", quiet_nan, mask=0xFFFF)
+    add("FUCOM accepts a quiet NaN", "dde1", quiet_nan, mask=0xFFFF)
+    add("FUCOM marks a signalling NaN invalid", "dde1", signalling_nan, mask=0xFFFF)
+    add("FUCOMIP compares after an instruction set C1", "dfe9", one, two,
+        fsw=start.fsw | 0x0200, mask=0xFDFF)
+    add("FCOMIP masks stack underflow and pops", "dff1", fsw=start.fsw | 0x0200,
+        tags=0x08, mask=0xFFFF)
+    add("FCOM raises unmasked invalid", "d8d1", quiet_nan, fcw=0x037E, raised=1)
+    add("FUCOMI raises unmasked stack underflow", "dbe9", tags=0x08, fcw=0x037E, raised=1)
+    add("FTST compares negative zero equal to zero", "d9e4", sign, mask=0xFFFF)
+    add("FTST raises masked denormal on a subnormal operand", "d9e4", 1, mask=0xFFFF)
+    for name, value, tags in (
+        ("unsupported", 0x3FFF0000000000000001, 0x18), ("NaN", quiet_nan, 0x18),
+        ("normal", one, 0x18), ("infinity", infinity, 0x18), ("zero", zero, 0x18),
+        ("empty", sign | one, 0x10), ("subnormal", sign | 1, 0x18),
+    ):
+        add(f"FXAM classifies {name}", "d9e5", value, tags=tags, mask=0xFFFF)
+
+    for suffix, op, modrm, set_flags in (
+        ("B", "da", "c1", 1), ("E", "da", "c9", 0x40), ("BE", "da", "d1", 1),
+        ("U", "da", "d9", 4), ("NB", "db", "c1", 0), ("NE", "db", "c9", 0),
+        ("NBE", "db", "d1", 0), ("NU", "db", "d9", 0),
+    ):
+        add(f"FCMOV{suffix} moves when true", op + modrm, flags=set_flags, mask=0xB8FF)
+    add("FCMOVNE leaves the destination when false", "dbc9", flags=0x40, mask=0xB8FF)
+    add("FCMOVB masks empty source even when the move condition is false", "dac1", tags=0x08)
+    add("FCHS flips a signalling NaN without quieting it", "d9e0", signalling_nan)
+    add("FABS clears the sign of negative zero", "d9e1", sign)
+    add("FABS masks stack underflow", "d9e1", tags=0x10)
+
+    for ext, name in enumerate(("FIADD", "FIMUL", "FICOM", "FICOMP", "FISUB",
+                                "FISUBR", "FIDIV", "FIDIVR")):
+        for op, width in ((0xDE, 2), (0xDA, 4)):
+            add(f"{name} m{8 * width}", f"{op:02x}{7 + 8 * ext:02x}",
+                data=(2).to_bytes(width, "little", signed=True),
+                mask=0xFFFF if ext in (2, 3) else 0xBAFF)
+    for op, width in ((0xDF, 2), (0xDB, 4)):
+        add(f"FILD m{8 * width}", f"{op:02x}07", data=(-1).to_bytes(width, "little", signed=True))
+        for ext, name in ((1, "FISTTP"), (2, "FIST"), (3, "FISTP")):
+            add(f"{name} m{8 * width}", f"{op:02x}{7 + 8 * ext:02x}", three_halves,
+                data=bytes(width))
+    for modrm, name in (("2f", "FILD"), ("3f", "FISTP")):
+        add(f"{name} m64", "df" + modrm, three_halves, data=(-1 << 63).to_bytes(8, "little", signed=True))
+    add("FISTTP m64 ignores upward rounding", "dd0f", sign | three_halves, fcw=0x0B7F, data=bytes(8))
+    add("FISTP stores integer indefinite on overflow", "df1f", 0x400E8000000000000000, data=bytes(2))
+    add("FISTP raises unmasked invalid before FWAIT", "df1f", infinity, fcw=0x037E,
+        data=b"\x55\x55", raised=1)
+
+    for op, width, fmt in ((0xD9, 4, "<f"), (0xDD, 8, "<d")):
+        add(f"FCOM m{8 * width}", f"{op - 1:02x}17", data=struct.pack(fmt, 3), mask=0xFFFF)
+        add(f"FCOMP m{8 * width}", f"{op - 1:02x}1f", data=struct.pack(fmt, 4), mask=0xFFFF)
+        add(f"FLD m{8 * width} widens exactly at PC24", f"{op:02x}07", fcw=0x007F,
+            data=struct.pack(fmt, 1.0000001192092896 if width == 4 else 1.0000000000000002))
+        add(f"FST m{8 * width} honors upward rounding", f"{op:02x}17", one + 1,
+            fcw=0x0B7F, data=bytes(width))
+        add(f"FSTP m{8 * width} preserves the sign of zero", f"{op:02x}1f", sign, data=bytes(width))
+    add("FLD m32 loads a masked denormal", "d907", data=b"\x01\x00\x00\x00")
+    add("FLD m64 quiets a signalling NaN", "dd07", data=struct.pack("<Q", 0x7FF0000000000001))
+    add("FSTP m32 masks overflow", "d91f", 0x7FFEFFFFFFFFFFFFFFFF, data=bytes(4))
+    add("FSTP m32 masks tiny inexact underflow", "d91f", 1, data=bytes(4))
+    add("FSTP m32 masks stack underflow", "d91f", tags=0x10, data=bytes(4))
+
+    for ext, name in enumerate(("FLD1", "FLDL2T", "FLDL2E", "FLDPI", "FLDLG2", "FLDLN2", "FLDZ")):
+        for rc in range(4) if 1 <= ext <= 5 else (0,):
+            add(f"{name} with RC={rc}", f"d9{0xE8 + ext:02x}", fcw=0x007F | rc << 10)
+    add("FLDPI masks stack overflow", "d9eb", tags=0xFF)
+    add("FRNDINT ties to even at reduced PC", "d9fc", three_halves, fcw=0x007F)
+    add("FRNDINT produces negative zero toward zero", "d9fc", sign | (one - (1 << 64)), fcw=0x0F7F)
+    add("FRNDINT raises unmasked precision", "d9fc", three_halves, fcw=0x035F, raised=32)
+    add("FSCALE ignores precision control and truncates a negative exponent", "d9fd",
+        one + 1, sign | three_halves, fcw=0x007F)
+    add("FSCALE normalizes a masked subnormal", "d9fd", 1, 0x4005FC00000000000000)
+    add("FXTRACT makes the significand the new top", "d9f4", sign | three)
+    add("FXTRACT masks stack underflow", "d9f4", tags=0x10)
+    add("FXTRACT masks stack underflow with occupied ST(7)", "d9f4", tags=0x14)
+    add("FXTRACT masks stack overflow", "d9f4", tags=0xFF)
+    add("FXTRACT on negative zero masks division by zero", "d9f4", sign)
+    add("FXTRACT raises unmasked divide-by-zero", "d9f4", zero, fcw=0x037B, raised=4)
+    add("FPREM truncates the quotient", "d9f8", 0x4001F000000000000000, two, mask=0xFFFF)
+    add("FPREM1 rounds a quotient halfway to even", "d9f5", 0x4001E000000000000000, two, mask=0xFFFF)
+    add("FPREM1 handles a negative dividend", "d9f5", sign | three, two, mask=0xFFFF)
+    add("FPREM completes at exponent gap 63", "d9f8", one + (63 << 64), one, mask=0xFFFF)
+    add("FPREM masks invalid for a zero divisor", "d9f8", b=zero, mask=0xB8FF)
+    add("FPREM raises unmasked invalid for a zero divisor", "d9f8", b=zero, fcw=0x037E, raised=1)
+    cases.append(ExecCase("FWAIT traps after FLDCW unmasks a sticky exception",
+                          bytes.fromhex("d92f9b"), regs, 0, data=bytes.fromhex("7b03"),
+                          single=False, expected_fault="x87", x87=replace(start, fsw=start.fsw | 4),
+                          x87_status_mask=0xB8FF))
     return cases

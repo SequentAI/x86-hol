@@ -189,13 +189,20 @@ KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble"
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
          "PshiftImm", "MmxPacked", "MmxPackedImm", "MmxShift", "AesRound", "VAesRound", "Pcmpd",
          "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan", "Cmpxchg2",
-         "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free"}
+         "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free",
+         "X87Cmov", "X87Sign", "X87LoadConst", "X87Remainder"}
 
 # Constructors keyed by a lane size where they have one.
 SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr", "MmxLoad", "MmxStore"}
 
 HOL_FORMS: dict[str, set[str]] = {
-    "X87Sqrt": {"FSQRT"},
+    "X87Sqrt": {"FSQRT"}, "X87Round": {"FRNDINT"}, "X87Scale": {"FSCALE"},
+    "X87Extract": {"FXTRACT"}, "X87Examine": {"FXAM"}, "X87Test": {"FTST"},
+    "X87Sign T": {"FCHS"}, "X87Sign F": {"FABS"},
+    "X87Remainder F": {"FPREM"}, "X87Remainder T": {"FPREM1"},
+    "X87LoadFloat": {"FLD"}, "X87LoadInt": {"FILD"},
+    "X87StoreInt X87IntStore": {"FIST"}, "X87StoreInt X87IntPop": {"FISTP"},
+    "X87StoreInt X87IntTruncate": {"FISTTP"},
     "X87Load80": {"FLD"}, "X87LoadStack": {"FLD"}, "X87Store80": {"FSTP"},
     "X87StoreStack X87Copy": {"FST"}, "X87StoreStack X87CopyPop": {"FSTP"},
     "X87StoreStack X87CopyPopNoCheck": {"FSTPNCE"}, "X87Exchange": {"FXCH"},
@@ -307,10 +314,33 @@ HOL_FORMS: dict[str, set[str]] = {
 for _op in ("Add", "Mul", "Sub", "SubR", "Div", "DivR"):
     _mnemonic = f"F{_op.upper()}"
     HOL_FORMS[f"X87ArithMem F80{_op}"] = {_mnemonic}
+    HOL_FORMS[f"X87ArithInt F80{_op}"] = {f"FI{_op.upper()}"}
     for _form in ("X87ToTop", "X87ToStack", "X87ToStackPop"):
         HOL_FORMS[f"X87Arith F80{_op} {_form}"] = {
             _mnemonic + ("P" if _form == "X87ToStackPop" else "")
         }
+
+for _name, _quiet, _integer_flags, _pops in (
+    ("FCOM", "F", "F", 0), ("FCOMP", "F", "F", 1), ("FCOMPP", "F", "F", 2),
+    ("FUCOM", "T", "F", 0), ("FUCOMP", "T", "F", 1), ("FUCOMPP", "T", "F", 2),
+    ("FCOMI", "F", "T", 0), ("FCOMIP", "F", "T", 1),
+    ("FUCOMI", "T", "T", 0), ("FUCOMIP", "T", "T", 1),
+):
+    HOL_FORMS[f"X87Compare {_quiet} {_integer_flags} {_pops}"] = {_name}
+for _wide in ("F", "T"):
+    for _pop, _suffix in (("F", ""), ("T", "P")):
+        HOL_FORMS[f"X87CompareMem {_wide} {_pop}"] = {f"FCOM{_suffix}"}
+        HOL_FORMS[f"X87StoreFloat {_wide} {_pop}"] = {f"FST{_suffix}"}
+for _size in ("S16", "S32"):
+    HOL_FORMS[f"X87CompareInt {_size} F"] = {"FICOM"}
+    HOL_FORMS[f"X87CompareInt {_size} T"] = {"FICOMP"}
+for _constant, _suffix in (("One", "1"), ("L2T", "L2T"), ("L2E", "L2E"), ("Pi", "PI"),
+                            ("Lg2", "LG2"), ("Ln2", "LN2"), ("Zero", "Z")):
+    HOL_FORMS[f"X87LoadConst X87{_constant}"] = {f"FLD{_suffix}"}
+
+for _cc, _suffix in ((2, "B"), (3, "NB"), (4, "E"), (5, "NE"), (6, "BE"), (7, "NBE"),
+                     (10, "U"), (11, "NU")):
+    HOL_FORMS[f"X87Cmov {_cc}w"] = {f"FCMOV{_suffix}"}
 
 for _b in BINOPS:
     HOL_FORMS[f"Binop {_b}"] = HOL_FORMS[f"BinopImm {_b}"] = {_b}
@@ -318,6 +348,7 @@ for _n, _c in enumerate(CONDITIONS):
     HOL_FORMS[f"Jcc {_n}w"] = {f"J{_c}"}
     HOL_FORMS[f"Cmov {_n}w"] = {f"CMOV{_c}"}
     HOL_FORMS[f"Setcc {_n}w"] = {f"SET{_c}"}
+
 for _o in BT_OPS:
     HOL_FORMS[f"Bt {_o}"] = HOL_FORMS[f"BtImm {_o}"] = {_o}
 for _o in FLAG_OPS:
@@ -425,11 +456,12 @@ for _wide, _fmt in (("F", "SS"), ("T", "SD")):
 HOL_KEY_WORDS = {
     constructor: count
     for count, names in (
-        (2, "X87ArithMem CvtPi2Xmm ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
-            "VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
-        (3, "X87Arith CvtXmm2Pi VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
+        (2, "X87ArithMem X87ArithInt X87StoreInt CvtPi2Xmm ScalarSD CvtSD2SI CvtSS2SI "
+            "CvtPD2DQ ReadSegBase WriteSegBase VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
+        (3, "X87Arith X87CompareMem X87CompareInt X87StoreFloat CvtXmm2Pi "
+            "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
             "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
-        (4, "StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
+        (4, "X87Compare StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
         (5, "VFmaPacked"),
     )
     for constructor in names.split()

@@ -187,3 +187,20 @@ val expected =
 val () =
   if aconv (rhs (concl result)) expected then ignore (save_thm ("a32_rip_relative_truncates_the_address", result))
   else raise Fail ("a32_rip_relative_truncates_the_address: got " ^ term_to_string (rhs (concl result)));
+
+fun x87_compare_start operand =
+  let
+    val stack = rhs (concl (EVAL
+      ``x87_init (put_many 0 [^operand; 0x40008000000000000000w:word80] LN)
+          with tags := 3w``))
+  in
+    ``^start with x87 := ^stack``
+  end;
+
+val denormal_start = x87_compare_start ``1w:word80``;
+val () = check_fault "fucomip_rejects_vendor_dependent_denormal_flag"
+  ``place 0x100100 [0xDFw; 0xE9w] ^denormal_start`` ``Unsupported``;
+
+val partial_start = x87_compare_start ``0x40408000000000000000w:word80``;
+val () = check_fault "fprem_rejects_partial_reduction"
+  ``place 0x100100 [0xD9w; 0xF8w] ^partial_start`` ``Unsupported``;

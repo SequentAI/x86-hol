@@ -1,7 +1,7 @@
 (* An executable instance of x86Isa over sparse maps, translated for cv_eval,
    with a kernel-checked refinement of the function-valued step. *)
 Theory x86IsaCv
-Ancestors x86Isa binary80 x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
+Ancestors x86Isa binary80 binaryFloatRound x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
 Libs cv_transLib wordsLib
 
 Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
@@ -540,6 +540,53 @@ Proof
   IF_CASES_TAC >> simp[abstract_result_def, abstract_updates]
 QED
 
+Triviality abstract_x87_compare:
+  x87_compare_result u integer_flags pops empty calc len (abstract_state s) =
+    abstract_result (x87_compare_result u integer_flags pops empty calc len s)
+Proof
+  PairCases_on `calc` >> Cases_on `empty` >> Cases_on `integer_flags` >>
+  Cases_on `pops = 0` >> Cases_on `pops = 1` >>
+  rw[x87_compare_result_def, abstract_state_x87, abstract_x87_ops,
+     abstract_result_def, abstract_updates, abstract_reads] >>
+  rpt IF_CASES_TAC >> gvs[abstract_x87_ops, abstract_result_def, abstract_updates, abstract_state_x87]
+QED
+
+Triviality abstract_x87_push_float:
+  x87_push_float functional_storage u denormal v len (abstract_state s) =
+    abstract_result (x87_push_float finite_storage u denormal v len s)
+Proof
+  simp[x87_push_float_def, abstract_state_x87, abstract_x87_ops, abstract_x87_push] >>
+  rpt (pairarg_tac >> gvs[]) >>
+  rw[abstract_x87_push, abstract_x87_ops, abstract_state_x87, abstract_result_def]
+QED
+
+Triviality abstract_x87_store:
+  x87_store_result functional_storage u sz pop a calc len (abstract_state s) =
+    abstract_result (x87_store_result finite_storage u sz pop a calc len s)
+Proof
+  PairCases_on `calc` >> Cases_on `pop` >>
+  rw[x87_store_result_def, abstract_state_x87, abstract_x87_ops, abstract_address_of,
+     abstract_store, abstract_next_rip, abstract_result_def]
+QED
+
+Triviality abstract_x87_extract:
+  x87_extract_result functional_storage u v len (abstract_state s) =
+    abstract_result (x87_extract_result finite_storage u v len s)
+Proof
+  simp[x87_extract_result_def, abstract_state_x87, abstract_x87_ops] >>
+  rpt (pairarg_tac >> gvs[]) >>
+  rw[abstract_result_def, abstract_updates, abstract_reads, abstract_x87_ops]
+QED
+
+Triviality abstract_x87_remainder:
+  x87_remainder_write functional_storage u calc len (abstract_state s) =
+    abstract_result (x87_remainder_write finite_storage u calc len s)
+Proof
+  PairCases_on `calc` >>
+  rw[x87_remainder_write_def, abstract_state_x87, abstract_x87_ops,
+     abstract_result_def, abstract_updates, abstract_reads]
+QED
+
 Triviality abstract_load80:
   load80 functional_storage a (abstract_state s) = load80 finite_storage a s
 Proof
@@ -579,6 +626,8 @@ Proof
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
          abstract_state_x87, abstract_x87_ops, abstract_x87_control, abstract_x87_push, abstract_x87_arith,
          abstract_load80, abstract_store80, abstract_mmx,
+         abstract_x87_compare, abstract_x87_push_float, abstract_x87_store,
+         abstract_x87_extract, abstract_x87_remainder,
          abstract_execute_vfp, abstract_execute_vfp_convert, abstract_write_vfp, abstract_mxcsr,
          abstract_execute_vcvtph2ps, abstract_execute_vcvtps2ph,
          abstract_execute_vfma,
@@ -864,6 +913,23 @@ Definition cv_fp_approx_result_def:
     fp_approx_result (abstract_cpu c) op scalar dst src
 End
 
+Definition cv_x87_push_float_def:
+  cv_x87_push_float u denormal v len s = x87_push_float finite_storage u denormal v len s
+End
+
+Definition cv_x87_store_result_def:
+  cv_x87_store_result u sz pop a calc len s =
+    x87_store_result finite_storage u sz pop a calc len s
+End
+
+Definition cv_x87_extract_result_def:
+  cv_x87_extract_result u v len s = x87_extract_result finite_storage u v len s
+End
+
+Definition cv_x87_remainder_write_def:
+  cv_x87_remainder_write u calc len s = x87_remainder_write finite_storage u calc len s
+End
+
 Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
@@ -921,6 +987,8 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_address_of_eq, cv_load_def, cv_store_def, cv_load128_def,
                cv_load80_def, cv_store80_def, cv_x87_read_phys_def, cv_x87_write_phys_def,
                cv_x87_push_def, cv_x87_arith_load_def, cv_x87_arith_write_def,
+               cv_x87_push_float_def, cv_x87_store_result_def,
+               cv_x87_extract_result_def, cv_x87_remainder_write_def,
                cv_mmx_read_q_def, cv_mmx_write_q_def, cv_mmx_write_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
@@ -1121,6 +1189,41 @@ val () = app translate [cv_load80_eq, cv_store80_eq];
 (* The binary32 and binary64 ancestors both translate integer ABS. *)
 val () = cv_rep_delete "binary32Arith.cv_ABS_thm";
 
+val () = app cv_auto_trans
+  [f80_is_nan_def, f80_compare_def, f80_integer_def, f80_round_quotient_def,
+   f80_to_integer_def, f80_round_integral_def, f80_narrow_def, f80_scale_def];
+Triviality f80_significand_nonzero:
+  f80_class w ≠ B80Zero ∧ f80_class w ≠ B80Unsupported ⇒ f80_significand w ≠ 0
+Proof
+  `word_bit 63 w ⇔ f80_significand w DIV 2 ** 63 = 1` by
+    (CONV_TAC (LAND_CONV (RAND_CONV (REWR_CONV (GSYM n2w_w2n)))) >>
+     simp[word_bit_n2w, bitTheory.BIT_def, bitTheory.BITS_THM2, f80_significand_def]) >>
+  Cases_on `f80_significand w = 0` >> fs[f80_class_def] >>
+  Cases_on `f80_exponent w = 0` >> fs[]
+QED
+
+val f80_extract_pre_def = cv_auto_trans_pre "f80_extract_pre" f80_extract_def;
+val f80_remainder_pre_def = cv_auto_trans_pre "f80_remainder_pre" f80_remainder_def;
+
+Theorem f80_extract_pre[cv_pre]:
+  f80_extract_pre w
+Proof
+  rw[f80_extract_pre_def] >> metis_tac[f80_significand_nonzero]
+QED
+
+Theorem f80_remainder_pre[cv_pre]:
+  f80_remainder_pre nearest underflow_masked a b
+Proof
+  rw[f80_remainder_pre_def, f80_units_def] >> metis_tac[f80_significand_nonzero]
+QED
+
+val () = app cv_auto_trans [x87_load_integer_def, x87_examine_def, x87_constant_word_def];
+val () =
+  let
+    val def = SPEC_ALL x87_compare_result_def
+    val state = List.last (snd (strip_comb (lhs (concl def))))
+  in translate (INST_TYPE (match_type (type_of state) ``:finite_state``) def) end;
+
 val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,
    write_vfp_def, execute_vfp_def, execute_vfp_convert_def,
@@ -1128,5 +1231,6 @@ val () = app translate_specialised
    execute_vfma_def,
    x87_read_phys_def, x87_write_phys_constructor,
    x87_push_def, x87_arith_load_def, x87_arith_write_def,
+   x87_push_float_def, x87_store_result_def, x87_extract_result_def, x87_remainder_write_def,
    mmx_write_def, mmx_read_q_def, mmx_write_q_def,
    execute_with_def, step_with_def];
