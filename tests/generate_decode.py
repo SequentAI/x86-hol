@@ -36,6 +36,7 @@ from cases import (
     exec_cases,
 )
 from fp_cases import fp_cases
+from generated import check_generated
 
 WINDOW = 15
 CONDITIONS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
@@ -442,6 +443,12 @@ def instruction(d: Disassembled) -> str:
     return legacy_instruction(d)
 
 
+X87_ARITH = {
+    "fadd": "Add", "fmul": "Mul", "fsub": "Sub", "fsubr": "SubR",
+    "fdiv": "Div", "fdivr": "DivR",
+}
+X87_ATT_REVERSE = {"Sub": "SubR", "SubR": "Sub", "Div": "DivR", "DivR": "Div"}
+
 X87_MEMORY = {
     "fldt": "X87Load80", "fstpt": "X87Store80", "fldcw": "X87LoadCW", "fnstcw": "X87StoreCW",
 }
@@ -477,6 +484,20 @@ def mmx_move(d: Disassembled) -> str:
 
 def legacy_instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic, d.operands
+    if m == "fsqrt":
+        return "X87Sqrt"
+    if (arith := X87_ARITH.get(m[:-1])) and m[-1] in ("s", "l"):
+        return f"X87ArithMem F80{arith} {flag(m[-1] == 'l')} {memory(ops[0])}"
+    if arith := X87_ARITH.get(m.removesuffix("p")):
+        src, dst = ops
+        if dst == "%st":
+            form = "X87ToTop"
+            operand = src
+        else:
+            form = "X87ToStackPop" if m.endswith("p") else "X87ToStack"
+            operand = dst
+            arith = X87_ATT_REVERSE.get(arith, arith)
+        return f"X87Arith F80{arith} {form} {operand.removeprefix('%st(').removesuffix(')')}w"
     if m in X87_MEMORY:
         return f"{X87_MEMORY[m]} {memory(ops[0])}"
     if m in X87_STACK:
@@ -893,11 +914,10 @@ def main() -> None:
     rebuilt = render(vectors(args.zig, args.objdump))
     output = directory / "x86DecodeCasesScript.sml"
     if args.check:
-        if output.read_text() != rebuilt:
-            raise SystemExit("llvm-objdump's decoding differs from x86DecodeCasesScript.sml")
+        check_generated(output, rebuilt, "llvm-objdump")
         print("decode vectors match llvm-objdump")
     else:
-        output.write_text(rebuilt)
+        output.write_bytes(rebuilt.encode())
 
 
 if __name__ == "__main__":

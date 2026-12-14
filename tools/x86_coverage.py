@@ -198,6 +198,7 @@ KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble"
 SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr", "MmxLoad", "MmxStore"}
 
 HOL_FORMS: dict[str, set[str]] = {
+    "X87Sqrt": {"FSQRT"},
     "X87Load80": {"FLD"}, "X87LoadStack": {"FLD"}, "X87Store80": {"FSTP"},
     "X87StoreStack X87Copy": {"FST"}, "X87StoreStack X87CopyPop": {"FSTP"},
     "X87StoreStack X87CopyPopNoCheck": {"FSTPNCE"}, "X87Exchange": {"FXCH"},
@@ -299,6 +300,14 @@ HOL_FORMS: dict[str, set[str]] = {
     "Pmovmskb": {"PMOVMSKB"}, "Movd": {"MOVD", "MOVQ"}, "MovqXmm": {"MOVQ"},
     "Pinsrd": {"PINSRD"}, "Pextrd": {"PEXTRD"},
 }
+for _op in ("Add", "Mul", "Sub", "SubR", "Div", "DivR"):
+    _mnemonic = f"F{_op.upper()}"
+    HOL_FORMS[f"X87ArithMem F80{_op}"] = {_mnemonic}
+    for _form in ("X87ToTop", "X87ToStack", "X87ToStackPop"):
+        HOL_FORMS[f"X87Arith F80{_op} {_form}"] = {
+            _mnemonic + ("P" if _form == "X87ToStackPop" else "")
+        }
+
 for _b in BINOPS:
     HOL_FORMS[f"Binop {_b}"] = HOL_FORMS[f"BinopImm {_b}"] = {_b}
 for _n, _c in enumerate(CONDITIONS):
@@ -410,9 +419,9 @@ for _wide, _fmt in (("F", "SS"), ("T", "SD")):
 HOL_KEY_WORDS = {
     constructor: count
     for count, names in (
-        (2, "ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
+        (2, "X87ArithMem ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
             "VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
-        (3, "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
+        (3, "X87Arith VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
             "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
         (4, "StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
         (5, "VFmaPacked"),

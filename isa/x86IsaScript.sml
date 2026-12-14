@@ -5,7 +5,7 @@
 Theory x86Isa
 Ancestors words list alist arithmetic integer x86Aes x86Fp binary_ieee machine_ieee
           binary64 binary64Flags binary64Arith binary32 binary32Flags binary32Arith
-          binary16 binary16Flags binary16Convert
+          binary16 binary16Flags binary16Convert binary80
 Libs wordsLib numLib
 
 val () = numLib.temp_prefer_num ();
@@ -349,6 +349,10 @@ Datatype:
 End
 
 Datatype:
+  x87_arith_form = X87ToTop | X87ToStack | X87ToStackPop
+End
+
+Datatype:
   x87_control = X87IncTop | X87DecTop | X87Init | X87Clear | X87Wait
               | X87Nop | X87EnableInterrupts | X87DisableInterrupts | X87SetProtectedMode
 End
@@ -421,6 +425,9 @@ Datatype:
   | StringOp strop size rep bool (segment option)  (* A4..A7, AA..AF *)
   | Nop                                 (* 90, F3 90, the hint NOPs 0F 0D, 0F 18..1F /r and
                                            the prefetches 0F 18 /0..3 *)
+  | X87Arith f80_binop x87_arith_form word3
+  | X87ArithMem f80_binop bool address
+  | X87Sqrt
   | X87Load80 address
   | X87LoadStack word3
   | X87Store80 address
@@ -1771,11 +1778,27 @@ Definition decode_vex_def:
     | other => unmatched other
 End
 
+Definition decode_x87_arith_def:
+  decode_x87_arith stack_dest (d:word3) =
+    if d = 0w then SOME F80Add
+    else if d = 1w then SOME F80Mul
+    else if d = 4w then SOME (if stack_dest then F80SubR else F80Sub)
+    else if d = 5w then SOME (if stack_dest then F80Sub else F80SubR)
+    else if d = 6w then SOME (if stack_dest then F80DivR else F80Div)
+    else if d = 7w then SOME (if stack_dest then F80Div else F80DivR)
+    else NONE
+End
+
 Definition decode_x87_reg_def:
   decode_x87_reg op (m:word8) =
     let d = (5 >< 3) m : word3; r = (2 >< 0) m : word3 in
-      if op = 0xD9w then
-        if d = 0w then SOME (X87LoadStack r)
+      if op = 0xD8w ∨ op = 0xDCw ∨ op = 0xDEw then
+        let dst = (op ≠ 0xD8w);
+            form = if ¬dst then X87ToTop else if op = 0xDCw then X87ToStack else X87ToStackPop
+        in OPTION_MAP (λarith. X87Arith arith form r) (decode_x87_arith dst d)
+      else if op = 0xD9w then
+        if m = 0xFAw then SOME X87Sqrt
+        else if d = 0w then SOME (X87LoadStack r)
         else if d = 1w then SOME (X87Exchange r)
         else if m = 0xD0w then SOME (X87Control X87Nop)
         else if d = 3w then SOME (X87StoreStack X87CopyPopNoCheck r)
@@ -1801,7 +1824,9 @@ End
 
 Definition decode_x87_mem_def:
   decode_x87_mem op (d:word3) a =
-    if op = 0xDBw ∧ d = 5w then SOME (X87Load80 a)
+    if op = 0xD8w ∨ op = 0xDCw then
+      OPTION_MAP (λarith. X87ArithMem arith (op = 0xDCw) a) (decode_x87_arith F d)
+    else if op = 0xDBw ∧ d = 5w then SOME (X87Load80 a)
     else if op = 0xDBw ∧ d = 7w then SOME (X87Store80 a)
     else if op = 0xD9w ∧ d = 5w then SOME (X87LoadCW a)
     else if op = 0xD9w ∧ d = 7w then SOME (X87StoreCW a)
@@ -5128,7 +5153,7 @@ Definition x87_pop_def:
 End
 
 Definition x87_indefinite_def:
-  x87_indefinite = 0xFFFFC000000000000000w : word80
+  x87_indefinite = f80_indefinite
 End
 
 Definition x87_stack_status_def:
@@ -5148,6 +5173,30 @@ Definition x87_push_def:
                   (x87_stack_status u x87_fault x87_overflow x)
         in
           Next (s with <| x87 := y with top := r; rip := s.rip + n2w len |>)
+End
+
+Definition x87_arith_load_def:
+  x87_arith_load ops double a s =
+    case load ops (if double then 8 else 4) a s of
+      NONE => NONE
+    | SOME w =>
+        if double then
+          SOME (f80_widen 52 1023 (f64_sign w) (f64_exp w) (f64_frac w),
+                f64_is_subnormal w)
+        else
+          let v = w2w w : word32 in
+          SOME (f80_widen 23 127 (f32_sign v) (f32_exp v) (f32_frac v),
+                f32_is_subnormal v)
+End
+
+Definition x87_arith_write_def:
+  x87_arith_write ops u dst pop empty calc len s =
+    let (v, flags, up) = if empty then (x87_indefinite, 0x41w, F) else calc;
+        x = s.x87
+    in if flags && ¬x.fcw && 0x3Fw ≠ 0w then Fault Unsupported
+       else
+         let y = x87_write_phys ops dst v (x87_cc u up (x with fsw := x.fsw || flags))
+         in Next (s with <| x87 := (if pop then x87_pop y else y); rip := s.rip + n2w len |>)
 End
 
 Definition x87_control_def:
@@ -5630,6 +5679,29 @@ Definition execute_with_def:
                in
                  Next (if stop then t with rip := s.rip + n2w len else t)) ∧
   execute_with ops cpu u Nop len s = Next (s with rip := s.rip + n2w len) ∧
+  execute_with ops cpu u (X87Arith op form i) len s =
+    (let x = s.x87; r = x.top + i;
+         (dst, src) = if form = X87ToTop then (x.top, r) else (r, x.top)
+     in if x87_pending x then Fault Unsupported else
+       let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                   (word_bit 4 x.fcw) F (x87_read_phys ops x dst) (x87_read_phys ops x src)
+       in x87_arith_write ops u dst (form = X87ToStackPop)
+            (x87_empty x dst ∨ x87_empty x src) calc len s) ∧
+  execute_with ops cpu u (X87ArithMem op double a) len s =
+    (let x = s.x87 in
+       if x87_pending x then Fault Unsupported else
+       case x87_arith_load ops double (address_of ops s len a) s of
+         NONE => Fault Load
+       | SOME (operand, denormal) =>
+           let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                        (word_bit 4 x.fcw) denormal (x87_read_phys ops x x.top) operand
+           in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
+  execute_with ops cpu u X87Sqrt len s =
+    (let x = s.x87 in
+       if x87_pending x then Fault Unsupported else
+       let calc = f80_sqrt (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                    (x87_read_phys ops x x.top)
+       in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
   execute_with ops cpu u (X87Load80 a) len s =
     (if x87_pending s.x87 then Fault Unsupported else
        case load80 ops (address_of ops s len a) s of

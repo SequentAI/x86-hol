@@ -545,6 +545,12 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
 # Extra LLVM decode cases, including conflicting legacy prefixes where
 # unicorn lets 66 win over F2 or F3.
 DECODED = {name: bytes.fromhex(h) for name, h in [
+    ("fadd st(0), st(1)", "d8c1"),
+    ("fsub st(1), st(0)", "dce9"),
+    ("fdivrp st(1), st(0)", "def1"),
+    ("fmul m32", "d80f"),
+    ("fdivr m64", "dc3f"),
+    ("fsqrt", "d9fa"),
     ("fld m80", "db2f"),
     ("fstp m80", "db3f"),
     ("fld st(1)", "d9c1"),
@@ -796,6 +802,7 @@ class ExecCase:
     avx: AvxState | None = None
     x87: X87State | None = None
     x87_status_mask: int = 0xFFFF
+    x87_fault_flag: int = 0
     avx_features: AvxFeature = AvxFeature(0)
     ymm0_approximations: tuple[LaneApproximation, ...] = ()
 

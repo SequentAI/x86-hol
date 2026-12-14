@@ -38,6 +38,7 @@ jobs:
             x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86FpTheory \
             binary64RoundProofTheory binary64Theory binary64FlagsTheory binary64ArithTheory \
             binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory \
+            binaryFloatRoundTheory binary80Theory binaryFloatRoundProofTheory \
             binary16Theory binary16FlagsTheory binary16ConvertTheory \
             "${test_scripts[@]/Script.sml/Theory}"
 
