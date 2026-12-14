@@ -172,6 +172,7 @@ Definition f80_sqrt_def:
       in (f80_grid_word f F k, flags, lo < k)
 End
 
+(* x86IsaCv translates f80_arith after it translates the shared flag selectors. *)
 val _ = List.app cv_auto_trans
-  [f80_widen_def, f80_round_def, f80_signed_units_def, f80_indefinite_def,
-   f80_nan_result_def, f80_binary_def, f80_arith_def, f80_sqrt_def];
+  [f80_widen_def, f80_signed_units_def, f80_indefinite_def, f80_nan_result_def,
+   f80_sqrt_def];
