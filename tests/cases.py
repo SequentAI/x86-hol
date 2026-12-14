@@ -470,7 +470,7 @@ NOPS = [bytes.fromhex(h) for h in [
     "66662e0f1f840000000000", "66" * 6 + "2e0f1f840000000000"]]
 
 # Encodings the model rejects (Unsupported) although llvm-objdump reads
-# them: forms outside the model (system, I/O, x87, MMX and SSE
+# them: forms outside the model (system, I/O, x87 and SSE
 # beyond the slice), near branches with a 66 prefix, which Intel and AMD
 # execute differently, and prefix orders the CPU faults on.
 REJECTED = {name: bytes.fromhex(h) for name, h in [
@@ -499,36 +499,12 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
     ("cldemote (0F 1C /0)", "0f1c00"),
     ("rdsspq (F3 REX.W 0F 1E /1)", "f3480f1ec8"),
     ("16-byte nop over the 15-byte limit", "66" * 7 + "2e0f1f840000000000"),
-    ("pxor mmx (0F EF without 66)", "0fefc1"),
     ("movlpd xmm, xmm (66 0F 12 with a register operand)", "660f12c1"),
     ("movhpd xmm, xmm (66 0F 16 with a register operand)", "660f16c1"),
     ("movaps with F3 (F3 0F 28)", "f30f2806"),
     ("andps with F3 (F3 0F 54)", "f30f5406"),
-    ("pslld mmx (0F 72 /6 without 66)", "0f72f003"),
-    ("psrlq mmx (0F 73 /2 without 66)", "0f73d003"),
-    ("pshufb mmx (0F 38 00 without 66)", "0f3800c1"),
     ("invept (66 0F 38 80)", "660f388008"),
-    ("phaddw mmx without 66", "0f3801c1"),
-    ("pshufw mmx (0F 70 without a prefix)", "0f70c1d4"),
-    ("pcmpeqb mmx (0F 74 without 66)", "0f74c1"),
-    ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
     ("pmovmskb with a memory operand (66 0F D7)", "660fd707"),
-    ("pcmpgtd mmx without 66", "0f66c1"),
-    ("pcmpeqd mmx without 66", "0f76c1"),
-    ("palignr mmx (0F 3A 0F without 66)", "0f3a0fc104"),
-    ("pabsd mmx without 66", "0f381ec1"),
-    ("phaddd mmx without 66", "0f3802c1"),
-    ("pmuludq mmx without 66", "0ff4c1"),
-    ("packssdw mmx without 66", "0f6bc1"),
-    ("pmaddwd mmx without 66", "0ff5c1"),
-    ("pmaddubsw mmx without 66", "0f3804c1"),
-    ("packuswb mmx without 66", "0f67c1"),
-    ("psadbw mmx without 66", "0ff6c1"),
-    ("pavgb mmx without 66", "0fe0c1"),
-    ("pavgw mmx without 66", "0fe3c1"),
-    ("paddusb mmx without 66", "0fdcc1"),
-    ("psubusb mmx without 66", "0fd8c1"),
-    ("psrad mmx (0F 72 /4 without 66)", "0f72e003"),
     ("andn with a 66 prefix", "66c4e2f0f2c0"),
     ("andn with an F3 prefix", "f3c4e2f0f2c0"),
     ("andn with a REX prefix", "40c4e2f0f2c0"),
@@ -545,6 +521,30 @@ REJECTED = {name: bytes.fromhex(h) for name, h in [
 # Extra LLVM decode cases, including conflicting legacy prefixes where
 # unicorn lets 66 win over F2 or F3.
 DECODED = {name: bytes.fromhex(h) for name, h in [
+    ("pxor mmx (0F EF without 66)", "0fefc1"),
+    ("pslld mmx (0F 72 /6 without 66)", "0f72f003"),
+    ("psrlq mmx (0F 73 /2 without 66)", "0f73d003"),
+    ("pshufb mmx (0F 38 00 without 66)", "0f3800c1"),
+    ("phaddw mmx without 66", "0f3801c1"),
+    ("pshufw mmx (0F 70 without a prefix)", "0f70c1d4"),
+    ("pcmpeqb mmx (0F 74 without 66)", "0f74c1"),
+    ("pmovmskb mmx (0F D7 without 66)", "0fd7c1"),
+    ("pcmpgtd mmx without 66", "0f66c1"),
+    ("pcmpeqd mmx without 66", "0f76c1"),
+    ("palignr mmx (0F 3A 0F without 66)", "0f3a0fc104"),
+    ("pabsd mmx without 66", "0f381ec1"),
+    ("phaddd mmx without 66", "0f3802c1"),
+    ("pmuludq mmx without 66", "0ff4c1"),
+    ("packssdw mmx without 66", "0f6bc1"),
+    ("pmaddwd mmx without 66", "0ff5c1"),
+    ("pmaddubsw mmx without 66", "0f3804c1"),
+    ("packuswb mmx without 66", "0f67c1"),
+    ("psadbw mmx without 66", "0ff6c1"),
+    ("pavgb mmx without 66", "0fe0c1"),
+    ("pavgw mmx without 66", "0fe3c1"),
+    ("paddusb mmx without 66", "0fdcc1"),
+    ("psubusb mmx without 66", "0fd8c1"),
+    ("psrad mmx (0F 72 /4 without 66)", "0f72e003"),
     ("fadd st(0), st(1)", "d8c1"),
     ("fsub st(1), st(0)", "dce9"),
     ("fdivrp st(1), st(0)", "def1"),
@@ -598,8 +598,7 @@ DECODED = {name: bytes.fromhex(h) for name, h in [
 # Rejected encodings, each with the length of the window ending at the byte
 # that already rules it out: the model must reject that window rather than
 # find it truncated.
-REJECTED_EARLY = {"pshufb mmx (0F 38 00 without 66)": 3, "invept (66 0F 38 80)": 4,
-                  "pshufw mmx (0F 70 without a prefix)": 2}
+REJECTED_EARLY = {"invept (66 0F 38 80)": 4}
 
 # Encodings the model rejects that llvm-objdump does not decode either: it
 # reports <unknown> at their first byte.

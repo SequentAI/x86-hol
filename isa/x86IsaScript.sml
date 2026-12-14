@@ -210,9 +210,9 @@ Datatype:
          | PMAXUW | PMOVSXBQ | PMOVSXWD | PMOVSXWQ | PMOVZXBQ | PMOVZXWD | PMOVZXWQ
 End
 
-(* Packed operations on two XMM operands and an immediate. *)
+(* Packed operations with two vector operands and an immediate. *)
 Datatype:
-  pimm = PSHUFD | PSHUFLW | PSHUFHW | PALIGNR | PCLMULQDQ | AESKEYGENASSIST | SHUFPS | SHUFPD
+  pimm = PSHUFW | PSHUFD | PSHUFLW | PSHUFHW | PALIGNR | PCLMULQDQ | AESKEYGENASSIST | SHUFPS | SHUFPD
        | BLENDPS | BLENDPD | PBLENDW | MPSADBW | INSERTPS
 End
 
@@ -442,6 +442,17 @@ Datatype:
   | MmxStore size rm word3
   | MmxLoadQ word3 rm
   | MmxStoreQ rm word3
+  | MmxPacked pbinop word3 rm
+  | MmxPackedImm pimm word3 rm word8
+  | MmxShift pbinop word3 word8
+  | MmxInsert word3 rm word8
+  | MmxExtract word4 word3 word8
+  | MmxMovmsk word4 word3
+  | MmxMaskmov bool (segment option) word3 word3
+  | Movdq2q word3 word4
+  | Movq2dq word4 word3
+  | CvtPi2Xmm bool word4 rm
+  | CvtXmm2Pi bool bool word3 rm
   | Emms
   | Ldmxcsr address
   | Stmxcsr address
@@ -918,6 +929,31 @@ Definition fp_arith_opcode_def:
              (0x5Ew, DivSD); (0x51w, SqrtSD)] (op:word8)
 End
 
+Definition mmx_packed_opcode_def:
+  mmx_packed_opcode (op:word8) =
+    if 0x60w ≤₊ op ∧ op ≤₊ 0x6Bw ∨ 0x74w ≤₊ op ∧ op ≤₊ 0x76w ∨ 0xD1w ≤₊ op then
+      pbinop_opcode 0x66w op
+    else NONE
+End
+
+Definition mmx_operand_def:
+  mmx_operand (RmReg r) = RmReg (r && 7w) ∧
+  mmx_operand (RmHigh r) = RmHigh r ∧
+  mmx_operand (RmMem a) = RmMem a
+End
+
+(* All these forms check pending #MF, set TOP to zero and mark the tags
+   valid. Only forms writing an MMX destination set its high 16 bits. *)
+Definition decode_mmx_packed_def:
+  decode_mmx_packed bits bytes op rest =
+    case op of
+      NONE => Rejected
+    | SOME packed =>
+        case decode_modrm bits rest of
+          Decoded (d, src) n => Decoded (MmxPacked packed (w2w d) (mmx_operand src)) (bytes + n)
+        | other => unmatched other
+End
+
 Definition decode_sse_def:
   decode_sse (p:word8) pf [] = Truncated ∧
   decode_sse p pf (b::rest) =
@@ -931,6 +967,16 @@ Definition decode_sse_def:
       if IS_SOME (pbinop_opcode p b) then
         (case decode_modrm bits rest of
            Decoded (d, src) n => Decoded (Pbinop (THE (pbinop_opcode p b)) d src) (2 + n)
+         | other => unmatched other)
+      else if p = 0w ∧ IS_SOME (mmx_packed_opcode b) then
+        decode_mmx_packed bits 2 (mmx_packed_opcode b) rest
+      else if ps ∧ (b = 0x2Aw ∨ b = 0x2Cw ∨ b = 0x2Dw) then
+        (case decode_modrm bits rest of
+           Decoded (d, src) n =>
+             (* Every form here checks #MF and marks the tags valid except
+                CVTPI2PS/PD from memory, which preserves x87 state. *)
+             Decoded (if b = 0x2Aw then CvtPi2Xmm (p = 0x66w) d (mmx_operand src)
+                      else CvtXmm2Pi (p = 0x66w) (b = 0x2Cw) (w2w d) src) (2 + n)
          | other => unmatched other)
       else if p = 0xF2w ∧ (IS_SOME sd ∨ b = 0x2Aw ∨ b = 0x2Cw ∨ b = 0x2Dw) then
         (case decode_modrm bits rest of
@@ -984,10 +1030,12 @@ Definition decode_sse_def:
         (case decode_modrm bits rest of
            Decoded (d, src) n => Decoded (Comis (p = 0x66w) (word_bit 0 b) d src) (2 + n)
          | other => unmatched other)
-      else if b = 0x70w ∧ p ≠ 0w then
+      (* The MMX shuffle and shift forms below check #MF and write MMX. *)
+      else if b = 0x70w then
         (case modrm_imm bits 1 rest of
            Decoded (d, src, imm) n =>
-             Decoded (PbinopImm (pshuf_opcode p) d src (w2w imm)) (2 + n)
+             Decoded (if p = 0w then MmxPackedImm PSHUFW (w2w d) (mmx_operand src) (w2w imm)
+                      else PbinopImm (pshuf_opcode p) d src (w2w imm)) (2 + n)
          | other => unmatched other)
       else if IS_SOME mov then
         (case mov of
@@ -1023,15 +1071,19 @@ Definition decode_sse_def:
         (case decode_reg_modrm bits rest of
            Decoded (r, RmReg x) n => Decoded (Movmsk (if p = 0w then S32 else S64) r x) (2 + n)
          | other => unmatched other)
-      else if p = 0x66w ∧ (b = 0x71w ∨ b = 0x72w ∨ b = 0x73w) then
+      else if ps ∧ (b = 0x71w ∨ b = 0x72w ∨ b = 0x73w) then
         (case decode_reg_modrm bits rest of
            Decoded (d, RmReg x) n =>
              (case pshift_digit b (w2w d) of
                 NONE => Rejected
               | SOME op =>
-                  (case DROP n rest of
-                     imm::_ => Decoded (PshiftImm (packed_shift_op op) x imm) (3 + n)
-                   | [] => Truncated))
+                  if p = 0w ∧ (op = Srldq ∨ op = Slldq) then Rejected
+                  else
+                    (case DROP n rest of
+                       imm::_ =>
+                         Decoded (if p = 0w then MmxShift (packed_shift_op op) (w2w x) imm
+                                  else PshiftImm (packed_shift_op op) x imm) (3 + n)
+                     | [] => Truncated))
          | other => unmatched other)
       else if p = 0x66w ∧ b = 0x6Ew then
         (case decode_modrm bits rest of
@@ -1046,24 +1098,55 @@ Definition decode_sse_def:
            Decoded (x, RmReg y) n => Decoded (Pbinop MOVQ y (RmReg x)) (2 + n)
          | Decoded (x, dst) n => Decoded (Pextr S64 dst x 0w) (2 + n)
          | other => unmatched other)
-      else if p = 0x66w ∧ b = 0xC4w then
-        (case modrm_imm bits 1 rest of
-           Decoded (x, src, imm) n => Decoded (Pinsr S16 x src (w2w imm)) (2 + n)
+      (* The mixed moves check #MF and enter MMX state. MOVDQ2Q writes MMX. *)
+      else if (p = 0xF2w ∨ p = 0xF3w) ∧ b = 0xD6w then
+        (case decode_reg_modrm bits rest of
+           Decoded (d, RmReg r) n =>
+             Decoded (if p = 0xF2w then Movdq2q (w2w d) r else Movq2dq d (w2w r)) (2 + n)
          | other => unmatched other)
-      else if p = 0x66w ∧ (b = 0xC5w ∨ b = 0xD7w ∨ b = 0xF7w) then
+      else if p = 0w ∧ b = 0xE7w then
+        (case decode_modrm bits rest of
+           Decoded (r, RmMem a) n => Decoded (MmxStoreQ (RmMem a) (w2w r)) (2 + n)
+         | other => unmatched other)
+      (* These MMX forms check #MF and enter MMX state. Only PINSRW writes MMX. *)
+      else if ps ∧ b = 0xC4w then
+        (case modrm_imm bits 1 rest of
+           Decoded (x, src, imm) n => Decoded (if p = 0w then MmxInsert (w2w x) src (w2w imm)
+                      else Pinsr S16 x src (w2w imm)) (2 + n)
+         | other => unmatched other)
+      else if ps ∧ (b = 0xC5w ∨ b = 0xD7w ∨ b = 0xF7w) then
         (case decode_reg_modrm bits rest of
            Decoded (r, RmReg x) n =>
-             if b = 0xD7w then Decoded (Movmsk S8 r x) (2 + n)
-             else if b = 0xF7w then Decoded (Maskmov pf.addr32 pf.seg r x) (2 + n)
+             if b = 0xD7w then
+               Decoded (if p = 0w then MmxMovmsk r (w2w x) else Movmsk S8 r x) (2 + n)
+             else if b = 0xF7w then
+               Decoded (if p = 0w then MmxMaskmov pf.addr32 pf.seg (w2w r) (w2w x)
+                        else Maskmov pf.addr32 pf.seg r x) (2 + n)
              else
                (case DROP n rest of
-                  imm::_ => Decoded (Pextr S16 (RmReg r) x imm) (3 + n)
+                  imm::_ => Decoded (if p = 0w then MmxExtract r (w2w x) imm
+                                     else Pextr S16 (RmReg r) x imm) (3 + n)
                 | [] => Truncated)
          | other => unmatched other)
       else if p = 0w ∧ b = 0xC3w then
         (case decode_modrm bits rest of
            Decoded (r, RmMem a) n => Decoded (Mov sz (RmMem a) (RmReg r)) (2 + n)
          | other => unmatched other)
+      else if p = 0w ∧ b = 0x38w then
+        (case rest of
+           [] => Truncated
+         | op::rest' =>
+             if op ≤₊ 0x0Bw ∨ 0x1Cw ≤₊ op ∧ op ≤₊ 0x1Ew then
+               decode_mmx_packed bits 3 (pbinop_0f38 op) rest'
+             else Rejected)
+      else if p = 0w ∧ b = 0x3Aw then
+        (case rest of
+           [] => Truncated
+         | op::rest' =>
+             if op ≠ 0x0Fw then Rejected
+             else case modrm_imm bits 1 rest' of
+                    Decoded (x, rm, imm) n => Decoded (MmxPackedImm PALIGNR (w2w x) (mmx_operand rm) (w2w imm)) (3 + n)
+                  | other => unmatched other)
       else if p = 0x66w ∧ b = 0x38w then
         (case rest of
            [] => Truncated
@@ -1149,7 +1232,8 @@ Definition decode_0f38_def:
         | other => unmatched other
 End
 
-(* A REX prefix can extend a memory address or a GPR, but not an MMX index. *)
+(* MOVD and MOVQ also check pending #MF and mark the tags valid.
+   REX can extend a memory address or a GPR, but not an MMX index. *)
 Definition decode_mmx_move_def:
   decode_mmx_move pf b rest =
     let sz = if word_bit 3 pf.rex then S64 else S32 in
@@ -1159,9 +1243,8 @@ Definition decode_mmx_move_def:
             Decoded
               (if b = 0x6Ew then MmxLoad sz mm src
                else if b = 0x7Ew then MmxStore sz src mm
-               else
-                 let operand = case src of RmReg index => RmReg (index && 7w) | _ => src
-                 in if b = 0x6Fw then MmxLoadQ mm operand else MmxStoreQ operand mm) (2 + n)
+               else if b = 0x6Fw then MmxLoadQ mm (mmx_operand src)
+               else MmxStoreQ (mmx_operand src) mm) (2 + n)
       | other => unmatched other
 End
 
@@ -1196,6 +1279,7 @@ Definition decode_0f_def:
       else if ¬pf.opsize ∧ pf.rep = 0w ∧
               (b = 0x6Ew ∨ b = 0x6Fw ∨ b = 0x7Ew ∨ b = 0x7Fw) then
         decode_mmx_move pf b rest
+      (* EMMS checks pending #MF, clears TOP and empties all tags. *)
       else if b = 0x77w ∧ ¬pf.opsize ∧ pf.rep = 0w then Decoded Emms 2
       else if b = 0xAEw ∧ pf.rep = 0xF3w then
         (case rest of
@@ -2600,7 +2684,7 @@ Definition pshufw_def:
 End
 
 (* The low n bytes of the PSHUFB result: byte i is 0 if bit 7 of byte i of c
-   is set, and otherwise the byte of v that its bits 3..0 select. *)
+   is set, and otherwise the byte of v selected by the low bits. *)
 Definition pshufb_def:
   pshufb 0 (v:word128) (c:word128) = 0w : word128 ∧
   pshufb (SUC n) v c =
@@ -3004,12 +3088,12 @@ Definition pimm_bytes_def:
   pimm_bytes op = if op = INSERTPS then 4n else 16
 End
 
-(* The result of op with destination a and source b; a shift counts by
-   the low qword of b. Counts from 128 up shift as 128 does (every lane is
+(* The low width bits give the result of op on destination a and source b,
+   for widths 64 and 128. A shift counts by the low qword of b. Counts from 128 up shift as 128 does (every lane is
    cleared or filled with its sign), which keeps cv_eval's 2 ** count of a
    left shift small. *)
 Definition pbinop_result_def:
-  pbinop_result op (a:word128) (b:word128) =
+  pbinop_result width op (a:word128) (b:word128) =
     let count = MIN (w2n (lane64 0 b)) 128 in
     case op of
       PXOR => a ⊕ b
@@ -3024,7 +3108,8 @@ Definition pbinop_result_def:
     | PSUBD => sse4_lanes PSUBD a b
     | PSUBQ => lanes64 (lane64 0 a - lane64 0 b) (lane64 1 a - lane64 1 b)
     | PABSD => sse4_lanes PABSD a b
-    | PHADDD => phaddd a b
+    | PHADDD => hlanes LaneAdd 32 (width DIV 64) a ‖
+                (hlanes LaneAdd 32 (width DIV 64) b << (width DIV 2))
     | PCMPGTQ => lanes64 (pcmpgtq_lane (lane64 0 a) (lane64 0 b))
                          (pcmpgtq_lane (lane64 1 a) (lane64 1 b))
     | PMULUDQ => pmul_even F a b
@@ -3032,59 +3117,61 @@ Definition pbinop_result_def:
     | PMINSD => sse4_lanes PMINSD a b
     | PMAXSD => sse4_lanes PMAXSD a b
     | PACKUSDW => pack_dwords T a b
-    | PACKSSDW => pack_dwords F a b
+    | PACKSSDW => if width = 64 then w2w (sat_pair F a 0) ‖ (w2w (sat_pair F b 0) << 32)
+                 else pack_dwords F a b
     | PMADDWD => pmaddwd a b
     | PMADDUBSW => pmaddubsw a b
-    | PACKUSWB => pack_words a b
+    | PACKUSWB => if width = 64 then w2w (sat_quad a 0) ‖ (w2w (sat_quad b 0) << 32)
+                else pack_words a b
     | PSADBW => psadbw a b
     | PAVGB => byte_lanes PAVGB a b
     | PAVGW => pavgw a b
     | PADDUSB => byte_lanes PADDUSB a b
     | PSUBUSB => byte_lanes PSUBUSB a b
     | PHMINPOSUW => phminposuw b
-    | PADDB => lanewise LaneAdd 8 16 a b
-    | PADDW => lanewise LaneAdd 16 8 a b
-    | PSUBB => lanewise LaneSub 8 16 a b
-    | PSUBW => lanewise LaneSub 16 8 a b
-    | PADDSB => lanewise LaneAddS 8 16 a b
-    | PADDSW => lanewise LaneAddS 16 8 a b
-    | PSUBSB => lanewise LaneSubS 8 16 a b
-    | PSUBSW => lanewise LaneSubS 16 8 a b
-    | PADDUSW => lanewise LaneAddUS 16 8 a b
-    | PSUBUSW => lanewise LaneSubUS 16 8 a b
-    | PCMPEQW => lanewise LaneEq 16 8 a b
+    | PADDB => lanewise LaneAdd 8 (width DIV 8) a b
+    | PADDW => lanewise LaneAdd 16 (width DIV 16) a b
+    | PSUBB => lanewise LaneSub 8 (width DIV 8) a b
+    | PSUBW => lanewise LaneSub 16 (width DIV 16) a b
+    | PADDSB => lanewise LaneAddS 8 (width DIV 8) a b
+    | PADDSW => lanewise LaneAddS 16 (width DIV 16) a b
+    | PSUBSB => lanewise LaneSubS 8 (width DIV 8) a b
+    | PSUBSW => lanewise LaneSubS 16 (width DIV 16) a b
+    | PADDUSW => lanewise LaneAddUS 16 (width DIV 16) a b
+    | PSUBUSW => lanewise LaneSubUS 16 (width DIV 16) a b
+    | PCMPEQW => lanewise LaneEq 16 (width DIV 16) a b
     | PCMPEQD => pcmpd F a b
-    | PCMPGTB => lanewise LaneGt 8 16 a b
-    | PCMPGTW => lanewise LaneGt 16 8 a b
+    | PCMPGTB => lanewise LaneGt 8 (width DIV 8) a b
+    | PCMPGTW => lanewise LaneGt 16 (width DIV 16) a b
     | PCMPGTD => pcmpd T a b
-    | PMINUB => lanewise LaneMinU 8 16 a b
-    | PMAXUB => lanewise LaneMaxU 8 16 a b
-    | PMINSW => lanewise LaneMinS 16 8 a b
-    | PMAXSW => lanewise LaneMaxS 16 8 a b
+    | PMINUB => lanewise LaneMinU 8 (width DIV 8) a b
+    | PMAXUB => lanewise LaneMaxU 8 (width DIV 8) a b
+    | PMINSW => lanewise LaneMinS 16 (width DIV 16) a b
+    | PMAXSW => lanewise LaneMaxS 16 (width DIV 16) a b
     | PANDN => ¬a && b
-    | PMULLW => lanewise LaneMulLow 16 8 a b
-    | PMULHW => lanewise LaneMulHigh 16 8 a b
-    | PMULHUW => lanewise LaneMulHighU 16 8 a b
-    | PACKSSWB => narrow 16 8 a ‖ (narrow 16 8 b << 64)
-    | PUNPCKLBW => interleave 8 0 8 a b
-    | PUNPCKLWD => interleave 16 0 4 a b
-    | PUNPCKLDQ => interleave 32 0 2 a b
-    | PUNPCKLQDQ => interleave 64 0 1 a b
-    | PUNPCKHBW => interleave 8 8 8 a b
-    | PUNPCKHWD => interleave 16 4 4 a b
-    | PUNPCKHDQ => interleave 32 2 2 a b
-    | PUNPCKHQDQ => interleave 64 1 1 a b
-    | PSLLW => shift_lanes SHL 16 8 a count
+    | PMULLW => lanewise LaneMulLow 16 (width DIV 16) a b
+    | PMULHW => lanewise LaneMulHigh 16 (width DIV 16) a b
+    | PMULHUW => lanewise LaneMulHighU 16 (width DIV 16) a b
+    | PACKSSWB => narrow 16 (width DIV 16) a ‖ (narrow 16 (width DIV 16) b << (width DIV 2))
+    | PUNPCKLBW => interleave 8 0 (width DIV 16) a b
+    | PUNPCKLWD => interleave 16 0 (width DIV 32) a b
+    | PUNPCKLDQ => interleave 32 0 (width DIV 64) a b
+    | PUNPCKLQDQ => interleave 64 0 (width DIV 128) a b
+    | PUNPCKHBW => interleave 8 (width DIV 16) (width DIV 16) a b
+    | PUNPCKHWD => interleave 16 (width DIV 32) (width DIV 32) a b
+    | PUNPCKHDQ => interleave 32 (width DIV 64) (width DIV 64) a b
+    | PUNPCKHQDQ => interleave 64 (width DIV 128) (width DIV 128) a b
+    | PSLLW => shift_lanes SHL 16 (width DIV 16) a count
     | PSLLD => pshift T S32 a count
     | PSLLQ => pshift T S64 a count
-    | PSRLW => shift_lanes SHR 16 8 a count
+    | PSRLW => shift_lanes SHR 16 (width DIV 16) a count
     | PSRLD => pshift F S32 a count
     | PSRLQ => pshift F S64 a count
-    | PSRAW => shift_lanes SAR 16 8 a count
+    | PSRAW => shift_lanes SAR 16 (width DIV 16) a count
     | PSRAD => psrad a count
     | PSLLDQ => pshiftdq T a count
     | PSRLDQ => pshiftdq F a count
-    | PSHUFB => pshufb 16 a b
+    | PSHUFB => pshufb (width DIV 8) a (if width = 64 then b && ¬0x0808080808080808w else b)
     | AESIMC => aes_imc_result b
     | PMOVSXBW => pwiden T S16 (w2w b)
     | PMOVSXBD => pwiden T S32 (w2w b)
@@ -3100,38 +3187,46 @@ Definition pbinop_result_def:
     | MOVDDUP => lane 64 0 b ‖ (lane 64 0 b << 64)
     | MOVSLDUP => dup_lanes32 0 b
     | MOVSHDUP => dup_lanes32 1 b
-    | PABSB => lanewise LaneAbs 8 16 a b
-    | PABSW => lanewise LaneAbs 16 8 a b
-    | PSIGNB => lanewise LaneSign 8 16 a b
-    | PSIGNW => lanewise LaneSign 16 8 a b
-    | PSIGND => lanewise LaneSign 32 4 a b
-    | PMULHRSW => lanewise LaneMulHrs 16 8 a b
-    | PHADDW => hlanes LaneAdd 16 4 a ‖ (hlanes LaneAdd 16 4 b << 64)
-    | PHADDSW => hlanes LaneAddS 16 4 a ‖ (hlanes LaneAddS 16 4 b << 64)
-    | PHSUBW => hlanes LaneSub 16 4 a ‖ (hlanes LaneSub 16 4 b << 64)
-    | PHSUBD => hlanes LaneSub 32 2 a ‖ (hlanes LaneSub 32 2 b << 64)
-    | PHSUBSW => hlanes LaneSubS 16 4 a ‖ (hlanes LaneSubS 16 4 b << 64)
-    | PCMPEQQ => lanewise LaneEq 64 2 a b
-    | PMINSB => lanewise LaneMinS 8 16 a b
-    | PMAXSB => lanewise LaneMaxS 8 16 a b
-    | PMINUW => lanewise LaneMinU 16 8 a b
-    | PMAXUW => lanewise LaneMaxU 16 8 a b
-    | PMOVSXBQ => extend_lanes T 8 64 2 b
-    | PMOVSXWD => extend_lanes T 16 32 4 b
-    | PMOVSXWQ => extend_lanes T 16 64 2 b
-    | PMOVZXBQ => extend_lanes F 8 64 2 b
-    | PMOVZXWD => extend_lanes F 16 32 4 b
-    | PMOVZXWQ => extend_lanes F 16 64 2 b
+    | PABSB => lanewise LaneAbs 8 (width DIV 8) a b
+    | PABSW => lanewise LaneAbs 16 (width DIV 16) a b
+    | PSIGNB => lanewise LaneSign 8 (width DIV 8) a b
+    | PSIGNW => lanewise LaneSign 16 (width DIV 16) a b
+    | PSIGND => lanewise LaneSign 32 (width DIV 32) a b
+    | PMULHRSW => lanewise LaneMulHrs 16 (width DIV 16) a b
+    | PHADDW => hlanes LaneAdd 16 (width DIV 32) a ‖
+                 (hlanes LaneAdd 16 (width DIV 32) b << (width DIV 2))
+    | PHADDSW => hlanes LaneAddS 16 (width DIV 32) a ‖
+                 (hlanes LaneAddS 16 (width DIV 32) b << (width DIV 2))
+    | PHSUBW => hlanes LaneSub 16 (width DIV 32) a ‖
+                 (hlanes LaneSub 16 (width DIV 32) b << (width DIV 2))
+    | PHSUBD => hlanes LaneSub 32 (width DIV 64) a ‖
+                 (hlanes LaneSub 32 (width DIV 64) b << (width DIV 2))
+    | PHSUBSW => hlanes LaneSubS 16 (width DIV 32) a ‖
+                 (hlanes LaneSubS 16 (width DIV 32) b << (width DIV 2))
+    | PCMPEQQ => lanewise LaneEq 64 (width DIV 64) a b
+    | PMINSB => lanewise LaneMinS 8 (width DIV 8) a b
+    | PMAXSB => lanewise LaneMaxS 8 (width DIV 8) a b
+    | PMINUW => lanewise LaneMinU 16 (width DIV 16) a b
+    | PMAXUW => lanewise LaneMaxU 16 (width DIV 16) a b
+    | PMOVSXBQ => extend_lanes T 8 64 (width DIV 64) b
+    | PMOVSXWD => extend_lanes T 16 32 (width DIV 32) b
+    | PMOVSXWQ => extend_lanes T 16 64 (width DIV 64) b
+    | PMOVZXBQ => extend_lanes F 8 64 (width DIV 64) b
+    | PMOVZXWD => extend_lanes F 16 32 (width DIV 32) b
+    | PMOVZXWQ => extend_lanes F 16 64 (width DIV 64) b
 End
 
 (* The result of op with destination a, source b and immediate imm. *)
 Definition pimm_result_def:
-  pimm_result op (a:word128) (b:word128) (imm:word8) =
+  pimm_result width op (a:word128) (b:word128) (imm:word8) =
     case op of
-      PSHUFD => pshufd b imm
+      PSHUFW => pshufw F b imm
+    | PSHUFD => pshufd b imm
     | PSHUFLW => pshufw F b imm
     | PSHUFHW => pshufw T b imm
-    | PALIGNR => palignr a b (w2n imm)
+    | PALIGNR =>
+        if width = 64 then ((a << 64) ‖ (b && lane_mask 64)) >>> (8 * w2n imm)
+        else palignr a b (w2n imm)
     | PCLMULQDQ => pclmul a b imm
     | AESKEYGENASSIST => aes_keygen_assist b imm
     | SHUFPS => lane 32 (w2n ((1 >< 0) imm : word2)) a ‖ (lane 32 (w2n ((3 >< 2) imm : word2)) a << 32) ‖
@@ -5786,6 +5881,99 @@ Definition execute_with_def:
   execute_with ops cpu u (MmxStoreQ d r) len s =
     (if x87_pending s.x87 then Fault Unsupported else
        next_rip len (mmx_write_q ops len d (w2w (x87_read_phys ops s.x87 r)) s)) ∧
+  execute_with ops cpu u (MmxPacked op d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let v = case src of
+                 RmMem a =>
+                   if op = PUNPCKLBW ∨ op = PUNPCKLWD ∨ op = PUNPCKLDQ then
+                     load ops 4 (address_of ops s len a) s
+                   else mmx_read_q ops s len src
+               | _ => mmx_read_q ops s len src
+       in case v of
+            NONE => Fault Load
+          | SOME b =>
+              let a : word64 = w2w (x87_read_phys ops s.x87 d);
+                  r = pbinop_result 64 op (w2w a) (w2w b)
+              in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                                 rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxPackedImm op d src imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case mmx_read_q ops s len src of
+         NONE => Fault Load
+       | SOME b =>
+           let a : word64 = w2w (x87_read_phys ops s.x87 d);
+               r = pimm_result 64 op (w2w a) (w2w b) imm
+           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                              rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxShift op d imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 d);
+           r = pbinop_result 64 op (w2w a) (w2w imm)
+       in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                          rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxInsert d src imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case read_operand ops S16 s len src of
+         NONE => Fault Load
+       | SOME v =>
+           let a : word64 = w2w (x87_read_phys ops s.x87 d);
+               r = insert_lane 16 (w2n (w2w imm : word2)) (w2w a) (w2w v)
+           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                              rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxExtract d src imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 src);
+           r : word16 = w2w (a >>> (16 * w2n (w2w imm : word2)))
+       in Next (write_reg ops d (w2w r) s
+                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxMovmsk d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 src)
+       in Next (write_reg ops d (byte_signs 8 (w2w a)) s
+                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (MmxMaskmov a32 seg src mask) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let off = read_reg ops s 7w && size_mask (addr_reg_size a32);
+           a = segment_base seg s + off
+       in
+         (* Write permission includes Read across the entire operand. *)
+         if access_ok ops Write 8 s a then
+           let v : word64 = w2w (x87_read_phys ops s.x87 src);
+               m : word64 = w2w (x87_read_phys ops s.x87 mask)
+           in Next (write_masked_bytes ops 8 a (w2w v) (w2w m) s
+                    with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)
+         else Fault Store) ∧
+  execute_with ops cpu u (Movdq2q d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       Next (s with <| x87 := mmx_write ops d (w2w (read_xmm ops s src)) s.x87;
+                       rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (Movq2dq d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 src)
+       in Next (write_xmm ops d (w2w a) s
+                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtPi2Xmm pd d src) len s =
+    (let touches = case src of RmMem _ => F | _ => T in
+       if touches ∧ x87_pending s.x87 ∨ ¬pd ∧ ¬fp_masked s.mxcsr then Fault Unsupported else
+         case mmx_read_q ops s len src of
+           NONE => Fault Load
+         | SOME v =>
+             let (r, raised) =
+                   if pd then (fp_dq2pd_result s.mxcsr (w2w v), 0w)
+                   else fp_convert_lanes 2 32 CvtDQ2PS s.mxcsr (read_xmm ops s d) (w2w v)
+             in Next (write_xmm ops d r s with
+                      <| x87 := (if touches then x87_mmx s.x87 else s.x87);
+                         mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_with ops cpu u (CvtXmm2Pi pd truncate d src) len s =
+    (if x87_pending s.x87 ∨ ¬fp_masked s.mxcsr then Fault Unsupported else
+       case (if pd then read_aligned_xmm ops s len src else read_vec ops s len 8 src) of
+         Fault k => Fault k
+       | Next v =>
+           let (r, raised) =
+                 if pd then fp_pd2dq_result truncate s.mxcsr v
+                 else fp_convert_lanes 2 32 (CvtPS2DQ truncate) s.mxcsr 0w v
+           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                              mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u Emms len s =
     (if x87_pending s.x87 then Fault Unsupported
      else Next (s with <| x87 := s.x87 with <| top := 0w; tags := 0w |>;
@@ -5966,13 +6154,13 @@ Definition execute_with_def:
     Next (write_xmm ops d (read_xmm ops s x) s with rip := s.rip + n2w len) ∧
   execute_with ops cpu u (Pbinop op d src) len s =
     (case read_vec ops s len (pbinop_bytes op) src of
-       Next v => Next (write_xmm ops d (pbinop_result op (read_xmm ops s d) v) s
+       Next v => Next (write_xmm ops d (pbinop_result 128 op (read_xmm ops s d) v) s
                       with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (PbinopImm op d src imm) len s =
     (case read_vec ops s len (pimm_bytes op) src of
        Next v =>
-         Next (write_xmm ops d (pimm_result op (read_xmm ops s d) v (vex_imm_src op src imm)) s
+         Next (write_xmm ops d (pimm_result 128 op (read_xmm ops s d) v (vex_imm_src op src imm)) s
                with rip := s.rip + n2w len)
      | Fault f => Fault f) ∧
   execute_with ops cpu u (VPbinop vl op d v src) len s =
@@ -5981,8 +6169,8 @@ Definition execute_with_def:
        Fault f => Fault f
      | Next (lo, hi) =>
          Next (write_vex_vec ops vl d
-                 (pbinop_result op (read_xmm ops s v) lo)
-                 (pbinop_result op (read_ymmh ops s v) (vex_pbinop_high op lo hi)) s
+                 (pbinop_result 128 op (read_xmm ops s v) lo)
+                 (pbinop_result 128 op (read_ymmh ops s v) (vex_pbinop_high op lo hi)) s
                with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VPbinopImm vl op d v src imm) len s =
     (if vl = V256 ∧ vex_pimm_xmm op then Fault Unsupported
@@ -5990,13 +6178,13 @@ Definition execute_with_def:
        Fault f => Fault f
      | Next (lo, hi) =>
          Next (write_vex_vec ops vl d
-                 (pimm_result op (read_xmm ops s v) lo (vex_imm_src op src imm))
-                 (pimm_result op (read_ymmh ops s v) hi (vex_high_imm op imm)) s
+                 (pimm_result 128 op (read_xmm ops s v) lo (vex_imm_src op src imm))
+                 (pimm_result 128 op (read_ymmh ops s v) hi (vex_high_imm op imm)) s
                with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VPshiftImm vl sh d src imm) len s =
     (let op = packed_shift_op sh in
-       Next (write_vex_vec ops vl d (pbinop_result op (read_xmm ops s src) (w2w imm))
-                                    (pbinop_result op (read_ymmh ops s src) (w2w imm)) s
+       Next (write_vex_vec ops vl d (pbinop_result 128 op (read_xmm ops s src) (w2w imm))
+                                    (pbinop_result 128 op (read_ymmh ops s src) (w2w imm)) s
              with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VAesRound op d v src) len s =
     (case read_vex_vec ops s len 16 src of
@@ -6157,7 +6345,7 @@ Definition execute_with_def:
     Next (s with <| xmm := zero_vec_regs ops 16 s.xmm; ymmh := zero_vec_regs ops 16 s.ymmh;
                     rip := s.rip + n2w len |>) ∧
   execute_with ops cpu u (PshiftImm op x imm) len s =
-    Next (write_xmm ops x (pbinop_result op (read_xmm ops s x) (w2w imm)) s
+    Next (write_xmm ops x (pbinop_result 128 op (read_xmm ops s x) (w2w imm)) s
           with rip := s.rip + n2w len) ∧
   execute_with ops cpu u (Pblendvb sz d src) len s =
     (case read_aligned_xmm ops s len src of

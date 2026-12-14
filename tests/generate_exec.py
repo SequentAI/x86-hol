@@ -47,6 +47,7 @@ from f16c_cases import f16c_cases
 from fma_cases import fma_cases
 from fp_cases import fp_cases
 from generated import check_generated
+from mmx_cases import mmx_cases
 from x87_cases import x87_cases
 
 PAGE = 4096
@@ -548,12 +549,8 @@ def x87_term(x87: X87State, mask: int) -> str:
     return f"({words(x87.st, 20)}, 0x{x87.fcw:04x}w, 0x{x87.fsw & mask:04x}w, 0x{x87.tags:02x}w)"
 
 
-def render_x87(case: ExecCase, outcome: Outcome) -> list[str]:
+def render_x87_state(case: ExecCase, outcome: Outcome) -> list[str]:
     assert case.x87 is not None and outcome.x87 is not None
-    if outcome.mxcsr != case.mxcsr:
-        raise SystemExit(
-            f"{case.name}: expected MXCSR {case.mxcsr:#010x}, captured {outcome.mxcsr:#010x}"
-        )
     if case.x87_fault_flag:
         raised = outcome.x87.fsw & ~case.x87.fcw & 0x3F
         if (outcome.fault != "x87" or case.code[-1] != 0x9B
@@ -571,6 +568,21 @@ def render_x87(case: ExecCase, outcome: Outcome) -> list[str]:
         f"     {x87_term(outcome.x87, mask)}, 0x{mask:04x}w, 0x{outcome.rip:x}w,",
         f"     0x{case.mxcsr:08x}w,",
     )
+
+
+def render_x87(case: ExecCase, outcome: Outcome) -> list[str]:
+    if outcome.mxcsr != case.mxcsr:
+        raise SystemExit(
+            f"{case.name}: expected MXCSR {case.mxcsr:#010x}, captured {outcome.mxcsr:#010x}"
+        )
+    return render_x87_state(case, outcome)
+
+
+def render_mmx(case: ExecCase, outcome: Outcome) -> list[str]:
+    lines = render_x87_state(case, outcome)
+    lines[0] = f"    (0x{outcome.mxcsr:08x}w, {lines[0].lstrip()}"
+    lines[-1] += ")"
+    return lines
 
 
 def check_approximation(case: ExecCase, outcome: Outcome) -> Outcome:
@@ -711,7 +723,9 @@ def main() -> None:
         parser.error("--fp, --avx, --avx-fp, --f16c, --fma and --x87 require the native backend")
     if args.x87:
         families = [_Family("X87", "x87_case", "x87_case", "x87_agrees",
-                            x87_cases(), render_x87)]
+                            x87_cases(), render_x87),
+                    _Family("Mmx", "mmx_case", "mmx_case", "mmx_agrees",
+                            mmx_cases(), render_mmx)]
     elif args.f16c:
         families = [_Family("F16c", "f16c_case", "avx_fp_case", "avx_fp_agrees",
                             f16c_cases(), render_avx_fp)]

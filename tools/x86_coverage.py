@@ -113,8 +113,6 @@ EXCLUDED = {
 EXCLUDED_CLASSES = {c: why for why, names in EXCLUDED.items() for c in names.split()}
 # Classes of tiers 2 and 3 the model leaves out, with the reason.
 LEFT_OUT = {
-    "MMX register operand": "MOVDQ2Q MOVQ2DQ CVTPI2PS CVTPS2PI CVTTPS2PI CVTPI2PD CVTPD2PI "
-                            "CVTTPD2PI",
     "system call": "SYSCALL",
 }
 LEFT_OUT_CLASSES = {c: why for why, names in LEFT_OUT.items() for c in names.split()}
@@ -145,8 +143,6 @@ def tier_of(iform: str, iclass: str, isa_set: str) -> tuple[str, str]:
             return "out", EXCLUDED_CLASSES[iclass]
         return "1", ""
     if isa_set in TIER2_ISA_SETS:
-        if iform == "PMOVMSKB_GPR32_MMXq":
-            return "2", "MMX register operand"
         return "2", LEFT_OUT_CLASSES.get(iclass, "")
     if isa_set in TIER3_ISA_SETS:
         return "3", ""
@@ -191,8 +187,9 @@ LOOPS = ["LOOP", "LOOPE", "LOOPNE", "JRCXZ"]
 STRING_OPS = ["MOVS", "CMPS", "STOS", "LODS", "SCAS"]
 KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble", "Adx",
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
-         "PshiftImm", "AesRound", "VAesRound", "Pcmpd", "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan",
-         "Cmpxchg2", "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free"}
+         "PshiftImm", "MmxPacked", "MmxPackedImm", "MmxShift", "AesRound", "VAesRound", "Pcmpd",
+         "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan", "Cmpxchg2",
+         "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free"}
 
 # Constructors keyed by a lane size where they have one.
 SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr", "MmxLoad", "MmxStore"}
@@ -212,7 +209,14 @@ HOL_FORMS: dict[str, set[str]] = {
     "X87LoadCW": {"FLDCW"}, "X87StoreCW": {"FNSTCW"}, "X87StoreSW": {"FNSTSW"},
     "MmxLoad S32": {"MOVD"}, "MmxLoad S64": {"MOVQ"},
     "MmxStore S32": {"MOVD"}, "MmxStore S64": {"MOVQ"},
-    "MmxLoadQ": {"MOVQ"}, "MmxStoreQ": {"MOVQ"}, "Emms": {"EMMS"},
+    "MmxLoadQ": {"MOVQ"}, "MmxStoreQ": {"MOVQ", "MOVNTQ"}, "Emms": {"EMMS"},
+    "MmxPackedImm PSHUFW": {"PSHUFW"}, "MmxPackedImm PALIGNR": {"PALIGNR"},
+    "MmxInsert": {"PINSRW"}, "MmxExtract": {"PEXTRW"},
+    "MmxMovmsk": {"PMOVMSKB"}, "MmxMaskmov": {"MASKMOVQ"},
+    "Movdq2q": {"MOVDQ2Q"}, "Movq2dq": {"MOVQ2DQ"},
+    "CvtPi2Xmm F": {"CVTPI2PS"}, "CvtPi2Xmm T": {"CVTPI2PD"},
+    "CvtXmm2Pi F F": {"CVTPS2PI"}, "CvtXmm2Pi F T": {"CVTTPS2PI"},
+    "CvtXmm2Pi T F": {"CVTPD2PI"}, "CvtXmm2Pi T T": {"CVTTPD2PI"},
     "MovImm": {"MOV"}, "Mov": {"MOV", "MOVNTI"}, "Movx T": {"MOVSX", "MOVSXD"}, "Movx F": {"MOVZX"},
     "Cbw": {"CBW", "CWDE", "CDQE"}, "Cwd": {"CWD", "CDQ", "CQO"}, "Lea": {"LEA"},
     "Not": {"NOT"}, "Neg": {"NEG"}, "Inc": {"INC"}, "Dec": {"DEC"},
@@ -329,6 +333,8 @@ for _o in STRING_OPS:
 for _p in PBINOPS:
     HOL_FORMS[f"Pbinop {_p}"] = PBINOP_CLASSES.get(_p, {_p})
     HOL_FORMS[f"PshiftImm {_p}"] = {_p}
+    HOL_FORMS[f"MmxPacked {_p}"] = {_p}
+    HOL_FORMS[f"MmxShift {_p}"] = {_p}
 for _p in PIMMS:
     HOL_FORMS[f"PbinopImm {_p}"] = {_p}
 
@@ -419,9 +425,9 @@ for _wide, _fmt in (("F", "SS"), ("T", "SD")):
 HOL_KEY_WORDS = {
     constructor: count
     for count, names in (
-        (2, "X87ArithMem ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
+        (2, "X87ArithMem CvtPi2Xmm ScalarSD CvtSD2SI CvtSS2SI CvtPD2DQ ReadSegBase WriteSegBase "
             "VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
-        (3, "X87Arith VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
+        (3, "X87Arith CvtXmm2Pi VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
             "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
         (4, "StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
         (5, "VFmaPacked"),
@@ -864,7 +870,7 @@ def main() -> None:
         iforms = {}
         for line in subprocess.run([str(probe), "iforms"], capture_output=True, text=True,
                                    check=True).stdout.splitlines():
-            name, iclass, isa_set, _category = line.split()
+            name, iclass, isa_set = line.split()
             iforms[name] = Iform(name, iclass, isa_set, *tier_of(name, iclass, isa_set))
         sweep(probe, rng, iforms)
         rejected = rejected_words(probe, rng, args.rejected)
