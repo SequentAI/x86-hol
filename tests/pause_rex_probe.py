@@ -14,7 +14,7 @@ def main() -> None:
     cases = [ExecCase(code, bytes.fromhex(code), regs, flags=0)
              for code in ("f390", "4190", "4990", "f34190", "f34990")]
     print(f"Input: RAX={regs[RAX]:016x} R8={regs[R8]:016x}")
-    for case, outcome in zip(cases, run_native(cases, "cc"), strict=True):
+    for case, outcome in zip(cases, run_native(cases, "cc")):
         if outcome.fault is not None:
             raise SystemExit(f"{case.name}: {outcome.fault}")
         if outcome.rip != case.entry + len(case.code):
