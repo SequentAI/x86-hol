@@ -665,6 +665,14 @@ def report_stateless(cases: list[ExecCase], outcomes: list[Outcome | Skipped], *
         print(f"{feature.name}: {total - skips[feature]} {label}, {skips[feature]} feature skips")
 
 
+def check_stateless_outcome(case: ExecCase, outcome: Outcome, backend: str) -> None:
+    end = case.entry + len(case.code)
+    if outcome.fault is None and outcome.rip != end:
+        raise SystemExit(f"{case.name}: stopped at {outcome.rip:#x}, expected {end:#x}")
+    if not (is_sha_alignment_probe(case) and outcome.fault is None):
+        check_outcomes([case], [outcome], backend, check_all_faults=True)
+
+
 def capture_stateless(directory: Path, cases: list[ExecCase], cc: str) -> None:
     run = run_native(cases, cc)
     bound = [f"{stateless_binding(run.cpu, case, line)} {line}"
@@ -674,14 +682,18 @@ def capture_stateless(directory: Path, cases: list[ExecCase], cc: str) -> None:
     outcomes = stateless_outcomes(cases, run)
     for case, outcome in zip(cases, outcomes, strict=True):
         if isinstance(outcome, Outcome):
-            if outcome.fault is None and outcome.rip != case.entry + len(case.code):
-                raise SystemExit(f"{case.name}: stopped at {outcome.rip:#x} before the instruction completed")
-            if not (is_sha_alignment_probe(case) and outcome.fault is None):
-                check_outcomes([case], [outcome], "native", check_all_faults=True)
+            check_stateless_outcome(case, outcome, "native")
     report_stateless(cases, outcomes, label="recorded native outcomes")
 
 
-def read_stateless_capture(path: Path, cases: list[ExecCase]) -> list[Outcome | Skipped]:
+@dataclass(frozen=True)
+class StatelessCapture:
+    path: Path
+    cpu: NativeCpu
+    outcomes: list[Outcome | Skipped]
+
+
+def read_stateless_capture(path: Path, cases: list[ExecCase]) -> StatelessCapture:
     lines = path.read_text().splitlines()
     header_size = len(NativeCpu.PREFIXES)
     cpu = NativeCpu.parse(lines[:header_size])
@@ -691,52 +703,118 @@ def read_stateless_capture(path: Path, cases: list[ExecCase]) -> list[Outcome | 
         if binding != stateless_binding(cpu, case, line):
             raise SystemExit(f"{path.name}: {case.name}: observation binding differs")
         outputs.append(line)
-    return stateless_outcomes(cases, NativeCapture(cpu, tuple(outputs)))
+    return StatelessCapture(path, cpu, stateless_outcomes(cases, NativeCapture(cpu, tuple(outputs))))
 
 
 def stateless_render(case: ExecCase, outcome: Outcome) -> list[str]:
     return render_avx_fp(case, outcome) if case.avx else render_fp(case, outcome)
 
 
-def load_stateless(directory: Path, cases: list[ExecCase]) -> list[Outcome]:
-    captures = {path: read_stateless_capture(path, cases) for path in sorted(directory.glob("*.txt"))}
-    outcomes = []
+@dataclass(frozen=True)
+class StatelessSample:
+    path: Path
+    cpu: NativeCpu
+    outcome: Outcome
+
+
+@dataclass(frozen=True)
+class StatelessReplay:
+    case: ExecCase
+    samples: list[StatelessSample]
+
+    def expected(self, cpu: NativeCpu) -> Outcome:
+        if not is_sha_alignment_probe(self.case):
+            return self.samples[0].outcome
+        vendor_samples = [sample for sample in self.samples if sample.cpu.vendor == cpu.vendor]
+        if not vendor_samples:
+            raise SystemExit(f"{self.case.name}: no native observation for CPU vendor {cpu.vendor}")
+        return next((sample.outcome for sample in vendor_samples if sample.cpu.model == cpu.model),
+                    vendor_samples[0].outcome)
+
+    def check_agreement(self) -> None:
+        references: dict[str, StatelessSample] = {}
+        profiled = is_sha_alignment_probe(self.case)
+        for sample in self.samples:
+            key = sample.cpu.vendor if profiled else ""
+            reference = references.setdefault(key, sample)
+            check_stateless_outcome(self.case, sample.outcome, sample.path.name)
+            if stateless_render(self.case, reference.outcome) != stateless_render(self.case, sample.outcome):
+                raise SystemExit(
+                    f"{self.case.name}: native captures {reference.path.name} and {sample.path.name} disagree"
+                )
+        if profiled and not {"AuthenticAMD", "GenuineIntel"} <= references.keys():
+            raise SystemExit(f"{self.case.name}: SHA alignment replay requires both AMD and Intel observations")
+
+
+def load_stateless(directory: Path, cases: list[ExecCase]) -> list[StatelessReplay]:
+    captures = [read_stateless_capture(path, cases) for path in sorted(directory.glob("*.txt"))]
+    replays = []
     for index, case in enumerate(cases):
-        valid = [(path, items[index]) for path, items in captures.items()
-                 if not isinstance(items[index], Skipped)]
-        if not valid:
+        samples = []
+        for capture in captures:
+            outcome = capture.outcomes[index]
+            if isinstance(outcome, Outcome):
+                samples.append(StatelessSample(capture.path, capture.cpu, outcome))
+        if not samples:
             raise SystemExit(f"{case.name}: no native observation in {directory}")
-        first, result = valid[0]
-        expected = stateless_render(case, result)
-        for other, candidate in valid[1:]:
-            if stateless_render(case, candidate) != expected:
-                raise SystemExit(f"{case.name}: native captures {first.name} and {other.name} disagree")
-        outcomes.append(result)
-    check_outcomes(cases, outcomes, "recorded", check_all_faults=True)
-    return outcomes
+        replay = StatelessReplay(case, samples)
+        replay.check_agreement()
+        replays.append(replay)
+    return replays
 
 
-def check_stateless_live(cases: list[ExecCase], recorded: list[Outcome], cc: str) -> None:
-    outcomes = stateless_outcomes(cases, run_native(cases, cc))
-    for case, outcome, expected in zip(cases, outcomes, recorded, strict=True):
-        if not isinstance(outcome, Skipped) and stateless_render(case, outcome) != stateless_render(case, expected):
-            raise SystemExit(f"{case.name}: live native outcome differs from the committed observation")
+def check_stateless_live(cases: list[ExecCase], recorded: list[StatelessReplay], cc: str) -> None:
+    run = run_native(cases, cc)
+    outcomes = stateless_outcomes(cases, run)
+    for replay, outcome in zip(recorded, outcomes, strict=True):
+        if isinstance(outcome, Outcome):
+            check_stateless_outcome(replay.case, outcome, "live native")
+            expected = replay.expected(run.cpu)
+            if stateless_render(replay.case, outcome) != stateless_render(replay.case, expected):
+                raise SystemExit(f"{replay.case.name}: live native outcome differs from the committed observation")
     report_stateless(cases, outcomes, label="live matches")
 
 
+def render_sha_profile(case: ExecCase, outcome: Outcome) -> list[str]:
+    opcode = case.name.split(maxsplit=1)[0].upper()
+    unaligned = "T" if outcome.fault is None else "F"
+    lines = [f"    (({opcode}, {unaligned}),", *render_fp(case, outcome)]
+    lines[-1] += ")"
+    return lines
+
+
+@dataclass(frozen=True)
+class _StatelessCase:
+    case: ExecCase
+    outcome: Outcome
+
+
 def sync_stateless(directory: Path, cases: list[ExecCase], *, check: bool, live: bool, cc: str) -> None:
-    outcomes = load_stateless(directory / "stateless-observations", cases)
+    recorded = load_stateless(directory / "stateless-observations", cases)
     if live:
-        check_stateless_live(cases, outcomes, cc)
+        check_stateless_live(cases, recorded, cc)
+    legacy: list[_StatelessCase] = []
+    vex: list[_StatelessCase] = []
+    sha: list[_StatelessCase] = []
+    for replay in recorded:
+        case = replay.case
+        if is_sha_alignment_probe(case):
+            vendors = {sample.cpu.vendor: sample for sample in replay.samples}
+            for vendor, sample in vendors.items():
+                sha.append(_StatelessCase(replace(case, name=f"{case.name} ({vendor})"), sample.outcome))
+        else:
+            group = vex if case.avx else legacy
+            group.append(_StatelessCase(case, replay.samples[0].outcome))
     families = [
         _Family("StatelessLegacy", "stateless_legacy_case", "fp_case",
-                "stateless_legacy_agrees", [case for case in cases if case.avx is None], render_fp),
+                "stateless_legacy_agrees", [row.case for row in legacy], render_fp),
         _Family("StatelessVex", "stateless_vex_case", "avx_fp_case",
-                "stateless_vex_agrees", [case for case in cases if case.avx is not None], render_avx_fp),
+                "stateless_vex_agrees", [row.case for row in vex], render_avx_fp),
+        _Family("StatelessSha", "stateless_sha_case", "(sha_op # bool) # fp_case",
+                "stateless_sha_agrees", [row.case for row in sha], render_sha_profile),
     ]
-    for has_ymm, family in zip((False, True), families, strict=True):
-        bodies = [family.render(case, outcome) for case, outcome in zip(cases, outcomes, strict=True)
-                  if (case.avx is not None) == has_ymm]
+    for rows, family in zip((legacy, vex, sha), families, strict=True):
+        bodies = [family.render(row.case, row.outcome) for row in rows]
         family.sync(directory, family.sources(bodies), "recorded native hardware", check=check)
 
 

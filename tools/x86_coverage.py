@@ -862,6 +862,20 @@ class IformReport:
         return f"{self.state}, {self.decoded}/{self.in_scope}, NOT EXPECTED"
 
 
+def print_stateless_gate(report: list[IformReport]) -> int:
+    forms = [form for form in report if form.tier == "C"]
+    totals = Counter(form.isa_set for form in forms)
+    covered = Counter(form.isa_set for form in forms if form.state == "covered")
+    for name in sorted(STATELESS_ISA_SETS):
+        print(f"{name}: {covered[name]}/{totals[name]} iforms")
+    failures = len(STATELESS_ISA_SETS - totals.keys())
+    for form in forms:
+        if reason := form.coverage_gap():
+            print(f"  {form.iform}: {reason}")
+            failures += 1
+    return failures
+
+
 def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
     gaps = [r for r in report if r.tier == "1" and r.state not in ("covered", "unreached")]
     if gaps:
@@ -875,17 +889,12 @@ def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
     for name in sorted(UNREACHABLE.keys() - TIER3_UNREACHABLE.keys() - unreached):
         print(f"  {name}: expected unreached, but reached")
 
-    stateless = Counter(r.isa_set for r in report if r.tier == "C")
-    covered = Counter(r.isa_set for r in report if r.tier == "C" and r.state == "covered")
-    for name in sorted(STATELESS_ISA_SETS):
-        print(f"{name}: {covered[name]}/{stateless[name]} iforms")
-    failures = {"2": 0, "3": 0, "C": len(STATELESS_ISA_SETS - stateless.keys())}
+    failures = {"2": 0, "3": 0}
     for tier in failures:
         forms = [r for r in report if r.tier == tier]
-        if tier != "C":
-            left_out = Counter(r.excluded for r in forms if r.excluded)
-            print(f"tier {tier} iforms left out: " + ", ".join(
-                f"{n} {why}" for why, n in sorted(left_out.items())))
+        left_out = Counter(r.excluded for r in forms if r.excluded)
+        print(f"tier {tier} iforms left out: " + ", ".join(
+            f"{n} {why}" for why, n in sorted(left_out.items())))
         allowed_unreached = TIER3_UNREACHABLE if tier == "3" else {}
         unreached = {r.iform for r in forms if r.state == "unreached"}
         for name, reason in sorted(allowed_unreached.items()):
@@ -898,6 +907,7 @@ def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
             if r.iform not in allowed_unreached and (reason := r.coverage_gap()):
                 print(f"  {r.iform}: {reason}")
                 failures[tier] += 1
+    failures["C"] = print_stateless_gate(report)
     return failures
 
 

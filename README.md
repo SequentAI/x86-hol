@@ -95,9 +95,12 @@ A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, 16-bit BSWAP, and the
 scalar and packed RCP and RSQRT approximations. A proof can assume the
 CPU's result as a function of the instruction's operands.
-`default_cpu` returns `NONE` for each of these operations, which produces
-`Fault Unsupported`. Any successful step under `default_cpu` has the same
-result for every `x86_cpu`.
+The CPU profile also selects, per SHA opcode, whether an unaligned legacy
+memory operand faults for alignment or proceeds to a permission-checked
+load. Aligned and register SHA forms are independent of that policy.
+`default_cpu` leaves the CPU-dependent results and alignment policy
+unspecified, so those cases produce `Fault Unsupported`. Any successful
+step under `default_cpu` has the same result for every `x86_cpu`.
 
 RCP and RSQRT require a CPU answer for each active lane, with subnormal
 inputs converted to signed zero. The model supplies the result for
@@ -120,7 +123,8 @@ for `cv_eval`. The executable step takes a `finite_cpu` profile and refines
 the functional step under `abstract_cpu` for that profile. `CpuFault`
 corresponds to `default_cpu`. `CpuDeFacto` preserves the destination of
 zero-source BSF/BSR and clears the low word on 16-bit BSWAP.
-`CpuApprox` supplies finite lookup tables for RCP and RSQRT.
+`CpuApprox` supplies finite lookup tables for RCP and RSQRT. `CpuSha`
+supplies per-opcode unaligned SHA policies.
 
 The conformance theories check decoded instructions and their lengths
 against `llvm-objdump`, and check execution and fault outcomes against
@@ -183,8 +187,11 @@ instruction.
 `--stateless` checks SHA, 256-bit VAES and VPCLMULQDQ, GFNI and AVX-VNNI.
 It compares native results on x86-64 Linux for each case the CPU and OS
 support and reports feature skips for the others. The HOL replay still
-checks every case against the committed native observations. Each
-observation binds the instruction bytes, input state, defined output
+checks every case against the committed native observations. Unaligned
+SHA replays check both observed CPU policies for each opcode and verify
+that the default CPU faults on the instruction. Other cases require
+agreement across all recorded CPUs that support them. Each observation
+binds the instruction bytes and length, input state, defined output
 fields and recording CPU's CPUID and XCR0 values to the native outcome.
 Use `--stateless --recorded --check` to check the generated HOL sources
 without running on x86-64 Linux. To capture observations for the sets a

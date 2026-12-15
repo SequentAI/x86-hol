@@ -83,13 +83,17 @@ class Skipped:
 class NativeCpu:
     record: tuple[str, ...]
     available: CpuFeature
+    vendor: str
+    model: str
     PREFIXES = ("CPU vendor ", "CPU model ", "CPU features ", "CPUID ", "Native feature mask ")
 
     @classmethod
     def parse(cls, lines: list[str]) -> "NativeCpu":
         if not all(line.startswith(key) for line, key in zip(lines, cls.PREFIXES, strict=True)):
             raise ValueError("invalid native CPU record")
-        return cls(tuple(lines), CpuFeature(int(lines[-1].split()[-1], 16)))
+        vendor = lines[0].removeprefix("CPU vendor ").strip()
+        model = lines[1].removeprefix("CPU model ").strip()
+        return cls(tuple(lines), CpuFeature(int(lines[-1].split()[-1], 16)), vendor, model)
 
 
 @dataclass(frozen=True)
