@@ -10,6 +10,7 @@ Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt
 Datatype:
   finite_cpu = CpuFault | CpuDeFacto
              | CpuApprox ((word32 # word32) list) ((word32 # word32) list)
+             | CpuSha ((sha_op # bool) list)
 End
 
 Definition abstract_cpu_def:
@@ -18,7 +19,9 @@ Definition abstract_cpu_def:
     default_cpu with <| bit_scan_zero := (λrev sz d. SOME d);
                         bswap16 := (λv. SOME 0w) |> ∧
   abstract_cpu (CpuApprox rcp rsqrt) =
-    default_cpu with <| rcp32 := ALOOKUP rcp; rsqrt32 := ALOOKUP rsqrt |>
+    default_cpu with <| rcp32 := ALOOKUP rcp; rsqrt32 := ALOOKUP rsqrt |> ∧
+  abstract_cpu (CpuSha rules) =
+    default_cpu with sha_unaligned := ALOOKUP rules
 End
 
 Triviality abstract_cpu_bit_scan_zero:
@@ -46,6 +49,13 @@ Triviality abstract_cpu_approx:
     (case c of CpuApprox rcp rsqrt => ALOOKUP rcp x | _ => NONE) ∧
   (abstract_cpu c).rsqrt32 x =
     (case c of CpuApprox rcp rsqrt => ALOOKUP rsqrt x | _ => NONE)
+Proof
+  Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
+QED
+
+Triviality abstract_cpu_sha:
+  (abstract_cpu c).sha_unaligned op =
+    case c of CpuSha rules => ALOOKUP rules op | _ => NONE
 Proof
   Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
 QED
@@ -298,6 +308,14 @@ Triviality abstract_read_aligned_xmm:
 Proof
   Cases_on `src` >>
   simp[read_aligned_xmm_def, abstract_reads, abstract_address_of, abstract_load128]
+QED
+
+Triviality abstract_read_sha_xmm:
+  read_sha_xmm functional_storage cpu op (abstract_state s) len src =
+    read_sha_xmm finite_storage cpu op s len src
+Proof
+  Cases_on `src` >>
+  simp[read_sha_xmm_def, abstract_reads, abstract_address_of, abstract_load128]
 QED
 
 Triviality abstract_read_vex_vec:
@@ -633,6 +651,7 @@ Proof
          abstract_execute_vcvtph2ps, abstract_execute_vcvtps2ph,
          abstract_execute_vfma,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
+         abstract_read_sha_xmm,
          abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, write_vex_vec_def,
          abstract_maskmov, abstract_write_masked_bytes, abstract_segment_base, abstract_read_gather,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
@@ -824,6 +843,10 @@ Definition cv_read_aligned_xmm_def:
   cv_read_aligned_xmm s len src = read_aligned_xmm finite_storage s len src
 End
 
+Definition cv_read_sha_xmm_def:
+  cv_read_sha_xmm cpu op s len src = read_sha_xmm finite_storage (abstract_cpu cpu) op s len src
+End
+
 Definition cv_read_vec_def:
   cv_read_vec s len n src = read_vec finite_storage s len n src
 End
@@ -991,7 +1014,7 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_x87_push_float_def, cv_x87_store_result_def,
                cv_x87_extract_result_def, cv_x87_remainder_write_def,
                cv_mmx_read_q_def, cv_mmx_write_q_def, cv_mmx_write_def,
-               cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
+               cv_store128_def, cv_read_aligned_xmm_def, cv_read_sha_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
                cv_write_operand_def, cv_write_sized_def, cv_push_def, cv_enter_frames_eq,
                cv_string_step_def, cv_execute_fp_arithmetic_def, cv_fp_approx_lane_def,
@@ -1035,7 +1058,7 @@ fun specialise_clause th =
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
     |> SIMP_RULE (srw_ss()) [finite_storage_apply, abstract_cpu_def,
                               abstract_cpu_bit_scan_zero, abstract_cpu_shld16_over,
-                              abstract_cpu_bswap16, abstract_cpu_approx]
+                              abstract_cpu_bswap16, abstract_cpu_approx, abstract_cpu_sha]
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
   end;
 
@@ -1159,7 +1182,8 @@ val () = app translate [address_offset_def, add_address_disp_def, segment_base_d
                         gather_address_def];
 val () = translate cv_address_of_def;
 val () = app translate_specialised
-  [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_vec_def, read_vex_vec_def, maskmov_def, write_sized_def,
+  [load_def, store_def, load128_def, store128_def, read_aligned_xmm_def, read_sha_xmm_def,
+   read_vec_def, read_vex_vec_def, maskmov_def, write_sized_def,
    store_vex_vec_def, pcmpstr_result_def, read_operand_def, write_operand_def, push_def,
    gather_load_def];
 val () = translate_specialised

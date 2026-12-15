@@ -111,15 +111,16 @@ Datatype:
   size = S8 | S16 | S32 | S64
 End
 
-(* CPU-defined choices for results that the architecture leaves undefined.
-   NONE keeps the model fail-closed with Fault Unsupported. *)
+(* CPU-specific instruction behaviour. NONE keeps the model fail-closed
+   with Fault Unsupported where a CPU choice is required. *)
 Datatype:
   x86_cpu = <|
     bit_scan_zero : bool -> size -> word64 -> word64 option;
     shld16_over : bool -> word16 -> word16 -> word8 -> word16 option;
     bswap16 : word16 -> word16 option;
     rcp32 : word32 -> word32 option;
-    rsqrt32 : word32 -> word32 option
+    rsqrt32 : word32 -> word32 option;
+    sha_unaligned : sha_op -> bool option
   |>
 End
 
@@ -129,7 +130,8 @@ Definition default_cpu_def:
     shld16_over := K (K (K (K (NONE : word16 option))));
     bswap16 := K (NONE : word16 option);
     rcp32 := K (NONE : word32 option);
-    rsqrt32 := K (NONE : word32 option)
+    rsqrt32 := K (NONE : word32 option);
+    sha_unaligned := K (NONE : bool option)
   |>
 End
 
@@ -4316,6 +4318,17 @@ Definition read_aligned_xmm_def:
            | SOME value => Next value
 End
 
+Definition read_sha_xmm_def:
+  read_sha_xmm ops cpu op s len (RmReg r) = Next (read_xmm ops s r) ∧
+  read_sha_xmm ops cpu op s len (RmHigh r) = Fault Unsupported ∧
+  read_sha_xmm ops cpu op s len (RmMem a) =
+    let addr = address_of ops s len a in
+      if addr && 15w = 0w ∨ cpu.sha_unaligned op = SOME T then
+        (case load128 ops addr s of NONE => Fault Load | SOME value => Next value)
+      else if cpu.sha_unaligned op = SOME F then Fault Alignment
+      else Fault Unsupported
+End
+
 (* A Pbinop source: a register, an aligned 16-byte memory operand, or an
    n-byte memory operand (n < 16, no alignment) zero-extended. *)
 Definition read_vec_def:
@@ -6586,7 +6599,7 @@ Definition execute_with_def:
                                     (pbinop_result 128 op (read_ymmh ops s src) (w2w imm)) s
              with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (Sha op d src imm) len s =
-    (case read_aligned_xmm ops s len src of
+    (case read_sha_xmm ops cpu op s len src of
        Fault f => Fault f
      | Next b =>
          Next (write_xmm ops d (sha_result op (read_xmm ops s d) b (read_xmm ops s 0w) imm) s
@@ -6850,7 +6863,10 @@ Proof
   >- (rename1 `vfp_approx_layout fmt` >> Cases_on `fmt` >>
       simp[vfp_approx_layout_def, AllCaseEqs()])
   >~ [`fp_approx_result default_cpu`]
-  >- simp[AllCaseEqs()] >>
+  >- simp[AllCaseEqs()]
+  >~ [`read_sha_xmm ops default_cpu op s len src`]
+  >- (Cases_on `src` >>
+      simp[read_sha_xmm_def, default_cpu_def, AllCaseEqs()] >> metis_tac[]) >>
   simp[]
 QED
 

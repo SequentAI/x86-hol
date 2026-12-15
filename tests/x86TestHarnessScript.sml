@@ -170,7 +170,15 @@ Definition stateless_vex_agrees_def:
     avx_agrees_mxcsr CpuFault mxcsr expected T c
 End
 
-val () = app cv_auto_trans [stateless_legacy_agrees_def, stateless_vex_agrees_def];
+Definition stateless_sha_agrees_def:
+  stateless_sha_agrees cpu ((mxcsr, expected, (code, input, outcome, data, stack)) : fp_case) ⇔
+    agrees_mxcsr cpu mxcsr expected (code, input, outcome, data, stack) ∧
+    FST (observe_run CpuFault (Faulted Unsupported) (test_state code input with mxcsr := mxcsr)) =
+      SOME Unsupported
+End
+
+val () = app cv_auto_trans
+  [stateless_legacy_agrees_def, stateless_vex_agrees_def, stateless_sha_agrees_def];
 
 Definition st_snapshot_def:
   st_snapshot 0 r st = [] : word80 list ∧
