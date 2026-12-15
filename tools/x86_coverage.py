@@ -24,12 +24,13 @@ Words with an FS or GS segment prefix or a LOCK prefix on a non-`*_LOCK`
 iform are reported in rows of their own and do not count towards their
 iform. So are VEX words after a REX, 66, F2 or F3 byte, which the SDM
 makes #UD (XED reads some of them, such as 40 2E C4 ..., as the VEX
-instruction).
+instruction). Diamond Rapids also decodes APX REX2 prefixes. Those words
+get their own row because APX gives legacy iforms additional encodings.
 
-Tier-1 iforms the sweep can't reach are XED's forms for other modes (32-bit
-operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
-invalid); UNREACHABLE names each with its reason, and the report flags any
-other unreached tier-1 iform and any of these the sweep reaches.
+Tier-1 iforms the sweep can't reach are XED's forms for other modes or
+hint opcodes Diamond Rapids names differently. UNREACHABLE names each
+with its reason, and the report flags any other unreached tier-1 iform
+and any of these the sweep reaches.
 
 Tier-2 and tier-3 forms the model leaves out are named by class in
 LEFT_OUT with the reason. The tool exits non-zero when a tier-2 or tier-3
@@ -524,7 +525,7 @@ PREFIX_SETS += [[0x67], [0x66, 0x67], [0xF3, 0x67], [0x48, 0x66], [0x44, 0xF2], 
                 [0x48, 0x67], [0xF0], [0x64], [0x65]]
 REXES = [None, *range(0x40, 0x50)]
 # A word's row: the prefixes that keep it from counting towards its iform.
-ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment"}
+ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment", 0xD5: "REX2 (APX)"}
 BEFORE_VEX = "REX, 66, F2 or F3 before VEX"
 # Prefix orders swept before VEX words: segment and 67 prefixes are allowed
 # there, REX, 66, F2, F3 and LOCK make the word #UD.
