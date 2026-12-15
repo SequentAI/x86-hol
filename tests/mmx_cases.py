@@ -101,6 +101,7 @@ def mmx_cases() -> list[ExecCase]:
     add("MASKMOVQ with a zero mask still enters MMX state", "0ff7c1",
         x87=replace(start, st=(start.st[0], 0x3FFF << 64, *start.st[2:])),
         data=bytes(range(8)), expected_data=(0, bytes(range(8))))
+    # On EPYC 7763, the page-fault frame had TOP=0 and FTW=0xff.
     add("MASKMOVQ requires writable memory", "0ff7c1", data=bytes(8), data_prot="r", expected_fault="store")
     add("MOVDQ2Q writes MM0 from XMM9", "f2450fd6c1")
     add("MOVQ2DQ writes XMM8 from MM1", "f3450fd6c1", expected_xmm=(8, b))

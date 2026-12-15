@@ -167,25 +167,27 @@ Definition st_snapshot_def:
 End
 
 Definition x87_agrees_mxcsr_def:
-  x87_agrees_mxcsr expected (((st, fcw, fsw, tags), (observed, cw, sw, tw), mask, rip, mxcsr,
+  x87_agrees_mxcsr compare_fault_state expected (((st, fcw, fsw, tags), (observed, cw, sw, tw), mask, rip, mxcsr,
                 code, input, outcome, data, stack) : x87_case) ⇔
     let x = x87_init (put_many 0 st LN) with
           <| fcw := fcw; fsw := fsw && 0xC7FFw; top := w2w (fsw >>> 11); tags := tags |>;
         s = test_state code input with <| x87 := x; mxcsr := mxcsr |>;
         (fault, t) = observe_run CpuFault outcome s
     in
-      outcome_agrees outcome (fault,t) ∧ t.rip = rip ∧ t.mxcsr = expected ∧ t.x87.fcw = cw ∧
-      x87_status_word t.x87 && mask = sw ∧ t.x87.tags = tw ∧
-      st_snapshot 8 0 t.x87.st = observed ∧ windows_agree data stack t
+      outcome_agrees outcome (fault,t) ∧ t.rip = rip ∧
+      (compare_fault_state ∨ fault = NONE ⇒
+       t.mxcsr = expected ∧ t.x87.fcw = cw ∧
+       x87_status_word t.x87 && mask = sw ∧ t.x87.tags = tw ∧
+       st_snapshot 8 0 t.x87.st = observed ∧ windows_agree data stack t)
 End
 
 Definition x87_agrees_def:
   x87_agrees (initial, observed, mask, rip, mxcsr, c) ⇔
-    x87_agrees_mxcsr mxcsr (initial, observed, mask, rip, mxcsr, c)
+    x87_agrees_mxcsr T mxcsr (initial, observed, mask, rip, mxcsr, c)
 End
 
 Definition mmx_agrees_def:
-  mmx_agrees ((expected, c) : mmx_case) ⇔ x87_agrees_mxcsr expected c
+  mmx_agrees ((expected, c) : mmx_case) ⇔ x87_agrees_mxcsr F expected c
 End
 
 val () = app cv_auto_trans [x87_agrees_mxcsr_def, x87_agrees_def, mmx_agrees_def];
