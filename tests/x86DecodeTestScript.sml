@@ -47,3 +47,14 @@ Theorem lock_before_vex_rejected:
 Proof
   EVAL_TAC
 QED
+
+Theorem pause_rexb_decode:
+  decode [0xF3w; 0x41w; 0x90w] = Decoded (PauseRexB S32) 3 ∧
+  decode [0xF3w; 0x49w; 0x90w] = Decoded (PauseRexB S64) 3 ∧
+  decode [0x66w; 0xF3w; 0x41w; 0x90w] = Decoded (PauseRexB S16) 4 ∧
+  decode [0xF3w; 0x66w; 0x41w; 0x90w] = Decoded (PauseRexB S16) 4 ∧
+  decode [0xF3w; 0x48w; 0x90w] = Decoded Nop 3 ∧
+  decode [0xF2w; 0x41w; 0x90w] = Decoded (Xchg S32 (RmReg 8w) (RmReg 0w)) 3
+Proof
+  EVAL_TAC
+QED
