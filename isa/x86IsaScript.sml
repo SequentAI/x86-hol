@@ -5401,8 +5401,7 @@ Definition x87_compare_result_def:
         c1 = (integer_flags ∧ ¬empty ∧ word_bit 9 x.fsw ∧ u.OF);
         y = x with fsw := ((x.fsw || flags) && ¬0x0200w) || (if c1 then 0x0200w else 0w);
         z = if integer_flags then y else x87_cc cond F y
-    in if flags && ¬x.fcw && 0x3Fw ≠ 0w ∨
-          integer_flags ∧ word_bit 1 flags then Fault Unsupported
+    in if flags && ¬x.fcw && 0x3Fw ≠ 0w then Fault Unsupported
        else Next (s with <| x87 := (if pops = 0 then z
                                    else if pops = 1 then x87_pop z else x87_pop (x87_pop z));
                             flags := (if integer_flags then cond else s.flags);
@@ -5976,10 +5975,14 @@ Definition execute_with_def:
                         (word_bit 4 x.fcw) F (x87_read_phys ops x x.top) (x87_load_integer sz w)
            in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
   execute_with ops cpu u (X87Compare quiet int_flags pops i) len s =
-    (let x = s.x87; src = x.top + i in
-       if x87_pending x then Fault Unsupported else
-       x87_compare_result u int_flags pops (x87_empty x x.top ∨ x87_empty x src)
-         (f80_compare quiet F (x87_read_phys ops x x.top) (x87_read_phys ops x src)) len s) ∧
+    (let x = s.x87; src = x.top + i;
+         empty = (x87_empty x x.top ∨ x87_empty x src);
+         a = x87_read_phys ops x x.top;
+         b = x87_read_phys ops x src
+     in if x87_pending x ∨
+           int_flags ∧ ¬empty ∧ (f80_denormal (f80_class a) ∨ f80_denormal (f80_class b))
+        then Fault Unsupported
+        else x87_compare_result u int_flags pops empty (f80_compare quiet F a b) len s) ∧
   execute_with ops cpu u (X87CompareMem dbl pop a) len s =
     (let x = s.x87 in
        if x87_pending x then Fault Unsupported else

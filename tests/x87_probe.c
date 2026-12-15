@@ -346,8 +346,15 @@ static void compute(enum x87_op op, struct binary80 x, struct binary80 y) {
 }
 
 static void integer_compare(const struct fx_image *seed) {
+  enum { NORMAL, DENORMAL, UNMASKED_DENORMAL, UNDERFLOW, DENORMAL_QNAN,
+         UNMASKED_DENORMAL_QNAN };
   static const char *const scenarios[] = {
-    "normal", "masked denormal", "unmasked denormal", "masked stack underflow"
+    [NORMAL] = "normal",
+    [DENORMAL] = "masked denormal",
+    [UNMASKED_DENORMAL] = "unmasked denormal",
+    [UNDERFLOW] = "masked stack underflow",
+    [DENORMAL_QNAN] = "masked denormal and qnan",
+    [UNMASKED_DENORMAL_QNAN] = "unmasked denormal and qnan"
   };
   struct sigaction previous, action = {.sa_sigaction = conversion_fault, .sa_flags = SA_SIGINFO};
   sigemptyset(&action.sa_mask);
@@ -358,9 +365,11 @@ static void integer_compare(const struct fx_image *seed) {
   for (unsigned i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
     struct fx_image input = *seed, out, after;
     input.fsw |= 0x0200;
-    if (i == 1 || i == 2) input.st[0].value = (struct binary80){1, 0};
-    if (i == 2) input.fcw &= ~2u;
-    if (i == 3) input.ftw &= ~(1u << ((top(input.fsw) + 1) % 8));
+    if (i != NORMAL && i != UNDERFLOW) input.st[0].value = (struct binary80){1, 0};
+    if (i == DENORMAL_QNAN || i == UNMASKED_DENORMAL_QNAN)
+      input.st[1].value = (struct binary80){UINT64_C(0xc000000000000000), 0x7fff};
+    if (i == UNMASKED_DENORMAL || i == UNMASKED_DENORMAL_QNAN) input.fcw &= ~2u;
+    if (i == UNDERFLOW) input.ftw &= ~(1u << ((top(input.fsw) + 1) % 8));
     for (unsigned quiet = 0; quiet < 2; quiet++) {
       unsigned char cf, pf, zf;
 #define COMPARE(insn) \

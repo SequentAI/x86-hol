@@ -188,20 +188,32 @@ val () =
   if aconv (rhs (concl result)) expected then ignore (save_thm ("a32_rip_relative_truncates_the_address", result))
   else raise Fail ("a32_rip_relative_truncates_the_address: got " ^ term_to_string (rhs (concl result)));
 
-fun x87_compare_start operand status =
+val x87_two = ``0x40008000000000000000w:word80``;
+val x87_denormal = ``1w:word80``;
+val x87_qnan = ``0x7FFFC000000000000000w:word80``;
+val x87_clear_status = ``0w:word16``;
+
+fun x87_compare_start left right status =
   let
     val stack = rhs (concl (EVAL
-      ``x87_init (put_many 0 [^operand; 0x40008000000000000000w:word80] LN)
+      ``x87_init (put_many 0 [^left; ^right] LN)
           with <| tags := 3w; fsw := ^status |>``))
   in
     ``^start with x87 := ^stack``
   end;
 
-val denormal_start = x87_compare_start ``1w:word80`` ``0w:word16``;
+val denormal_start = x87_compare_start x87_denormal x87_two x87_clear_status;
 val () = check_fault "fucomip_rejects_vendor_dependent_denormal_flag"
   ``place 0x100100 [0xDFw; 0xE9w] ^denormal_start`` ``Unsupported``;
+val denormal_qnan_start = x87_compare_start x87_denormal x87_qnan x87_clear_status;
+val () = check_fault "fucomip_rejects_denormal_with_qnan"
+  ``place 0x100100 [0xDFw; 0xE9w] ^denormal_qnan_start`` ``Unsupported``;
+val qnan_denormal_start = x87_compare_start x87_qnan x87_denormal x87_clear_status;
+val () = check_fault "fcomip_rejects_qnan_with_denormal"
+  ``place 0x100100 [0xDFw; 0xF1w] ^qnan_denormal_start`` ``Unsupported``;
 
-val compare_c1_start = x87_compare_start ``0x3FFF8000000000000000w:word80`` ``0x4700w:word16``;
+val compare_c1_start =
+  x87_compare_start ``0x3FFF8000000000000000w:word80`` x87_two ``0x4700w:word16``;
 val compare_cc = ``λr:finite_state x86_result.
   case r of Next s => SOME (s.x87.fsw && 0x4700w) | Fault _ => NONE``;
 
@@ -226,6 +238,7 @@ val () = app (fn insn => app (check_compare_c1 insn)
    ("fucomi", ``[0xDBw; 0xE9w]:word8 list``),
    ("fucomip", ``[0xDFw; 0xE9w]:word8 list``)];
 
-val partial_start = x87_compare_start ``0x40408000000000000000w:word80`` ``0w:word16``;
+val partial_start =
+  x87_compare_start ``0x40408000000000000000w:word80`` x87_two x87_clear_status;
 val () = check_fault "fprem_rejects_partial_reduction"
   ``place 0x100100 [0xD9w; 0xF8w] ^partial_start`` ``Unsupported``;

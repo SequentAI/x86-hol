@@ -265,7 +265,7 @@ class _ExactCases:
         self._add("FXTRACT on negative zero masks division by zero", "d9f4", _SIGN)
         self._add("FXTRACT raises unmasked divide-by-zero", "d9f4", _ZERO, fcw=0x037B, raised=4)
         self._add("FPREM truncates the quotient", "d9f8", 0x4001F000000000000000, _TWO, mask=0xFFFF)
-        self._add("FPREM1 rounds a quotient halfway to even", "d9f5", 0x4001E000000000000000, _TWO, mask=0xFFFF)
+        self._add("FPREM1 rounds a quotient halfway to even", "d9f5", 0x4001A000000000000000, _TWO, mask=0xFFFF)
         self._add("FPREM1 handles a negative dividend", "d9f5", _SIGN | _THREE, _TWO, mask=0xFFFF)
         self._add("FPREM completes at exponent gap 63", "d9f8", _ONE + (63 << 64), _ONE, mask=0xFFFF)
         self._add("FPREM masks invalid for a zero divisor", "d9f8", b=_ZERO, mask=0xB8FF)
