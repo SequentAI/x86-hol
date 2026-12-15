@@ -942,8 +942,8 @@ Definition mmx_operand_def:
   mmx_operand (RmMem a) = RmMem a
 End
 
-(* All these forms check pending #MF, set TOP to zero and mark the tags
-   valid. Only forms writing an MMX destination set its high 16 bits. *)
+(* Packed MMX forms check pending #MF, zero TOP, mark all tags valid,
+   and set the destination's high 16 bits to 0xFFFF. *)
 Definition decode_mmx_packed_def:
   decode_mmx_packed bits bytes op rest =
     case op of
@@ -973,8 +973,9 @@ Definition decode_sse_def:
       else if ps ∧ (b = 0x2Aw ∨ b = 0x2Cw ∨ b = 0x2Dw) then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
-             (* Every form here checks #MF and marks the tags valid except
-                CVTPI2PS/PD from memory, which preserves x87 state. *)
+             (* CVTPI2PS/PD from memory skips the #MF check and preserves x87.
+                The other forms check #MF, zero TOP and mark all tags valid.
+                The XMM-to-MMX forms set the destination's high bits to 0xFFFF. *)
              Decoded (if b = 0x2Aw then CvtPi2Xmm (p = 0x66w) d (mmx_operand src)
                       else CvtXmm2Pi (p = 0x66w) (b = 0x2Cw) (w2w d) src) (2 + n)
          | other => unmatched other)
@@ -1030,7 +1031,8 @@ Definition decode_sse_def:
         (case decode_modrm bits rest of
            Decoded (d, src) n => Decoded (Comis (p = 0x66w) (word_bit 0 b) d src) (2 + n)
          | other => unmatched other)
-      (* The MMX shuffle and shift forms below check #MF and write MMX. *)
+      (* PSHUFW checks #MF, zeroes TOP, marks all tags valid and writes
+         the MMX destination with high bits 0xFFFF. *)
       else if b = 0x70w then
         (case modrm_imm bits 1 rest of
            Decoded (d, src, imm) n =>
@@ -1071,6 +1073,7 @@ Definition decode_sse_def:
         (case decode_reg_modrm bits rest of
            Decoded (r, RmReg x) n => Decoded (Movmsk (if p = 0w then S32 else S64) r x) (2 + n)
          | other => unmatched other)
+      (* MMX immediate shifts take the same transition as PSHUFW. *)
       else if ps ∧ (b = 0x71w ∨ b = 0x72w ∨ b = 0x73w) then
         (case decode_reg_modrm bits rest of
            Decoded (d, RmReg x) n =>
@@ -1098,22 +1101,28 @@ Definition decode_sse_def:
            Decoded (x, RmReg y) n => Decoded (Pbinop MOVQ y (RmReg x)) (2 + n)
          | Decoded (x, dst) n => Decoded (Pextr S64 dst x 0w) (2 + n)
          | other => unmatched other)
-      (* The mixed moves check #MF and enter MMX state. MOVDQ2Q writes MMX. *)
+      (* Both moves check #MF, zero TOP and mark all tags valid.
+         MOVDQ2Q writes the MMX destination with high bits 0xFFFF. *)
       else if (p = 0xF2w ∨ p = 0xF3w) ∧ b = 0xD6w then
         (case decode_reg_modrm bits rest of
            Decoded (d, RmReg r) n =>
              Decoded (if p = 0xF2w then Movdq2q (w2w d) r else Movq2dq d (w2w r)) (2 + n)
          | other => unmatched other)
+      (* MOVNTQ checks #MF, zeroes TOP and marks all tags valid.
+         Its destination is memory. *)
       else if p = 0w ∧ b = 0xE7w then
         (case decode_modrm bits rest of
            Decoded (r, RmMem a) n => Decoded (MmxStoreQ (RmMem a) (w2w r)) (2 + n)
          | other => unmatched other)
-      (* These MMX forms check #MF and enter MMX state. Only PINSRW writes MMX. *)
+      (* MMX PINSRW checks #MF, zeroes TOP, marks all tags valid and
+         writes the MMX destination with high bits 0xFFFF. *)
       else if ps ∧ b = 0xC4w then
         (case modrm_imm bits 1 rest of
            Decoded (x, src, imm) n => Decoded (if p = 0w then MmxInsert (w2w x) src (w2w imm)
                       else Pinsr S16 x src (w2w imm)) (2 + n)
          | other => unmatched other)
+      (* MMX PEXTRW, PMOVMSKB and MASKMOVQ check #MF, zero TOP and
+         mark all tags valid. Their destinations are GPRs or memory. *)
       else if ps ∧ (b = 0xC5w ∨ b = 0xD7w ∨ b = 0xF7w) then
         (case decode_reg_modrm bits rest of
            Decoded (r, RmReg x) n =>
@@ -1139,6 +1148,8 @@ Definition decode_sse_def:
              if op ≤₊ 0x0Bw ∨ 0x1Cw ≤₊ op ∧ op ≤₊ 0x1Ew then
                decode_mmx_packed bits 3 (pbinop_0f38 op) rest'
              else Rejected)
+      (* MMX PALIGNR checks #MF, zeroes TOP, marks all tags valid and
+         writes the MMX destination with high bits 0xFFFF. *)
       else if p = 0w ∧ b = 0x3Aw then
         (case rest of
            [] => Truncated
@@ -1232,8 +1243,9 @@ Definition decode_0f38_def:
         | other => unmatched other
 End
 
-(* MOVD and MOVQ also check pending #MF and mark the tags valid.
-   REX can extend a memory address or a GPR, but not an MMX index. *)
+(* MOVD and MOVQ check #MF, zero TOP and mark all tags valid.
+   An MMX destination gets high bits 0xFFFF. REX can extend a memory
+   address or a GPR, while the MMX index remains three bits. *)
 Definition decode_mmx_move_def:
   decode_mmx_move pf b rest =
     let sz = if word_bit 3 pf.rex then S64 else S32 in
