@@ -160,6 +160,18 @@ End
 
 val () = cv_auto_trans avx_fp_agrees_def;
 
+Definition stateless_legacy_agrees_def:
+  stateless_legacy_agrees ((mxcsr, expected, c) : fp_case) ⇔
+    agrees_mxcsr CpuFault mxcsr expected c
+End
+
+Definition stateless_vex_agrees_def:
+  stateless_vex_agrees ((mxcsr, expected, c) : avx_fp_case) ⇔
+    avx_agrees_mxcsr CpuFault mxcsr expected T c
+End
+
+val () = app cv_auto_trans [stateless_legacy_agrees_def, stateless_vex_agrees_def];
+
 Definition st_snapshot_def:
   st_snapshot 0 r st = [] : word80 list ∧
   st_snapshot (SUC n) r st =

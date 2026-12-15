@@ -1,7 +1,8 @@
 (* An executable instance of x86Isa over sparse maps, translated for cv_eval,
    with a kernel-checked refinement of the function-valued step. *)
 Theory x86IsaCv
-Ancestors x86Isa binary80 binaryFloatRound x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
+Ancestors x86Isa x86Sha binary80 binaryFloatRound x86Aes x86Fp binary_ieee machine_ieee
+          RoundOp Mult tables words cv_std sptree
 Libs cv_transLib wordsLib
 
 Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
@@ -1075,6 +1076,11 @@ val () = app (fn def => translate_aes_map def genMixColumns_def) [MixColumns_def
 val () = app cv_auto_trans [aes_round_result_def, aes_imc_result_def, sub_word_def,
                              aes_keygen_assist_def];
 
+val () = app cv_auto_trans
+  [sha_dword_def, sha_dwords_def, sha_choose_def, sha_majority_def, sha1_round_def,
+   sha1_rounds_def, sha256_sigma0_def, sha256_sigma1_def, sha256_round_def,
+   sha256_rounds_def, sha_result_def];
+
 val () = cv_auto_trans decode_def;
 val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, paddd_def,
                             paddq_def, bytes_eq_def, lane_signs_def, byte_signs_def, phaddd_def,
@@ -1099,7 +1105,9 @@ val () = app cv_auto_trans [lane32_def, lanes32_def, lane64_def, lanes64_def, pa
                             ptest_flags_def, movmsk_half_def, crc32c_bit_def, crc32c_bits_def, pshiftdq_def,
                             clmul_def, pclmul_def, palignr_def, pdep_aux_def, pext_aux_def,
                             pblendvb_def, pcmpd_lane_def, pcmpd_def, pwiden_byte_def,
-                            pwiden_pair_def, pwiden_def, pbinop_result_def, pimm_result_def];
+                            pwiden_pair_def, pwiden_def, pbinop_result_def, pimm_result_def,
+                            gf256_mul_def, gf256_inv_def, gf256_affine_def, gfni_result_def,
+                            vnni_products_def, vnni_lane_def, vnni_result_def];
 val () = app cv_auto_trans
   [vperm2_half_def, vperm_lane_def, vperm32_half_def, vperm64_half_def, vpermil_lanes_def,
    vpermil_half_def, vpermil_imm_half_def, broadcast_bytes_def, broadcast_lanes_def,

@@ -7,7 +7,7 @@ the 64-bit encoding space: each opcode of the one-byte, 0F, 0F 38 and
 256 values of the next byte (ModRM for most opcodes) and seeded random
 bytes; and the VEX opcode space under a sample of VEX prefixes, bare and
 after a few legacy prefix and REX byte orders. XED
-decodes the words for a Sapphire Rapids chip, so hint encodings that
+decodes the words for a Diamond Rapids chip, so hint encodings that
 chip defines (CLDEMOTE, RDSSP) are those instructions and not NOPs.
 
 Each iform is put in a tier by its XED ISA set and instruction class:
@@ -17,6 +17,7 @@ Each iform is put in a tier by its XED ISA set and instruction class:
   2    128-bit SSE to SSE4.2, AES and PCLMULQDQ
   3    256-bit AVX, AVX2 and FMA; LOCK forms, fences, FS/GS base, SYSCALL
   4    x87, MMX, FXSAVE and FXRSTOR
+  C    SHA, VEX.256 VAES and VPCLMULQDQ, GFNI and AVX-VNNI
   out  system and I/O, AVX-512, and everything newer
 
 Words with an FS or GS segment prefix or a LOCK prefix on a non-`*_LOCK`
@@ -34,7 +35,8 @@ Tier-2 and tier-3 forms the model leaves out are named by class in
 LEFT_OUT with the reason. The tool exits non-zero when a tier-2 or tier-3
 iform is neither covered nor left out, or is left out but covered.
 Tier 3 also requires the seven 64-bit-invalid LOCK forms in UNREACHABLE
-to remain unreached. The report tracks tier-4 coverage as it grows.
+to remain unreached. Tier C requires coverage of every form in its sets.
+The report tracks tier-4 coverage as it grows.
 
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
@@ -89,6 +91,9 @@ TIER2_ISA_SETS = {"SSE", "SSE2", "SSE3", "SSSE3", "SSE4", "SSE42", "AES", "PCLMU
 TIER3_ISA_SETS = {"AVX", "AVX2", "AVX2GATHER", "FMA", "F16C", "AVXAES", "RDWRFSGS"}
 TIER4_ISA_SETS = {"X87", "FCMOV", "FCOMI", "SSE3X87", "PENTIUMMMX", "SSSE3MMX",
                   "SSE2MMX", "FXSAVE", "FXSAVE64"}
+STATELESS_ISA_SETS = {"SHA", "VAES", "VPCLMULQDQ", "GFNI", "AVX_GFNI", "AVX_VNNI"}
+ISA_SET_TIERS = {isa_set: tier for tier, sets in (("4", TIER4_ISA_SETS), ("C", STATELESS_ISA_SETS))
+                 for isa_set in sets}
 
 # Classes placed by name, before the ISA set is consulted; CRC32 is tier 1 in
 # its SSE4.2 forms only (TIER1_FORMS).
@@ -126,8 +131,8 @@ SEGMENT_IFORMS = {"MOV_GPRv_SEG", "MOV_MEMw_SEG", "MOV_SEG_GPR16", "MOV_SEG_MEMw
 def tier_of(iform: str, iclass: str, isa_set: str) -> tuple[str, str]:
     """The tier of an iform, and why it is outside tier 1 if a tier-1 set has
     it, or why the model leaves it out if it is in tier 2 or 3."""
-    if isa_set in TIER4_ISA_SETS:
-        return "4", ""
+    if isa_set in ISA_SET_TIERS:
+        return ISA_SET_TIERS[isa_set], ""
     if (iclass, isa_set) in TIER1_FORMS:
         return "1", ""
     if iclass in CLASS_TIERS:
@@ -187,7 +192,7 @@ LOOPS = ["LOOP", "LOOPE", "LOOPNE", "JRCXZ"]
 STRING_OPS = ["MOVS", "CMPS", "STOS", "LODS", "SCAS"]
 KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble", "Adx",
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
-         "PshiftImm", "MmxPacked", "MmxPackedImm", "MmxShift", "AesRound", "VAesRound", "Pcmpd",
+         "PshiftImm", "MmxPacked", "MmxPackedImm", "MmxShift", "AesRound", "Sha", "Gfni", "Pcmpd",
          "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan", "Cmpxchg2",
          "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free",
          "X87Cmov", "X87Sign", "X87LoadConst", "X87Remainder"}
@@ -399,7 +404,18 @@ for _sz in ("S8", "S32", "S64"):
     HOL_FORMS[f"VMovmsk {_sz}"] = vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
     HOL_FORMS[f"Movmsk {_sz}"] |= HOL_FORMS[f"VMovmsk {_sz}"]
 for _op in ("AESENC", "AESENCLAST", "AESDEC", "AESDECLAST"):
-    HOL_FORMS[f"VAesRound {_op}"] = {f"V{_op}"}
+    for _vl in ("V128", "V256"):
+        HOL_FORMS[f"VAesRound {_vl} {_op}"] = {f"V{_op}"}
+for _op in ("SHA1NEXTE", "SHA1MSG1", "SHA1MSG2", "SHA1RNDS4", "SHA256MSG1",
+            "SHA256MSG2", "SHA256RNDS2"):
+    HOL_FORMS[f"Sha {_op}"] = {_op}
+for _op in ("GF2P8MULB", "GF2P8AFFINEQB", "GF2P8AFFINEINVQB"):
+    HOL_FORMS[f"Gfni {_op}"] = {_op}
+    for _vl in ("V128", "V256"):
+        HOL_FORMS[f"VGfni {_vl} {_op}"] = {f"V{_op}"}
+for _op in ("VPDPBUSD", "VPDPBUSDS", "VPDPWSSD", "VPDPWSSDS"):
+    for _vl in ("V128", "V256"):
+        HOL_FORMS[f"Vnni {_vl} {_op}"] = {_op}
 for _widths, _fp in (("DD", "DPS"), ("DQ", "DPD"), ("QD", "QPS"), ("QQ", "QPD")):
     for _length in (128, 256):
         HOL_FORMS[f"VGather Gather{_widths}{_length}"] = {f"VGATHER{_fp}", f"VPGATHER{_widths}"}
@@ -458,7 +474,7 @@ HOL_KEY_WORDS = {
     for count, names in (
         (2, "X87ArithMem X87ArithInt X87StoreInt CvtPi2Xmm ScalarSD CvtSD2SI CvtSS2SI "
             "CvtPD2DQ ReadSegBase WriteSegBase VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
-        (3, "X87Arith X87CompareMem X87CompareInt X87StoreFloat CvtXmm2Pi "
+        (3, "X87Arith X87CompareMem X87CompareInt X87StoreFloat CvtXmm2Pi VAesRound VGfni Vnni "
             "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
             "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
         (4, "X87Compare StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
@@ -855,12 +871,17 @@ def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
     for name in sorted(UNREACHABLE.keys() - TIER3_UNREACHABLE.keys() - unreached):
         print(f"  {name}: expected unreached, but reached")
 
-    failures = {"2": 0, "3": 0}
+    stateless = Counter(r.isa_set for r in report if r.tier == "C")
+    covered = Counter(r.isa_set for r in report if r.tier == "C" and r.state == "covered")
+    for name in sorted(STATELESS_ISA_SETS):
+        print(f"{name}: {covered[name]}/{stateless[name]} iforms")
+    failures = {"2": 0, "3": 0, "C": len(STATELESS_ISA_SETS - stateless.keys())}
     for tier in failures:
         forms = [r for r in report if r.tier == tier]
-        left_out = Counter(r.excluded for r in forms if r.excluded)
-        print(f"tier {tier} iforms left out: " + ", ".join(
-            f"{n} {why}" for why, n in sorted(left_out.items())))
+        if tier != "C":
+            left_out = Counter(r.excluded for r in forms if r.excluded)
+            print(f"tier {tier} iforms left out: " + ", ".join(
+                f"{n} {why}" for why, n in sorted(left_out.items())))
         allowed_unreached = TIER3_UNREACHABLE if tier == "3" else {}
         unreached = {r.iform for r in forms if r.state == "unreached"}
         for name, reason in sorted(allowed_unreached.items()):
@@ -969,7 +990,7 @@ def main() -> None:
     print(f"{xed}: {reached} of {len(iforms)} iforms reached, "
           f"{len(words)} words decoded by HOL4 and llvm-objdump")
     tiers = {tier: Counter(r.state for r in report if r.tier == tier)
-             for tier in ("1", "2", "3", "4", "out")}
+             for tier in ("1", "2", "3", "4", "C", "out")}
     print(f"{'tier':6} {'iforms':>7}" + "".join(f" {s:>9}" for s in STATES))
     for tier, t in tiers.items():
         print(f"{tier:6} {sum(t.values()):7}" + "".join(f" {t[s]:9}" for s in STATES))

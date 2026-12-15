@@ -156,6 +156,7 @@ python3 tests/generate_exec.py --avx-fp --check
 python3 tests/generate_exec.py --f16c --check
 python3 tests/generate_exec.py --fma --check
 python3 tests/generate_exec.py --x87 --check
+python3 tests/generate_exec.py --stateless --check
 ```
 
 Omit `--check` to regenerate the case and replay theories. `--fp` checks
@@ -179,6 +180,16 @@ arithmetic exception it checks that native FWAIT traps with the
 corresponding flag set, then replays the model's fault at the arithmetic
 instruction.
 
+`--stateless` checks SHA, 256-bit VAES and VPCLMULQDQ, GFNI and AVX-VNNI.
+It compares native results on x86-64 Linux for each case the CPU and OS
+support and reports feature skips for the others. The HOL replay still
+checks every case against the committed native observations. Each
+observation binds the instruction bytes, input state, defined output
+fields and recording CPU's CPUID and XCR0 values to the native outcome.
+Use `--stateless --recorded --check` to check the generated HOL sources
+without running on x86-64 Linux. To capture observations for the sets a
+runner supports, use `--stateless --record-native DIR`.
+
 ## Coverage
 
 `tools/x86_coverage.py` measures the decoder against [Intel XED](https://github.com/intelxed/xed),
@@ -192,7 +203,9 @@ as some valid legacy prefix orders, are listed apart as reference
 disagreements. It fetches and builds XED at a pinned commit on first use.
 CI runs the sweep and requires coverage of all tier-3 forms except
 SYSCALL and the seven LOCK forms using opcode `82`, which must remain
-unreachable in 64-bit mode.
+unreachable in 64-bit mode. The same sweep requires every form in the
+separate coverage group for SHA, VEX.256 VAES and VPCLMULQDQ, GFNI,
+AVX_GFNI and AVX_VNNI.
 
 ```sh
 python3 tools/x86_coverage.py --json coverage.json

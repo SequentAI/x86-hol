@@ -3,7 +3,7 @@
    (instruction set reference). The decoder recognizes the supported forms.
    Other encodings are rejected. *)
 Theory x86Isa
-Ancestors words list alist arithmetic integer x86Aes x86Fp binary_ieee machine_ieee
+Ancestors words list alist arithmetic integer x86Sha x86Aes x86Fp binary_ieee machine_ieee
           binary64 binary64Flags binary64Arith binary32 binary32Flags binary32Arith
           binary16 binary16Flags binary16Convert binary80
 Libs wordsLib numLib
@@ -68,8 +68,9 @@ Theorem x86_machine_size_MAP:
     x86_machine_size f1 f2 f3 f4 f5 x
 Proof
   rpt gen_tac >> Cases_on `x` >>
-  simp[DB.fetch "-" "x86_machineMAP_thm", DB.fetch "-" "x86_machine_size_def",
-       DB.fetch "-" "x87_state_size_MAP"]
+  PURE_REWRITE_TAC [DB.fetch "-" "x86_machineMAP_thm"] >>
+  PURE_REWRITE_TAC [DB.fetch "-" "x86_machine_size_def"] >>
+  simp_tac bool_ss [DB.fetch "-" "x87_state_size_MAP"]
 QED
 
 (* Registers are numbered as in ModRM/REX: 0 RAX, 1 RCX, 2 RDX, 3 RBX,
@@ -214,6 +215,14 @@ End
 Datatype:
   pimm = PSHUFW | PSHUFD | PSHUFLW | PSHUFHW | PALIGNR | PCLMULQDQ | AESKEYGENASSIST | SHUFPS | SHUFPD
        | BLENDPS | BLENDPD | PBLENDW | MPSADBW | INSERTPS
+End
+
+Datatype:
+  gfni = GF2P8MULB | GF2P8AFFINEQB | GF2P8AFFINEINVQB
+End
+
+Datatype:
+  vnni = VPDPBUSD | VPDPBUSDS | VPDPWSSD | VPDPWSSDS
 End
 
 Datatype:
@@ -553,7 +562,11 @@ Datatype:
   | VPbinop vl pbinop word4 word4 rm
   | VPbinopImm vl pimm word4 word4 rm word8
   | VPshiftImm vl packed_shift word4 word4 word8
-  | VAesRound aes_round word4 word4 rm
+  | Sha sha_op word4 rm word8
+  | Gfni gfni word4 rm word8
+  | VGfni vl gfni word4 word4 rm word8
+  | Vnni vl vnni word4 word4 rm
+  | VAesRound vl aes_round word4 word4 rm
   | VBlendv vl size word4 word4 rm word4
   | VPtest vl word4 rm
   | VMovmsk size word4 word4
@@ -975,6 +988,23 @@ Definition decode_mmx_packed_def:
         | other => unmatched other
 End
 
+Definition sha_opcode_def:
+  sha_opcode (op:word8) =
+    ALOOKUP [(0xC8w,SHA1NEXTE); (0xC9w,SHA1MSG1); (0xCAw,SHA1MSG2);
+             (0xCBw,SHA256RNDS2); (0xCCw,SHA256MSG1); (0xCDw,SHA256MSG2)] op
+End
+
+Definition gfni_affine_opcode_def:
+  gfni_affine_opcode (op:word8) =
+    ALOOKUP [(0xCEw,GF2P8AFFINEQB); (0xCFw,GF2P8AFFINEINVQB)] op
+End
+
+Definition vnni_opcode_def:
+  vnni_opcode (op:word8) =
+    ALOOKUP [(0x50w,VPDPBUSD); (0x51w,VPDPBUSDS);
+             (0x52w,VPDPWSSD); (0x53w,VPDPWSSDS)] op
+End
+
 Definition decode_sse_def:
   decode_sse (p:word8) pf [] = Truncated ∧
   decode_sse p pf (b::rest) =
@@ -1166,25 +1196,33 @@ Definition decode_sse_def:
         (case rest of
            [] => Truncated
          | op::rest' =>
-             if op ≤₊ 0x0Bw ∨ 0x1Cw ≤₊ op ∧ op ≤₊ 0x1Ew then
-               decode_mmx_packed bits 3 (pbinop_0f38 op) rest'
-             else Rejected)
+             case sha_opcode op of
+               SOME sh =>
+                 (case decode_modrm bits rest' of
+                    Decoded (d, src) n => Decoded (Sha sh d src 0w) (3 + n)
+                  | other => unmatched other)
+             | NONE =>
+                 if op ≤₊ 0x0Bw ∨ 0x1Cw ≤₊ op ∧ op ≤₊ 0x1Ew then
+                   decode_mmx_packed bits 3 (pbinop_0f38 op) rest'
+                 else Rejected)
       (* MMX PALIGNR checks #MF, zeroes TOP, marks all tags valid and
          writes the MMX destination with high bits 0xFFFF. *)
       else if p = 0w ∧ b = 0x3Aw then
         (case rest of
            [] => Truncated
          | op::rest' =>
-             if op ≠ 0x0Fw then Rejected
+             if op ≠ 0x0Fw ∧ op ≠ 0xCCw then Rejected
              else case modrm_imm bits 1 rest' of
-                    Decoded (x, rm, imm) n => Decoded (MmxPackedImm PALIGNR (w2w x) (mmx_operand rm) (w2w imm)) (3 + n)
+                    Decoded (x, rm, imm) n =>
+                      Decoded (if op = 0xCCw then Sha SHA1RNDS4 x rm (w2w imm)
+                               else MmxPackedImm PALIGNR (w2w x) (mmx_operand rm) (w2w imm)) (3 + n)
                   | other => unmatched other)
       else if p = 0x66w ∧ b = 0x38w then
         (case rest of
            [] => Truncated
          | op::rest' =>
              if IS_SOME (pbinop_0f38 op) ∨ op = 0x10w ∨ op = 0x14w ∨ op = 0x15w ∨ op = 0x17w ∨
-                IS_SOME (aes_opcode op) then
+                IS_SOME (aes_opcode op) ∨ op = 0xCFw then
                (case decode_modrm bits rest' of
                   Decoded (d, src) n =>
                     Decoded (if IS_SOME (pbinop_0f38 op) then Pbinop (THE (pbinop_0f38 op)) d src
@@ -1192,6 +1230,7 @@ Definition decode_sse_def:
                              else if op = 0x14w then Pblendvb S32 d src
                              else if op = 0x15w then Pblendvb S64 d src
                              else if op = 0x17w then Ptest d src
+                             else if op = 0xCFw then Gfni GF2P8MULB d src 0w
                              else AesRound (THE (aes_opcode op)) d src) (3 + n)
                 | other => unmatched other)
              else if op = 0x2Aw then
@@ -1223,14 +1262,17 @@ Definition decode_sse_def:
                       Decoded (Pcmpstr (if op ≤₊ 0x61w then SOME sz else NONE) (word_bit 0 op)
                                        x rm (w2w imm)) (3 + n)
                   | other => unmatched other)
-               else if IS_SOME (pimm_0f3a op) ∨ IS_SOME lane_sz then
+               else if IS_SOME (pimm_0f3a op) ∨ IS_SOME lane_sz ∨ IS_SOME (gfni_affine_opcode op) then
                  (case modrm_imm bits 1 rest' of
                     Decoded (x, rm, imm) n =>
                       Decoded (case pimm_0f3a op of
                                  SOME iop => PbinopImm iop x rm (w2w imm)
                                | NONE =>
-                                   if op <₊ 0x20w then Pextr (THE lane_sz) rm x (w2w imm)
-                                   else Pinsr (THE lane_sz) x rm (w2w imm)) (3 + n)
+                                   case gfni_affine_opcode op of
+                                     SOME gf => Gfni gf x rm (w2w imm)
+                                   | NONE =>
+                                       if op <₊ 0x20w then Pextr (THE lane_sz) rm x (w2w imm)
+                                       else Pinsr (THE lane_sz) x rm (w2w imm)) (3 + n)
                   | other => unmatched other)
                else Rejected)
       else Rejected
@@ -1499,7 +1541,7 @@ Definition vex_pbinop_xmm_def:
 End
 
 Definition vex_pimm_xmm_def:
-  vex_pimm_xmm op ⇔ op = PCLMULQDQ ∨ op = AESKEYGENASSIST ∨ op = INSERTPS
+  vex_pimm_xmm op ⇔ op = AESKEYGENASSIST ∨ op = INSERTPS
 End
 
 Definition vex_rm_def:
@@ -1650,16 +1692,24 @@ Definition decode_vex_packed_def:
                  | other => unmatched other)
               else if vex.mmap = 2w ∧ p = 0x66w then
                 (if op = 0x17w ∧ v = 0w then vex_rm (VPtest vl) bits rest
-                 else case aes_opcode op of
-                        SOME aes =>
-                          if vex.l then Rejected
-                          else vex_rm (λd src. VAesRound aes d v src) bits rest
-                      | NONE => Rejected)
-              else if vex.mmap = 3w ∧ p = 0x66w ∧ ¬vex.w ∧
-                      (op = 0x4Aw ∨ op = 0x4Bw ∨ op = 0x4Cw) then
-                vex_imm (λd src imm8.
-                           VBlendv vl (if op = 0x4Aw then S32 else if op = 0x4Bw then S64 else S8)
-                             d v src ((7 >< 4) imm8)) bits rest
+                 else if op = 0xCFw ∧ ¬vex.w then
+                   vex_rm (λd src. VGfni vl GF2P8MULB d v src 0w) bits rest
+                 else case (if vex.w then NONE else vnni_opcode op) of
+                        SOME dot => vex_rm (λd src. Vnni vl dot d v src) bits rest
+                      | NONE =>
+                          case aes_opcode op of
+                            SOME aes => vex_rm (λd src. VAesRound vl aes d v src) bits rest
+                          | NONE => Rejected)
+              else if vex.mmap = 3w ∧ p = 0x66w then
+                (if vex.w then
+                   case gfni_affine_opcode op of
+                     SOME gf => vex_imm (λd src imm8. VGfni vl gf d v src imm8) bits rest
+                   | NONE => Rejected
+                 else if op = 0x4Aw ∨ op = 0x4Bw ∨ op = 0x4Cw then
+                   vex_imm (λd src imm8.
+                              VBlendv vl (if op = 0x4Aw then S32 else if op = 0x4Bw then S64 else S8)
+                                d v src ((7 >< 4) imm8)) bits rest
+                 else Rejected)
               else Rejected
 End
 
@@ -2697,7 +2747,10 @@ Proof
   rpt conj_tac >>
   simp_tac (bool_ss ++ numSimps.REDUCE_ss)
     [byte_lanes_def, lanes32_def, byte_quad_def, lane8_def] >>
-  blastLib.BBLAST_TAC
+  PURE_ONCE_REWRITE_TAC [GSYM WORD_EQ] >>
+  simp_tac (arith_ss ++ fcpLib.FCP_ss)
+    [dimindex_8, dimindex_32, dimindex_128, word_bit_thm,
+     w2w, word_lsr_def, word_lsl_def, word_or_def]
 QED
 
 Theorem pavgw_lanes:
@@ -3163,6 +3216,72 @@ End
    INSERTPS's dword. *)
 Definition pimm_bytes_def:
   pimm_bytes op = if op = INSERTPS then 4n else 16
+End
+
+Definition gf256_mul_def:
+  gf256_mul 0 (a:word8) (b:word8) = 0w : word8 ∧
+  gf256_mul (SUC n) a b =
+    (if word_bit 0 b then a else 0w) ?? gf256_mul n (Mult$xtime a) (b >>> 1)
+End
+
+(* Inversion in the AES field is x^254, which also maps zero to zero. *)
+Definition gf256_inv_def:
+  gf256_inv x =
+    let x2 = gf256_mul 8 x x;
+        x3 = gf256_mul 8 x2 x;
+        x6 = gf256_mul 8 x3 x3;
+        x7 = gf256_mul 8 x6 x;
+        x14 = gf256_mul 8 x7 x7;
+        x15 = gf256_mul 8 x14 x;
+        x30 = gf256_mul 8 x15 x15;
+        x60 = gf256_mul 8 x30 x30;
+        x120 = gf256_mul 8 x60 x60;
+        x127 = gf256_mul 8 x120 x7
+    in gf256_mul 8 x127 x127
+End
+
+Definition gf256_affine_def:
+  gf256_affine 0 (a:word8) (matrix:word64) = 0w : word8 ∧
+  gf256_affine (SUC n) a matrix =
+    let row = w2w (matrix >>> (8 * (7 - n))) : word8;
+        x = a && row;
+        x = x ?? (x >>> 4);
+        x = x ?? (x >>> 2);
+        x = x ?? (x >>> 1)
+    in gf256_affine n a matrix ‖ ((x && 1w) << n)
+End
+
+Definition gfni_result_def:
+  gfni_result op 0 (a:word128) (b:word128) (imm:word8) = 0w : word128 ∧
+  gfni_result op (SUC n) a b imm =
+    let x = w2w (lane 8 n a);
+        byte = case op of
+                 GF2P8MULB => gf256_mul 8 x (w2w (lane 8 n b))
+               | GF2P8AFFINEQB => gf256_affine 8 x (lane64 (n DIV 8) b) ?? imm
+               | GF2P8AFFINEINVQB => gf256_affine 8 (gf256_inv x) (lane64 (n DIV 8) b) ?? imm
+    in gfni_result op n a b imm ‖ ((w2w byte : word128) << (8 * n))
+End
+
+Definition vnni_products_def:
+  vnni_products w signed 0 i (a:word128) (b:word128) = 0w : word128 ∧
+  vnni_products w signed (SUC n) i a b =
+    let x = lane w (i + n) a; y = lane_signed w (lane w (i + n) b)
+    in (if signed then lane_signed w x else x) * y + vnni_products w signed n i a b
+End
+
+Definition vnni_lane_def:
+  vnni_lane op i dst a b : word32 =
+    let signed = (op = VPDPWSSD ∨ op = VPDPWSSDS);
+        sum = vnni_products (if signed then 16 else 8) signed
+                            (if signed then 2 else 4) (i * (if signed then 2 else 4)) a b;
+        acc = lane_signed 32 (lane 32 i dst) + sum
+    in w2w (if op = VPDPBUSDS ∨ op = VPDPWSSDS then saturate T 32 acc else acc)
+End
+
+Definition vnni_result_def:
+  vnni_result op dst a b =
+    lanes32 (vnni_lane op 0 dst a b) (vnni_lane op 1 dst a b)
+            (vnni_lane op 2 dst a b) (vnni_lane op 3 dst a b)
 End
 
 (* The low width bits give the result of op on destination a and source b,
@@ -6466,11 +6585,41 @@ Definition execute_with_def:
        Next (write_vex_vec ops vl d (pbinop_result 128 op (read_xmm ops s src) (w2w imm))
                                     (pbinop_result 128 op (read_ymmh ops s src) (w2w imm)) s
              with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VAesRound op d v src) len s =
-    (case read_vex_vec ops s len 16 src of
+  execute_with ops cpu u (Sha op d src imm) len s =
+    (case read_aligned_xmm ops s len src of
        Fault f => Fault f
-     | Next (lo, _) =>
-         Next (write_vex_vec ops V128 d (aes_round_result op (read_xmm ops s v) lo) 0w s
+     | Next b =>
+         Next (write_xmm ops d (sha_result op (read_xmm ops s d) b (read_xmm ops s 0w) imm) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (Gfni op d src imm) len s =
+    (case read_aligned_xmm ops s len src of
+       Fault f => Fault f
+     | Next b =>
+         Next (write_xmm ops d (gfni_result op 16 (read_xmm ops s d) b imm) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VGfni vl op d v src imm) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (gfni_result op 16 (read_xmm ops s v) lo imm)
+                 (gfni_result op 16 (read_ymmh ops s v) hi imm) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (Vnni vl op d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (vnni_result op (read_xmm ops s d) (read_xmm ops s v) lo)
+                 (vnni_result op (read_ymmh ops s d) (read_ymmh ops s v) hi) s
+               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (VAesRound vl op d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (aes_round_result op (read_xmm ops s v) lo)
+                 (aes_round_result op (read_ymmh ops s v) hi) s
                with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (VBlendv vl sz d v src m) len s =
     (case read_vex_vec ops s len (vex_bytes vl) src of
