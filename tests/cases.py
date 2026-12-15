@@ -757,13 +757,19 @@ class X87State:
         return (self.fsw >> 11) & 7
 
 
-class AvxFeature(IntFlag):
+class CpuFeature(IntFlag):
     AVX = 1 << 0
     AVX2 = 1 << 1
     AES = 1 << 2
     PCLMUL = 1 << 3
     F16C = 1 << 4
     FMA = 1 << 5
+    SHA = 1 << 6
+    GFNI = 1 << 7
+    VAES = 1 << 8
+    VPCLMULQDQ = 1 << 9
+    AVX_VNNI = 1 << 10
+    FSGSBASE = 1 << 11
 
 
 @dataclass(frozen=True)
@@ -799,10 +805,11 @@ class ExecCase:
     expected_fault: str | None = None  # native fault tag
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
+    setup_segments: bool = True  # for cases with AVX state
     x87: X87State | None = None
     x87_status_mask: int = 0xFFFF
     x87_fault_flag: int = 0
-    avx_features: AvxFeature = AvxFeature(0)
+    required_features: CpuFeature = CpuFeature(0)
     ymm0_approximations: tuple[LaneApproximation, ...] = ()
 
 

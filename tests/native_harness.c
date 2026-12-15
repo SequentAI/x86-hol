@@ -10,7 +10,8 @@
    in hex, where rip is the int3's address, flags keeps CF PF AF ZF SF DF OF,
    data is the DATA_SIZE bytes at DATA_BASE and stack the STACK_WINDOW bytes
    at the top of the stack page, where the case stopped. An x87 case
-   appends its stop address and the x87 portion of the signal frame. */
+   appends its stop address and the x87 portion of the signal frame.
+   An unsupported case prints "skip <missing feature mask>". */
 #define _GNU_SOURCE
 #include "cpu_features.h"
 #include <setjmp.h>
@@ -41,7 +42,12 @@
 
 enum cpu_feature {
   AVX = 1U << 0, AVX2 = 1U << 1, AES = 1U << 2, PCLMUL = 1U << 3, F16C = 1U << 4,
-  FMA = 1U << 5
+  FMA = 1U << 5, SHA = 1U << 6, GFNI = 1U << 7, VAES = 1U << 8,
+  VPCLMULQDQ = 1U << 9, AVX_VNNI = 1U << 10, FSGSBASE = 1U << 11
+};
+
+enum setup_flag {
+  LOAD_YMM = 1U << 0, SET_SEGMENTS = 1U << 1
 };
 
 struct test_case {
@@ -55,12 +61,13 @@ struct test_case {
   uint32_t stack_prot;
   uint8_t xmm[16][16];
   uint32_t mxcsr;
-  uint32_t features;
+  uint32_t required_features;
   uint8_t ymmh[16][16];
   uint64_t fs_base;
   uint64_t gs_base;
   uint8_t x87[FRSTOR_SIZE];
   uint32_t observe_x87;
+  uint64_t setup;
 };
 
 struct context {
@@ -69,7 +76,7 @@ struct context {
   uint64_t rip;
   uint8_t ymm[16][32];
   uint32_t mxcsr;
-  uint32_t features;
+  uint32_t setup;
   uint64_t fs_base;
   uint64_t gs_base;
   uint8_t x87[FRSTOR_SIZE];
@@ -78,7 +85,7 @@ struct context {
 
 _Static_assert(offsetof(struct context, ymm) == 144 &&
                offsetof(struct context, mxcsr) == 656 &&
-               offsetof(struct context, features) == 660 &&
+               offsetof(struct context, setup) == 660 &&
                offsetof(struct context, fs_base) == 664 &&
                offsetof(struct context, gs_base) == 672 &&
                offsetof(struct context, x87) == 680 &&
@@ -97,21 +104,24 @@ __asm__(
     "  frstor 680(%rdi)\n"
     "0:\n"
     "  ldmxcsr 656(%rdi)\n"
-    "  cmpl $0, 660(%rdi)\n"
+    "  testl $1, 660(%rdi)\n"
     "  je 1f\n"
     "  .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
     "    vmovdqu (144 + 32*\\i)(%rdi), %ymm\\i\n"
     "  .endr\n"
-    "  movq 664(%rdi), %rax\n"
-    "  wrfsbase %rax\n"
-    "  movq 672(%rdi), %rax\n"
-    "  wrgsbase %rax\n"
     "  jmp 2f\n"
     "1:\n"
     "  .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n"
     "    movdqu (144 + 32*\\i)(%rdi), %xmm\\i\n"
     "  .endr\n"
     "2:\n"
+    "  testl $2, 660(%rdi)\n"
+    "  je 3f\n"
+    "  movq 664(%rdi), %rax\n"
+    "  wrfsbase %rax\n"
+    "  movq 672(%rdi), %rax\n"
+    "  wrgsbase %rax\n"
+    "3:\n"
     "  pushq 128(%rdi)\n"
     "  popfq\n"
     "  movq 136(%rdi), %rax\n"
@@ -145,7 +155,7 @@ static uint8_t caught_x87[FXSAVE_X87_SIZE];
 static struct _libc_xmmreg caught_ymmh[16];
 static unsigned ymmh_offset;
 static int caught_ymmh_valid;
-static volatile sig_atomic_t avx_active;
+static volatile sig_atomic_t active_setup;
 static volatile uint64_t harness_fs __attribute__((used)), harness_gs __attribute__((used));
 static uint64_t caught_fs, caught_gs;
 
@@ -159,7 +169,7 @@ __asm__(
     "signal_entry:\n"
     "  xorl %ecx, %ecx\n"
     "  xorl %r8d, %r8d\n"
-    "  cmpl $0, avx_active(%rip)\n"
+    "  testl $2, active_setup(%rip)\n"
     "  je 1f\n"
     "  rdfsbase %rcx\n"
     "  rdgsbase %r8\n"
@@ -195,7 +205,7 @@ static void on_signal(int signal, siginfo_t *info, void *context, uint64_t fs, u
   memcpy(caught_xmm, caught_context.fpregs->_xmm, sizeof caught_xmm);
   caught_mxcsr = caught_context.fpregs->mxcsr;
   memcpy(caught_x87, caught_context.fpregs, sizeof caught_x87);
-  if (avx_active) capture_ymmh((const uint8_t *)caught_context.fpregs);
+  if (active_setup & LOAD_YMM) capture_ymmh((const uint8_t *)caught_context.fpregs);
   siglongjmp(resume, 1);
 }
 
@@ -224,13 +234,18 @@ static void load_page(uintptr_t base, const uint8_t *bytes, int prot) {
    kernel enabled CR4.FSGSBASE for user code. */
 static uint32_t available_features(void) {
   const struct cpu_features cpu = report_cpu_features(stderr);
-  const unsigned c = cpu.leaf1_ecx, b7 = cpu.leaf7_ebx;
-  if (!(c >> 28 & 1) || (cpu.xcr0 & 6) != 6 || !cpu.fsgsbase) return 0;
-  unsigned a, d, unused;
-  __cpuid_count(0xD, 2, a, ymmh_offset, unused, d);
-  return AVX | ((b7 >> 5 & 1) ? AVX2 : 0) |
+  const unsigned c = cpu.leaf1_ecx, b7 = cpu.leaf7_ebx, c7 = cpu.leaf7_ecx;
+  const int avx = (c >> 28 & 1) && (cpu.xcr0 & 6) == 6;
+  if (avx) {
+    unsigned unused_a, unused_c, unused_d;
+    __cpuid_count(0xD, 2, unused_a, ymmh_offset, unused_c, unused_d);
+  }
+  return (avx ? AVX : 0) | ((b7 >> 5 & 1) ? AVX2 : 0) |
          ((c >> 25 & 1) ? AES : 0) | ((c >> 1 & 1) ? PCLMUL : 0) |
-         ((c >> 29 & 1) ? F16C : 0) | ((c >> 12 & 1) ? FMA : 0);
+         ((c >> 29 & 1) ? F16C : 0) | ((c >> 12 & 1) ? FMA : 0) |
+         ((b7 >> 29 & 1) ? SHA : 0) | ((c7 >> 8 & 1) ? GFNI : 0) |
+         ((c7 >> 9 & 1) ? VAES : 0) | ((c7 >> 10 & 1) ? VPCLMULQDQ : 0) |
+         ((cpu.leaf7_1_eax >> 4 & 1) ? AVX_VNNI : 0) | (cpu.fsgsbase ? FSGSBASE : 0);
 }
 
 static void print_vectors(const struct _libc_xmmreg regs[16]) {
@@ -242,6 +257,7 @@ static void print_vectors(const struct _libc_xmmreg regs[16]) {
 
 int main(void) {
   const uint32_t available = available_features();
+  fprintf(stderr, "Native feature mask %x\n", available);
   /* A line per case, so a run that stalls shows the case it stalled on. */
   setvbuf(stdout, NULL, _IOLBF, 0);
   /* Each page is followed by an inaccessible one, as in the model's test
@@ -270,14 +286,13 @@ int main(void) {
                          REG_RSI, REG_RDI, REG_R8,  REG_R9,  REG_R10, REG_R11,
                          REG_R12, REG_R13, REG_R14, REG_R15};
   while (fread(&test, sizeof test, 1, stdin) == 1) {
-    const uint32_t missing = test.features & ~available;
+    const uint32_t required = test.required_features |
+                              ((test.setup & LOAD_YMM) ? AVX : 0) |
+                              ((test.setup & SET_SEGMENTS) ? FSGSBASE : 0);
+    const uint32_t missing = required & ~available;
     if (missing) {
-      fprintf(stderr, "case requires unavailable features:%s%s%s%s%s%s\n",
-              (missing & AVX) ? " AVX with XSAVE and user FSGSBASE" : "",
-              (missing & AVX2) ? " AVX2" : "", (missing & AES) ? " AES" : "",
-              (missing & PCLMUL) ? " PCLMULQDQ" : "", (missing & F16C) ? " F16C" : "",
-              (missing & FMA) ? " FMA" : "");
-      return 2;
+      printf("skip %x\n", missing);
+      continue;
     }
     load_page(CODE_BASE, test.code, PROT_READ | PROT_EXEC);
     load_page(DATA_BASE, test.data, (int)test.data_prot);
@@ -290,20 +305,19 @@ int main(void) {
     context.rflags = 0x202 | (test.rflags & FLAG_MASK);
     context.rip = test.rip;
     context.mxcsr = test.mxcsr;
-    context.features = test.features;
+    context.setup = test.setup;
     context.fs_base = test.fs_base;
     context.gs_base = test.gs_base;
     memcpy(context.x87, test.x87, sizeof context.x87);
     context.observe_x87 = test.observe_x87;
     if (sigsetjmp(resume, 1) == 0) {
-      if ((test.features & AVX)) {
+      if (test.setup & SET_SEGMENTS)
         __asm__ volatile ("rdfsbase %0; rdgsbase %1" : "=r"(harness_fs), "=r"(harness_gs));
-        avx_active = 1;
-      }
+      active_setup = context.setup;
       enter(&context);
     }
-    avx_active = 0;
-    if ((test.features & AVX) && !caught_ymmh_valid) {
+    active_setup = 0;
+    if ((test.setup & LOAD_YMM) && !caught_ymmh_valid) {
       fprintf(stderr, "signal frame has no YMM upper halves\n");
       return 2;
     }
@@ -317,7 +331,7 @@ int main(void) {
         printf(" %llx", (unsigned long long)caught_context.gregs[order[i]]);
       printf(" %llx", (unsigned long long)(caught_context.gregs[REG_EFL] & OUTCOME_MASK));
       print_vectors(caught_xmm);
-      if ((test.features & AVX)) {
+      if (test.setup & LOAD_YMM) {
         print_vectors(caught_ymmh);
         printf(" %llx %llx", (unsigned long long)caught_fs, (unsigned long long)caught_gs);
       }
