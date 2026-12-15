@@ -208,15 +208,17 @@ class _ExactCases:
     def add_memory(self) -> None:
         for ext, name in enumerate(("FIADD", "FIMUL", "FICOM", "FICOMP", "FISUB",
                                     "FISUBR", "FIDIV", "FIDIVR")):
-            if name == "FICOM":
-                lhs, cc, mask = _ONE, 0x4400, 0xFFFF
-            elif name == "FICOMP":
-                lhs, cc, mask = _TWO, 0x0500, 0xFFFF
-            else:
-                lhs, cc, mask = _THREE, 0, 0xBAFF
-            for op, width in ((0xDE, 2), (0xDA, 4)):
+            for op, width, integer, extended in (
+                (0xDE, 2, 2, _TWO), (0xDA, 4, 0x30000, 0x4010C000000000000000),
+            ):
+                if name == "FICOM":
+                    lhs, cc, mask = _ONE if width == 2 else _THREE, 0x4400, 0xFFFF
+                elif name == "FICOMP":
+                    lhs, cc, mask = extended, 0x0500, 0xFFFF
+                else:
+                    lhs, cc, mask = _THREE, 0, 0xBAFF
                 self._add(f"{name} m{8 * width}", f"{op:02x}{7 + 8 * ext:02x}", lhs,
-                    data=(2).to_bytes(width, "little", signed=True),
+                    data=integer.to_bytes(width, "little", signed=True),
                     fsw=_EXACT_START.fsw | cc, mask=mask)
         for op, width in ((0xDF, 2), (0xDB, 4)):
             self._add(f"FILD m{8 * width}", f"{op:02x}07", data=(-1).to_bytes(width, "little", signed=True))
@@ -225,7 +227,8 @@ class _ExactCases:
                     data=bytes(width))
         for modrm, name in (("2f", "FILD"), ("3f", "FISTP")):
             self._add(f"{name} m64", "df" + modrm, _THREE_HALVES, data=(-1 << 63).to_bytes(8, "little", signed=True))
-        self._add("FISTTP m64 ignores upward rounding", "dd0f", _THREE_HALVES, fcw=0x0B7F, data=bytes(8))
+        self._add("FISTTP m64 ignores upward rounding", "dd0f", _THREE_HALVES,
+            fcw=0x0B7F, data=b"\xa5" * 8)
         self._add("FISTP stores integer indefinite on overflow", "df1f", 0x400E8000000000000000, data=bytes(2))
         self._add("FISTP raises unmasked invalid before FWAIT", "df1f", _INFINITY, fcw=0x037E,
             data=b"\x55\x55", raised=1)
@@ -261,7 +264,8 @@ class _ExactCases:
         self._add("FXTRACT masks stack overflow", "d9f4", tags=0xFF)
         self._add("FXTRACT on negative zero masks division by zero", "d9f4", _SIGN)
         self._add("FXTRACT raises unmasked divide-by-zero", "d9f4", _ZERO, fcw=0x037B, raised=4)
-        self._add("FPREM truncates the quotient", "d9f8", 0x4001F000000000000000, _TWO, mask=0xFFFF)
+        self._add("FPREM truncates the quotient and clears C2", "d9f8", 0x40029800000000000000, _TWO,
+            fsw=_EXACT_START.fsw | 0x0400, mask=0xFFFF)
         self._add("FPREM1 rounds a quotient halfway to even", "d9f5", 0x4001A000000000000000, _TWO, mask=0xFFFF)
         self._add("FPREM1 handles a negative dividend", "d9f5", _SIGN | _THREE, _TWO, mask=0xFFFF)
         self._add("FPREM completes at exponent gap 63", "d9f8", _ONE + (63 << 64), _ONE, mask=0xFFFF)
