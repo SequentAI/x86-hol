@@ -5392,15 +5392,16 @@ Definition x87_constant_word_def:
 End
 
 Definition x87_compare_result_def:
-  x87_compare_result u integer_flags pops empty calc len s =
+  x87_compare_result integer_flags pops empty calc len s =
     let x = s.x87;
         (rel, flags) = if empty then (F80Unordered, 0x41w) else calc;
         cond = <| CF := (rel = F80Less ∨ rel = F80Unordered);
                   PF := (rel = F80Unordered); AF := F;
                   ZF := (rel = F80Equal ∨ rel = F80Unordered); SF := F; OF := F |>;
-        c1 = (integer_flags ∧ ¬empty ∧ word_bit 9 x.fsw ∧ u.OF);
-        y = x with fsw := ((x.fsw || flags) && ¬0x0200w) || (if c1 then 0x0200w else 0w);
-        z = if integer_flags then y else x87_cc cond F y
+        y = x with fsw := x.fsw || flags;
+        z = if ¬integer_flags then x87_cc cond F y
+            else if empty then y with fsw := y.fsw && ¬0x0200w
+            else y
     in if flags && ¬x.fcw && 0x3Fw ≠ 0w then Fault Unsupported
        else Next (s with <| x87 := (if pops = 0 then z
                                    else if pops = 1 then x87_pop z else x87_pop (x87_pop z));
@@ -5979,17 +5980,15 @@ Definition execute_with_def:
          empty = (x87_empty x x.top ∨ x87_empty x src);
          a = x87_read_phys ops x x.top;
          b = x87_read_phys ops x src
-     in if x87_pending x ∨
-           int_flags ∧ ¬empty ∧ (f80_denormal (f80_class a) ∨ f80_denormal (f80_class b))
-        then Fault Unsupported
-        else x87_compare_result u int_flags pops empty (f80_compare quiet F a b) len s) ∧
+     in if x87_pending x then Fault Unsupported
+        else x87_compare_result int_flags pops empty (f80_compare quiet F a b) len s) ∧
   execute_with ops cpu u (X87CompareMem dbl pop a) len s =
     (let x = s.x87 in
        if x87_pending x then Fault Unsupported else
        case x87_arith_load ops dbl (address_of ops s len a) s of
          NONE => Fault Load
        | SOME (w, denormal) =>
-           x87_compare_result u F (if pop then 1 else 0) (x87_empty x x.top)
+           x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
              (f80_compare F denormal (x87_read_phys ops x x.top) w) len s) ∧
   execute_with ops cpu u (X87CompareInt sz pop a) len s =
     (let x = s.x87 in
@@ -5997,12 +5996,12 @@ Definition execute_with_def:
        case load ops (size_bytes sz) (address_of ops s len a) s of
          NONE => Fault Load
        | SOME w =>
-           x87_compare_result u F (if pop then 1 else 0) (x87_empty x x.top)
+           x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
              (f80_compare F F (x87_read_phys ops x x.top) (x87_load_integer sz w)) len s) ∧
   execute_with ops cpu u X87Test len s =
     (let x = s.x87 in
        if x87_pending x then Fault Unsupported else
-         x87_compare_result u F 0 (x87_empty x x.top)
+         x87_compare_result F 0 (x87_empty x x.top)
            (f80_compare F F (x87_read_phys ops x x.top) 0w) len s) ∧
   execute_with ops cpu u X87Examine len s =
     (let x = s.x87; v = x87_read_phys ops x x.top in

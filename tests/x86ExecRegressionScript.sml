@@ -189,8 +189,6 @@ val () =
   else raise Fail ("a32_rip_relative_truncates_the_address: got " ^ term_to_string (rhs (concl result)));
 
 val x87_two = ``0x40008000000000000000w:word80``;
-val x87_denormal = ``1w:word80``;
-val x87_qnan = ``0x7FFFC000000000000000w:word80``;
 val x87_clear_status = ``0w:word16``;
 
 fun x87_compare_start left right status =
@@ -202,37 +200,26 @@ fun x87_compare_start left right status =
     ``^start with x87 := ^stack``
   end;
 
-val denormal_start = x87_compare_start x87_denormal x87_two x87_clear_status;
-val () = check_fault "fucomip_rejects_vendor_dependent_denormal_flag"
-  ``place 0x100100 [0xDFw; 0xE9w] ^denormal_start`` ``Unsupported``;
-val denormal_qnan_start = x87_compare_start x87_denormal x87_qnan x87_clear_status;
-val () = check_fault "fucomip_rejects_denormal_with_qnan"
-  ``place 0x100100 [0xDFw; 0xE9w] ^denormal_qnan_start`` ``Unsupported``;
-val qnan_denormal_start = x87_compare_start x87_qnan x87_denormal x87_clear_status;
-val () = check_fault "fcomip_rejects_qnan_with_denormal"
-  ``place 0x100100 [0xDFw; 0xF1w] ^qnan_denormal_start`` ``Unsupported``;
-
 val compare_c1_start =
   x87_compare_start ``0x3FFF8000000000000000w:word80`` x87_two ``0x4700w:word16``;
 val compare_cc = ``λr:finite_state x86_result.
   case r of Next s => SOME (s.x87.fsw && 0x4700w) | Fault _ => NONE``;
 
-fun check_compare_c1 (name, opcodes) (suffix, flags, status) =
+fun check_compare_c1 (name, opcodes) (suffix, flags) =
   let
-    val test_name = name ^ "_c1_" ^ suffix
+    val test_name = name ^ "_c1_preserved_of_" ^ suffix
     val result = cv_eval ``step_cv CpuFault (word_flags ^flags)
       (place 0x100100 ^opcodes ^compare_c1_start)``
     val observed = AP_TERM compare_cc result
     val response = TRANS observed (EVAL (rhs (concl observed)))
-    val expected = ``SOME ^status : word16 option``
+    val expected = ``SOME (0x4700w:word16)``
   in
     if aconv (rhs (concl response)) expected then ignore (save_thm (test_name, response))
     else raise Fail (test_name ^ ": got " ^ term_to_string (rhs (concl response)))
   end;
 
 val () = app (fn insn => app (check_compare_c1 insn)
-    [("clear", ``0w:word64``, ``0x4500w:word16``),
-     ("set", ``0x800w:word64``, ``0x4700w:word16``)])
+    [("clear", ``0w:word64``), ("set", ``0x800w:word64``)])
   [("fcomi", ``[0xDBw; 0xF1w]:word8 list``),
    ("fcomip", ``[0xDFw; 0xF1w]:word8 list``),
    ("fucomi", ``[0xDBw; 0xE9w]:word8 list``),

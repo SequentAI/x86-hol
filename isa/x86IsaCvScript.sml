@@ -541,8 +541,8 @@ Proof
 QED
 
 Triviality abstract_x87_compare:
-  x87_compare_result u integer_flags pops empty calc len (abstract_state s) =
-    abstract_result (x87_compare_result u integer_flags pops empty calc len s)
+  x87_compare_result integer_flags pops empty calc len (abstract_state s) =
+    abstract_result (x87_compare_result integer_flags pops empty calc len s)
 Proof
   PairCases_on `calc` >> Cases_on `empty` >> Cases_on `integer_flags` >>
   Cases_on `pops = 0` >> Cases_on `pops = 1` >>

@@ -179,11 +179,19 @@ class _ExactCases:
         self._add("FUCOM accepts a quiet NaN", "dde1", _QUIET_NAN, mask=0xFFFF)
         self._add("FUCOM marks a signalling NaN invalid", "dde1", _SIGNALLING_NAN, mask=0xFFFF)
         self._add("FUCOMIP compares after an instruction set C1", "dfe9", _ONE, _TWO,
-            fsw=_EXACT_START.fsw | 0x0200, mask=0xFDFF)
+            fsw=_EXACT_START.fsw | 0x0200, mask=0xFFFF)
         self._add("FCOMIP masks stack underflow and pops", "dff1", fsw=_EXACT_START.fsw | 0x0200,
             tags=0x08, mask=0xFFFF)
         self._add("FCOM raises unmasked invalid", "d8d1", _QUIET_NAN, fcw=0x037E, raised=1)
         self._add("FUCOMI raises unmasked stack underflow", "dbe9", tags=0x08, fcw=0x037E, raised=1)
+        self._add("FCOMI masks a denormal operand", "dbf1", 1,
+            fsw=_EXACT_START.fsw | 0x0200, mask=0xFFFF)
+        self._add("FUCOMIP raises unmasked denormal before FWAIT", "dfe9", 1,
+            fcw=0x037D, fsw=_EXACT_START.fsw | 0x0200, mask=0xFFFF, raised=2)
+        self._add("FCOMIP marks a quiet NaN invalid before considering denormal", "dff1", _QUIET_NAN, 1,
+            fcw=0x037D, fsw=_EXACT_START.fsw | 0x0200, mask=0xFFFF)
+        self._add("FUCOMIP ignores a denormal operand when compared with a quiet NaN", "dfe9", 1, _QUIET_NAN,
+            fcw=0x037D, fsw=_EXACT_START.fsw | 0x0200, mask=0xFFFF)
         self._add("FTST compares negative zero equal to zero", "d9e4", _SIGN, mask=0xFFFF)
         self._add("FTST raises masked denormal on a subnormal operand", "d9e4", 1, mask=0xFFFF)
         for name, value, tags in (
@@ -221,10 +229,11 @@ class _ExactCases:
                     data=integer.to_bytes(width, "little", signed=True),
                     fsw=_EXACT_START.fsw | cc, mask=mask)
         for op, width in ((0xDF, 2), (0xDB, 4)):
-            self._add(f"FILD m{8 * width}", f"{op:02x}07", data=(-1).to_bytes(width, "little", signed=True))
+            integer = -1 if width == 2 else -0x30000
+            self._add(f"FILD m{8 * width}", f"{op:02x}07", data=integer.to_bytes(width, "little", signed=True))
             for ext, name in ((1, "FISTTP"), (2, "FIST"), (3, "FISTP")):
                 self._add(f"{name} m{8 * width}", f"{op:02x}{7 + 8 * ext:02x}", _THREE_HALVES,
-                    data=bytes(width))
+                    data=b"\xa5" * width)
         for modrm, name in (("2f", "FILD"), ("3f", "FISTP")):
             self._add(f"{name} m64", "df" + modrm, _THREE_HALVES, data=(-1 << 63).to_bytes(8, "little", signed=True))
         self._add("FISTTP m64 ignores upward rounding", "dd0f", _THREE_HALVES,
@@ -264,7 +273,7 @@ class _ExactCases:
         self._add("FXTRACT masks stack overflow", "d9f4", tags=0xFF)
         self._add("FXTRACT on negative zero masks division by zero", "d9f4", _SIGN)
         self._add("FXTRACT raises unmasked divide-by-zero", "d9f4", _ZERO, fcw=0x037B, raised=4)
-        self._add("FPREM truncates the quotient and clears C2", "d9f8", 0x40029800000000000000, _TWO,
+        self._add("FPREM truncates the quotient and clears C2", "d9f8", 0x4002B800000000000000, _TWO,
             fsw=_EXACT_START.fsw | 0x0400, mask=0xFFFF)
         self._add("FPREM1 rounds a quotient halfway to even", "d9f5", 0x4001A000000000000000, _TWO, mask=0xFFFF)
         self._add("FPREM1 handles a negative dividend", "d9f5", _SIGN | _THREE, _TWO, mask=0xFFFF)

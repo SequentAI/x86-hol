@@ -426,7 +426,6 @@ Theorem execute_undefined_flags:
    | X87ArithMem _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Sqrt => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87ArithInt _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Compare _ int_flags _ _ => (int_flags ⇒ u.OF = u'.OF)
    | X87Cmov _ _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Sign _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87LoadFloat _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
@@ -603,7 +602,6 @@ Definition x87_uses_cc_stream_def:
     | X87ArithMem _ _ _ => T
     | X87Sqrt => T
     | X87ArithInt _ _ _ => T
-    | X87Compare _ int_flags _ _ => int_flags
     | X87Cmov _ _ => T
     | X87Sign _ => T
     | X87LoadFloat _ _ => T
@@ -746,8 +744,7 @@ Proof
               imul_ignores_undefined_cf,
               mul_wide_ignores_undefined_cf,
               rotate_ignores_undefined_cf, bit_count_ignores_undefined_cf,
-              bmi_flags_ignores_undefined_cf, bextr_flags_ignores_undefined_cf] >>
-  simp[x87_compare_result_def]
+              bmi_flags_ignores_undefined_cf, bextr_flags_ignores_undefined_cf] >> simp[]
 QED
 
 Theorem step_ignores_undefined_cf:

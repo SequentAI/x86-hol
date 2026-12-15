@@ -110,9 +110,9 @@ extend single and double values exactly and stores round to the memory
 format under the x87 rounding control. The model records masked exceptions
 in the x87 status word and reports unmasked exceptions at the instruction
 that raises them. A waiting instruction faults when an unmasked exception
-is pending. `FCOMI`, `FCOMIP`, `FUCOMI` and `FUCOMIP` return
-`Fault Unsupported` for denormal operands even when the denormal
-exception is masked. `FPREM` and `FPREM1` execute when the exponent
+is pending. Comparisons that write RFLAGS preserve C1 with occupied operands
+and clear it on masked stack underflow. NaNs take priority over denormal
+exceptions in comparisons. `FPREM` and `FPREM1` execute when the exponent
 difference is below 64. Larger differences return `Fault Unsupported`.
 
 `x86IsaCv` instantiates storage with sparse trees and translates `step_cv`
