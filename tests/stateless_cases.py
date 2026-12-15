@@ -40,8 +40,8 @@ class Encoding:
                 if self.feature == CpuFeature.AVX_VNNI:
                     vec[9] = upper[9] = lanes32([0x7FFFFFFF, 0x80000000, 0x7FFFFFFF, 0x80000000])
                     vec[10] = upper[10] = 0x7FFF7FFF7FFF7FFF7FFF7FFF7FFF7FFF
-                    vec[12] = 0x7FFF7FFF800080007FFF7FFF80008000
-                    upper[12] = 0x800080007FFF7FFF800080007FFF7FFF
+                    vec[12] = lanes32([0x7FFF7FFF, 0x80008000, 0x80008000, 0x7FFF7FFF])
+                    upper[12] = lanes32([0x80008000, 0x7FFF7FFF, 0x7FFF7FFF, 0x80008000])
                     data = vec[12].to_bytes(16, "little") + upper[12].to_bytes(16, "little")
                 regs = [rng.getrandbits(64) for _ in range(16)]
                 regs[RSP] = STACK_TOP
