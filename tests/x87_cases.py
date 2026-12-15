@@ -56,21 +56,12 @@ def x87_cases() -> list[ExecCase]:
 
 
 def _arithmetic_cases(regs: list[int]) -> list[ExecCase]:
-    sign_bit = 1 << 79
-    one = 0x3FFF8000000000000000
-    two = 0x40008000000000000000
-    three = 0x4000C000000000000000
+    sign_bit, one, two = _SIGN, _ONE, _TWO
     minimum = 0x00018000000000000000
-    start = X87State((0, 0, 0, three, two, 0, 0, 0), fsw=3 << 11, tags=0x18)
-    cases: list[ExecCase] = []
-
-    def add(name: str, code: bytes, a: int = three, b: int = two, *,
-            fcw: int = 0x037F, tags: int = 0x18, data: bytes = b"", fault: int = 0) -> None:
-        x87 = replace(start, st=(0, 0, 0, a, b, 0, 0, 0), fcw=fcw, tags=tags)
-        cases.append(ExecCase(name, code + (b"\x9b" if fault else b""), regs, 0,
-                              data=data, expected_fault="x87" if fault else None,
-                              single=not fault, x87=x87, x87_status_mask=0xBAFF,
-                              x87_fault_flag=fault))
+    start = replace(_EXACT_START, st=(0, 0, 0, _THREE, two, 0, 0, 0))
+    builder = _ExactCases(regs)
+    cases = builder.cases
+    add = builder.add_bytes
 
     for ext, name in ((0, "FADD"), (1, "FMUL"), (4, "FSUB"), (5, "FSUBR"),
                       (6, "FDIV"), (7, "FDIVR")):
@@ -161,11 +152,17 @@ class _ExactCases:
     def _add(self, name: str, encoding: str, a: int = _THREE, b: int = _TWO, *,
              fcw: int = 0x037F, fsw: int = _EXACT_START.fsw, tags: int = 0x18,
              data: bytes = b"", flags: int = 0, mask: int = 0xBAFF, raised: int = 0) -> None:
-        state = replace(_EXACT_START, st=(0, 0, 0, a, b, 0, 0, 0), fcw=fcw, fsw=fsw, tags=tags)
-        code = bytes.fromhex(encoding) + (b"\x9b" if raised else b"")
+        self.add_bytes(name, bytes.fromhex(encoding), a, b, fcw=fcw, fsw=fsw, tags=tags,
+                       data=data, flags=flags, mask=mask, fault=raised)
+
+    def add_bytes(self, name: str, code: bytes, a: int = _THREE, b: int = _TWO, *,
+                  fcw: int = 0x037F, fsw: int = _EXACT_START.fsw, tags: int = 0x18,
+                  data: bytes = b"", flags: int = 0, mask: int = 0xBAFF, fault: int = 0) -> None:
+        state = X87State(st=(0, 0, 0, a, b, 0, 0, 0), fcw=fcw, fsw=fsw, tags=tags)
         self.cases.append(ExecCase(
-            name, code, self.regs, flags, data=data, single=not raised, x87=state,
-            expected_fault="x87" if raised else None, x87_status_mask=mask, x87_fault_flag=raised,
+            name, code + (b"\x9b" if fault else b""), self.regs, flags, data=data,
+            single=not fault, x87=state, expected_fault="x87" if fault else None,
+            x87_status_mask=mask, x87_fault_flag=fault,
         ))
 
     def add_compares(self) -> None:
