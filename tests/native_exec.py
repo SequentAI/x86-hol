@@ -103,6 +103,8 @@ class NativeCapture:
             outcome = parse_native_outcome(line)
             if isinstance(outcome, Skipped):
                 raise SystemExit(f"{case.name}: missing native features {outcome.missing.name}")
+            if outcome.fault is not None and outcome.fault.startswith("signal="):
+                raise SystemExit(f"{case.name}: unexpected {outcome.fault}")
             outcomes.append(outcome)
         return outcomes
 
