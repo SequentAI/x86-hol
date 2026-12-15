@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from random import Random
 
-from cases import DATA_BASE, RDI, RSP, STACK_TOP, AvxState, CpuFeature, ExecCase, lanes32
+from cases import DATA_BASE, FLAG_MASK, RDI, RSP, STACK_TOP, AvxState, CpuFeature, ExecCase, lanes32, vex
 
 
 @dataclass(frozen=True)
@@ -22,9 +22,8 @@ class Encoding:
         # XMM9 or YMM9 is the destination, 10 the VEX.vvvv source, and 12 the
         # r/m source for register forms. The memory form reads [rdi].
         if self.width:
-            rxb = 0x60 if memory else 0x40
-            prefix = (0xC4, rxb | self.opcode_map,
-                      self.w << 7 | 5 << 3 | (self.width == 256) << 2 | self.pp)
+            prefix = vex(self.opcode_map, self.pp, self.w, v=10, r=9, x=0,
+                         b=RDI if memory else 12, l=int(self.width == 256))
         else:
             mandatory = (0x66,) if self.pp else ()
             prefix = (*mandatory, 0x44 if memory else 0x45,
@@ -52,7 +51,7 @@ class Encoding:
                 label = f"{self.name} {self.width or 128} {source}"
                 if imm is not None:
                     label += f" {imm:#04x}"
-                yield ExecCase(label, self.code(memory=memory, imm=imm), regs, 0x8D5,
+                yield ExecCase(label, self.code(memory=memory, imm=imm), regs, FLAG_MASK,
                                data=bytes(offset) + data if memory else b"",
                                mxcsr=0x1FBF, xmm=vec, stack_watch=8,
                                avx=AvxState(tuple(upper)) if self.width else None,

@@ -23,6 +23,9 @@ jobs:
           cc -O2 -std=c11 -Wall -Wextra -Werror tests/x87_probe.c -o x87-probe
           ./x87-probe
 
+      - name: Record execution of opcode 90 with F3 and REX.B
+        run: python3 tests/pause_rex_probe.py
+
       - name: Capture stateless SIMD observations
         run: python3 tests/generate_exec.py --stateless --record-native stateless-observations
 
