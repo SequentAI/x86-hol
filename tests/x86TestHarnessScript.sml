@@ -171,10 +171,11 @@ Definition stateless_vex_agrees_def:
 End
 
 Definition stateless_sha_agrees_def:
-  stateless_sha_agrees cpu ((mxcsr, expected, (code, input, outcome, data, stack)) : fp_case) ⇔
-    agrees_mxcsr cpu mxcsr expected (code, input, outcome, data, stack) ∧
-    FST (observe_run CpuFault (Faulted Unsupported) (test_state code input with mxcsr := mxcsr)) =
-      SOME Unsupported
+  stateless_sha_agrees
+      (((op, unaligned), (mxcsr, expected, (code, input, outcome, data, stack))) :
+        (sha_op # bool) # fp_case) ⇔
+    agrees_mxcsr (CpuSha [(op, unaligned)]) mxcsr expected (code, input, outcome, data, stack) ∧
+    step_cv CpuFault (word_flags 0w) (test_state code input with mxcsr := mxcsr) = Fault Unsupported
 End
 
 val () = app cv_auto_trans
