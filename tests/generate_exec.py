@@ -636,8 +636,11 @@ def stateless_requirements(case: ExecCase) -> CpuFeature:
 
 def stateless_binding(cpu: NativeCpu, case: ExecCase, line: str) -> str:
     mask = struct.pack("<III", OUTCOME_MASK & ~case.undefined, len(case.data), case.stack_watch)
-    return sha256(("\n".join(cpu.record) + "\n").encode() + native_case_payload(case)
-                  + mask + line.encode()).hexdigest()
+    digest = sha256(("\n".join(cpu.record) + "\n").encode())
+    digest.update(native_case_payload(case))
+    digest.update(mask)
+    digest.update(line.encode())
+    return digest.hexdigest()
 
 
 def stateless_outcomes(cases: list[ExecCase], run: NativeCapture) -> list[Outcome | Skipped]:
@@ -671,9 +674,10 @@ def capture_stateless(directory: Path, cases: list[ExecCase], cc: str) -> None:
 
 def read_stateless_capture(path: Path, cases: list[ExecCase]) -> list[Outcome | Skipped]:
     lines = path.read_text().splitlines()
-    cpu = NativeCpu.parse(lines[:5])
+    header_size = len(NativeCpu.PREFIXES)
+    cpu = NativeCpu.parse(lines[:header_size])
     outputs = []
-    for case, entry in zip(cases, lines[5:], strict=True):
+    for case, entry in zip(cases, lines[header_size:], strict=True):
         binding, line = entry.split(" ", maxsplit=1)
         if binding != stateless_binding(cpu, case, line):
             raise SystemExit(f"{path.name}: {case.name}: observation binding differs")
@@ -686,12 +690,11 @@ def stateless_render(case: ExecCase, outcome: Outcome) -> list[str]:
 
 
 def load_stateless(directory: Path, cases: list[ExecCase]) -> list[Outcome]:
-    paths = sorted(directory.glob("*.txt"))
-    captures = [read_stateless_capture(path, cases) for path in paths]
+    captures = {path: read_stateless_capture(path, cases) for path in sorted(directory.glob("*.txt"))}
     outcomes = []
     for index, case in enumerate(cases):
-        observed = [(path, items[index]) for path, items in zip(paths, captures, strict=True)]
-        valid = [(path, result) for path, result in observed if not isinstance(result, Skipped)]
+        valid = [(path, items[index]) for path, items in captures.items()
+                 if not isinstance(items[index], Skipped)]
         if not valid:
             raise SystemExit(f"{case.name}: no native observation in {directory}")
         first, result = valid[0]

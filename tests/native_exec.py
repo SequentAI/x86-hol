@@ -83,11 +83,11 @@ class Skipped:
 class NativeCpu:
     record: tuple[str, ...]
     available: CpuFeature
+    PREFIXES = ("CPU vendor ", "CPU model ", "CPU features ", "CPUID ", "Native feature mask ")
 
     @classmethod
     def parse(cls, lines: list[str]) -> "NativeCpu":
-        keys = ("CPU vendor ", "CPU model ", "CPU features ", "CPUID ", "Native feature mask ")
-        if not all(line.startswith(key) for line, key in zip(lines, keys, strict=True)):
+        if not all(line.startswith(key) for line, key in zip(lines, cls.PREFIXES, strict=True)):
             raise ValueError("invalid native CPU record")
         return cls(tuple(lines), CpuFeature(int(lines[-1].split()[-1], 16)))
 
@@ -169,6 +169,5 @@ def run_native(cases: list[ExecCase], cc: str) -> NativeCapture:
     lines = tuple(result.stdout.decode().splitlines())
     if len(lines) != len(cases):
         raise SystemExit(f"harness reported {len(lines)} outcomes for {len(cases)} cases")
-    cpu = NativeCpu.parse([line for line in diagnostics.splitlines() if line.startswith(
-        ("CPU vendor ", "CPU model ", "CPU features ", "CPUID ", "Native feature mask "))])
+    cpu = NativeCpu.parse([line for line in diagnostics.splitlines() if line.startswith(NativeCpu.PREFIXES)])
     return NativeCapture(cpu, lines)
