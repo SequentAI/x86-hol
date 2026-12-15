@@ -19,6 +19,7 @@ import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, replace
+from itertools import chain
 from pathlib import Path
 
 from avx_cases import avx_cases, gather_cases
@@ -36,6 +37,7 @@ from cases import (
     exec_cases,
 )
 from fp_cases import fp_cases
+from mmx_cases import mmx_cases
 from generated import check_generated
 
 WINDOW = 15
@@ -224,7 +226,7 @@ def address_size_32(d: Disassembled) -> bool:
                  for r in re.findall(r"%(\w+)", o) if not re.fullmatch(r"[cdefgs]s", r)]
     opcode = d.raw[prefix_length(d.raw)]
     return (d.addr32 or any(r in ("eip", "eiz") or r in REG32 for r in registers)
-            or d.mnemonic in ("xlatb", "maskmovdqu") and 0x67 in d.raw[:prefix_length(d.raw)]
+            or d.mnemonic in ("xlatb", "maskmovdqu", "maskmovq") and 0x67 in d.raw[:prefix_length(d.raw)]
             or 0xA0 <= opcode <= 0xA3 and not d.mnemonic.startswith("movabs"))
 
 
@@ -463,10 +465,12 @@ X87_CONTROL = {
 }
 
 
+def mmx_reg(text: str) -> str:
+    return f"{text.removeprefix('%mm')}w"
+
+
 def mmx_operand(text: str) -> str:
-    if text.startswith("%mm"):
-        return f"(RmReg {text.removeprefix('%mm')}w)"
-    return rm(text)
+    return f"(RmReg {mmx_reg(text)})" if text.startswith("%mm") else rm(text)
 
 
 def mmx_move(d: Disassembled) -> str:
@@ -474,12 +478,51 @@ def mmx_move(d: Disassembled) -> str:
     opcode = d.raw[prefix_length(d.raw) + 1]
     width = "S32" if d.mnemonic == "movd" else "S64"
     if opcode == 0x6E:
-        return f"MmxLoad {width} {dst.removeprefix('%mm')}w {rm(src)}"
+        return f"MmxLoad {width} {mmx_reg(dst)} {rm(src)}"
     if opcode == 0x7E:
-        return f"MmxStore {width} {rm(dst)} {src.removeprefix('%mm')}w"
+        return f"MmxStore {width} {rm(dst)} {mmx_reg(src)}"
     if opcode == 0x6F:
-        return f"MmxLoadQ {dst.removeprefix('%mm')}w {mmx_operand(src)}"
-    return f"MmxStoreQ {mmx_operand(dst)} {src.removeprefix('%mm')}w"
+        return f"MmxLoadQ {mmx_reg(dst)} {mmx_operand(src)}"
+    return f"MmxStoreQ {mmx_operand(dst)} {mmx_reg(src)}"
+
+
+def mmx_transfer(d: Disassembled) -> str:
+    m, ops = d.mnemonic, d.operands
+    if m in ("movd", "movq"):
+        return mmx_move(d)
+    if m == "movntq":
+        return f"MmxStoreQ {rm(ops[1])} {mmx_reg(ops[0])}"
+    if m == "movdq2q":
+        return f"Movdq2q {mmx_reg(ops[1])} {vector_reg(ops[0])}w"
+    if m == "movq2dq":
+        return f"Movq2dq {vector_reg(ops[1])}w {mmx_reg(ops[0])}"
+    if m in ("cvtpi2ps", "cvtpi2pd"):
+        return f"CvtPi2Xmm {flag(m.endswith('pd'))} {vector_reg(ops[1])}w {mmx_operand(ops[0])}"
+    if m in ("cvtps2pi", "cvttps2pi", "cvtpd2pi", "cvttpd2pi"):
+        return (f"CvtXmm2Pi {flag('pd' in m)} {flag(m.startswith('cvtt'))} "
+                f"{mmx_reg(ops[1])} {vector_source(ops[0])}")
+    raise ValueError(f"unexpected MMX move or conversion {m} {ops}")
+
+
+def mmx_instruction(d: Disassembled) -> str:
+    m, ops = d.mnemonic, d.operands
+    if m.startswith(("mov", "cvt")):
+        return mmx_transfer(d)
+    if m == "pinsrw":
+        return f"MmxInsert {mmx_reg(ops[2])} {rm(ops[1])} 0x{number(ops[0]):x}w"
+    if m == "pextrw":
+        return f"MmxExtract {reg(ops[2])} {mmx_reg(ops[1])} 0x{number(ops[0]):x}w"
+    if m == "pmovmskb":
+        return f"MmxMovmsk {reg(ops[1])} {mmx_reg(ops[0])}"
+    if m == "maskmovq":
+        return f"MmxMaskmov {flag(d.addr32)} {implicit_segment(d)} {mmx_reg(ops[1])} {mmx_reg(ops[0])}"
+    if m in ("pshufw", "palignr"):
+        return f"MmxPackedImm {m.upper()} {mmx_reg(ops[2])} {mmx_operand(ops[1])} 0x{number(ops[0]):x}w"
+    if m in PBINOPS:
+        if ops[0].startswith("$"):
+            return f"MmxShift {PBINOPS[m]} {mmx_reg(ops[1])} 0x{number(ops[0]):x}w"
+        return f"MmxPacked {PBINOPS[m]} {mmx_reg(ops[1])} {mmx_operand(ops[0])}"
+    raise ValueError(f"unexpected MMX instruction {m} {ops}")
 
 
 def legacy_instruction(d: Disassembled) -> str:
@@ -509,8 +552,8 @@ def legacy_instruction(d: Disassembled) -> str:
         return f"X87StoreSW {rm(ops[0])}"
     if m == "emms":
         return "Emms"
-    if m in ("movd", "movq") and any(o.startswith("%mm") for o in ops):
-        return mmx_move(d)
+    if m in ("cvtpi2ps", "cvtpi2pd") or any(o.startswith("%mm") for o in ops):
+        return mmx_instruction(d)
     # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
     # read as PREFETCHRST2 and PREFETCHIT0.
     if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0",
@@ -843,7 +886,8 @@ def vectors(zig: str, objdump: str) -> list[Vector]:
             singles.setdefault(case.code, case.name)
     for name, code in DECODED.items():
         singles.setdefault(code, name)
-    for case in (*fp_cases(), *avx_cases(), *gather_cases(), *f16c_cases()):
+    case_families = (fp_cases, avx_cases, gather_cases, f16c_cases, mmx_cases)
+    for case in chain.from_iterable(make_cases() for make_cases in case_families):
         if case.single:
             singles.setdefault(case.code, case.name)
     symbols = {f"v{i}": code for i, code in enumerate(singles)}

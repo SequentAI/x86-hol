@@ -17,7 +17,7 @@ on itself until it finishes.
 
 The SSE floating-point subset includes LDMXCSR/STMXCSR, scalar and
 packed binary32 and binary64 arithmetic, comparisons, min/max, ADDSUB,
-HADD/HSUB, DPPS/DPPD, ROUND, and non-MMX floating-point conversions.
+HADD/HSUB, DPPS/DPPD, ROUND, and floating-point conversions including MMX operands.
 HOL4 proves the executable finite arithmetic and integer conversion
 routines against `binary_ieee` in all four MXCSR rounding modes.
 The model applies denormals-are-zero and flush-to-zero where specified
@@ -28,7 +28,7 @@ untouched.
 DPPS and DPPD also fault when a selected input or intermediate is NaN.
 
 The x87 subset covers 80-bit loads and stores, stack and control
-instructions, MMX MOVD/MOVQ, and EMMS. FADD, FSUB, FSUBR, FMUL, FDIV, and
+instructions, and EMMS. FADD, FSUB, FSUBR, FMUL, FDIV, and
 FDIVR cover stack operands and binary32 and binary64 memory operands.
 These operations and FSQRT use the precision and rounding controls in
 FCW. Arithmetic records masked exceptions in FSW and returns
@@ -37,6 +37,11 @@ The eight physical 80-bit registers are shared with MMX. The model
 derives FSW bits 13:11 from TOP and draws undefined x87 condition
 codes from the step's flag stream. Waiting forms return
 `Fault Unsupported` for a pending unmasked x87 exception.
+MMX packed integer instructions share the SSE lane operations at 64 bits.
+An instruction accessing an MMX register checks for a pending unmasked x87
+exception, resets TOP and marks all tags valid. A write to an MMX register
+sets the high 16 bits to `0xffff`. The memory forms of `CVTPI2PS` and
+`CVTPI2PD` preserve x87 state and run with a pending x87 exception.
 `EMMS` resets TOP and empties all tags on success.
 `FNENI`, `FNDISI`, and `FNSETPM` leave x87 state unchanged on success.
 With an unmasked exception pending, hardware behavior varies by CPU.
@@ -73,9 +78,9 @@ returns a load fault without a partial register update.
 
 VMASKMOVPS/PD and VPMASKMOVD/Q require readable permissions across the
 whole memory operand. Stores also require writable permissions and
-preserve the unselected lanes. VMASKMOVDQU checks the full 16-byte range
-at RDI or EDI, honors FS and GS overrides, and writes only the selected
-bytes. This models the faults permitted by
+preserve the unselected lanes. MASKMOVQ, MASKMOVDQU and VMASKMOVDQU
+check the full 8-byte or 16-byte range at RDI or EDI, honor FS and GS
+overrides, and write only the selected bytes. This models the faults permitted by
 AMD's architecture manual. An access that crosses into a protected
 page can fault in the model even when the mask would let it complete
 on Intel hardware.
