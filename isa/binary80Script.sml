@@ -176,3 +176,151 @@ End
 val _ = List.app cv_auto_trans
   [f80_widen_def, f80_signed_units_def, f80_indefinite_def, f80_nan_result_def,
    f80_sqrt_def];
+
+Datatype:
+  f80_relation = F80Greater | F80Less | F80Equal | F80Unordered
+End
+
+Definition f80_is_nan_def:
+  f80_is_nan c ⇔ c = B80QuietNaN ∨ c = B80SignallingNaN
+End
+
+Definition f80_compare_def:
+  f80_compare quiet source_denormal a b =
+    let c1 = f80_class a; c2 = f80_class b;
+        an = f80_sign a; bn = f80_sign b;
+        av = f80_units a; bv = f80_units b;
+        invalid = (c1 = B80Unsupported ∨ c2 = B80Unsupported ∨
+                   c1 = B80SignallingNaN ∨ c2 = B80SignallingNaN)
+    in if invalid ∨ f80_is_nan c1 ∨ f80_is_nan c2 then
+         (F80Unordered, if invalid ∨ ¬quiet then 1w else 0w : word16)
+       else
+         (if av = bv ∧ (an = bn ∨ av = 0) then F80Equal
+          else if (if an ≠ bn then an else if an then bv < av else av < bv)
+               then F80Less else F80Greater,
+          if source_denormal ∨ f80_denormal c1 ∨ f80_denormal c2 then 2w else 0w)
+End
+
+Definition f80_integer_def:
+  f80_integer negative magnitude =
+    if magnitude = 0 then f80_pack negative 0 0
+    else
+      let leading = LOG2 magnitude in
+        f80_pack negative (16383 + leading) (magnitude * 2 ** (63 - leading))
+End
+
+Definition f80_round_quotient_def:
+  f80_round_quotient m negative n d =
+    let q = n DIV d; r = n MOD d;
+        up = if m = roundTiesToEven then d < 2 * r ∨ d = 2 * r ∧ ODD q
+             else round_away m negative ∧ r ≠ 0
+    in (q + if up then 1 else 0, r ≠ 0, up)
+End
+
+Definition f80_to_integer_def:
+  f80_to_integer bits m w =
+    let c = f80_class w; negative = f80_sign w;
+        bound = 2 ** (bits - 1);
+        (magnitude, inexact, up) = f80_round_quotient m negative (f80_units w) (2 ** 16445)
+    in if c = B80Unsupported ∨ c = B80Infinity ∨ f80_is_nan c ∨
+          bound < magnitude ∨ ¬negative ∧ bound = magnitude then
+         (n2w bound : word64, 1w : word16, F)
+       else
+         (if negative then -n2w magnitude else n2w magnitude,
+          if inexact then 32w else 0w, up)
+End
+
+Definition f80_round_integral_def:
+  f80_round_integral m w =
+    let c = f80_class w; negative = f80_sign w in
+      if c = B80Unsupported then (f80_indefinite, 1w, F)
+      else if f80_is_nan c then f80_nan_result c c w w
+      else if c = B80Infinity ∨ f80_exponent w ≥ 16446 then (w, 0w, F)
+      else
+        let (magnitude, inexact, up) = f80_round_quotient m negative (f80_units w) (2 ** 16445)
+        in (f80_integer negative magnitude,
+            (if f80_denormal c then 2w else 0w) || (if inexact then 32w else 0w), up)
+End
+
+Definition f80_narrow_def:
+  f80_narrow f e m underflow_masked w =
+    let c = f80_class w; negative = f80_sign w;
+        cap = float_grid_limit f e;
+        sign = if negative then 2 ** (f + e) else 0;
+        indefinite = 2 ** (f + e) + cap + 2 ** (f - 1);
+        n = f80_units w; d = 2 ** (16447 - 2 ** (e - 1) - f);
+        (flags, k, up) = float_grid_round_flags f e m negative n d;
+        underflow = (flags.Underflow_AfterRounding ∨
+          ¬underflow_masked ∧ n ≠ 0 ∧ float_grid_tiny f m negative n d)
+    in if c = B80Unsupported then (n2w indefinite : word64, 1w : word16, F)
+       else if f80_is_nan c then
+         (n2w (sign + cap + 2 ** (f - 1) + f80_significand w DIV 2 ** (63 - f) MOD 2 ** (f - 1)),
+          if c = B80SignallingNaN then 1w else 0w, F)
+       else if c = B80Infinity then (n2w (sign + cap), 0w, F)
+       else
+         (n2w (sign + k),
+          (if flags.Overflow then 8w else 0w) ||
+          (if underflow then 16w else 0w) ||
+          (if flags.Precision then 32w else 0w), up)
+End
+
+Definition f80_scale_def:
+  f80_scale m underflow_masked a b =
+    let c1 = f80_class a; c2 = f80_class b; negative = f80_sign a;
+        inverse = f80_sign b;
+        zero = f80_pack negative 0 0;
+        inf = f80_pack negative 32767 (2 ** 63);
+        denormal = (if f80_denormal c1 ∨ f80_denormal c2 then 2w else 0w) : word16
+    in if c1 = B80Unsupported ∨ c2 = B80Unsupported then (f80_indefinite, 1w, F)
+       else if f80_is_nan c1 ∨ f80_is_nan c2 then f80_nan_result c1 c2 a b
+       else if c2 = B80Infinity then
+         if c1 = B80Infinity ∧ inverse ∨ c1 = B80Zero ∧ ¬inverse then
+           (f80_indefinite, 1w, F)
+         else (if inverse then zero else inf, denormal, F)
+       else if c1 = B80Infinity ∨ c1 = B80Zero then (a, denormal, F)
+       else
+         (* Larger shifts are already beyond the binary80 rounding range. *)
+         let factor = 2 ** MIN 32832 (f80_units b DIV 2 ** 16445);
+             n = f80_units a * (if inverse then 1 else factor);
+             d = if inverse then factor else 1;
+             (result, flags, up) = f80_round 63 m negative underflow_masked n d
+         in (result, flags || denormal, up)
+End
+
+Definition f80_extract_def:
+  f80_extract w =
+    let c = f80_class w; negative = f80_sign w in
+      if c = B80Unsupported then (f80_indefinite, f80_indefinite, 1w : word16)
+      else if f80_is_nan c then
+        let (v, flags, _) = f80_nan_result c c w w in (v, v, flags)
+      else if c = B80Infinity then (w, f80_pack F 32767 (2 ** 63), 0w)
+      else if c = B80Zero then (w, f80_pack T 32767 (2 ** 63), 4w)
+      else
+        let leading = LOG2 (f80_significand w);
+            grid_exponent = leading + (f80_exponent w - 1)
+        in (f80_pack negative 16383 (f80_significand w * 2 ** (63 - leading)),
+            f80_integer (grid_exponent < 16445) (MAX grid_exponent 16445 - MIN grid_exponent 16445),
+            if f80_denormal c then 2w else 0w)
+End
+
+Definition f80_remainder_def:
+  f80_remainder nearest underflow_masked a b =
+    let c1 = f80_class a; c2 = f80_class b; negative = f80_sign a;
+        n = f80_units a; d = f80_units b;
+        denormal = (if f80_denormal c1 ∨ f80_denormal c2 then 2w else 0w) : word16
+    in if c1 = B80Unsupported ∨ c2 = B80Unsupported then
+         SOME (f80_indefinite, 1w, NONE)
+       else if f80_is_nan c1 ∨ f80_is_nan c2 then
+         let (v, flags, _) = f80_nan_result c1 c2 a b in SOME (v, flags, NONE)
+       else if c1 = B80Infinity ∨ c2 = B80Zero then SOME (f80_indefinite, 1w, NONE)
+       else if c1 = B80Zero ∨ c2 = B80Infinity then SOME (a, denormal, SOME 0n)
+       else if LOG2 d + 64 ≤ LOG2 n then NONE
+       else
+         let m = if nearest then roundTiesToEven else roundTowardZero;
+             (q, _, _) = f80_round_quotient m F n d;
+             product = q * d;
+             (r, flags, _) =
+               f80_round 63 roundTiesToEven (negative ≠ (n < product))
+                 underflow_masked (MAX n product - MIN n product) 1
+         in SOME (r, flags || denormal, SOME (q MOD 8))
+End

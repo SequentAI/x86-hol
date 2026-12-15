@@ -425,6 +425,18 @@ Theorem execute_undefined_flags:
    | X87Arith _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87ArithMem _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Sqrt => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87ArithInt _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Cmov _ _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Sign _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87LoadFloat _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87StoreFloat _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87LoadInt _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87StoreInt _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87LoadConst _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Round => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Scale => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Extract => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Remainder _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Load80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Store80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87LoadStack _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
@@ -500,9 +512,13 @@ Proof
   >~ [`X87Control ctl`]
   >- (Cases_on `ctl` >> rw[execute_with_def, x87_control_def] >>
       gvs[x87_cc_def]) >>
-  simp[execute_with_def] >> strip_tac >>
-  simp[x87_stack_status_def, x87_push_def, x87_cc_def, x87_arith_ignores_defined_cc] >>
-  rpt (BasicProvers.PURE_CASE_TAC >> simp[x87_arith_ignores_defined_cc])
+  simp[execute_with_def] >> TRY strip_tac >>
+  simp[x87_stack_status_def, x87_push_def, x87_cc_def, x87_arith_ignores_defined_cc,
+       x87_push_float_def, x87_store_result_def, x87_extract_result_def,
+       x87_remainder_write_def, x87_compare_result_def] >>
+  rpt (BasicProvers.PURE_CASE_TAC >> gvs[x87_arith_ignores_defined_cc, x87_cc_def]) >>
+  rpt (pairarg_tac >> gvs[x87_arith_ignores_defined_cc, x87_cc_def]) >>
+  rpt (BasicProvers.PURE_CASE_TAC >> gvs[x87_arith_ignores_defined_cc, x87_cc_def])
 QED
 
 (* DIV, IDIV, BSF, BSR, narrow SHL and SHR, and 16-bit SHLD and SHRD
@@ -585,6 +601,18 @@ Definition x87_uses_cc_stream_def:
       X87Arith _ _ _ => T
     | X87ArithMem _ _ _ => T
     | X87Sqrt => T
+    | X87ArithInt _ _ _ => T
+    | X87Cmov _ _ => T
+    | X87Sign _ => T
+    | X87LoadFloat _ _ => T
+    | X87StoreFloat _ _ _ => T
+    | X87LoadInt _ _ => T
+    | X87StoreInt _ _ _ => T
+    | X87LoadConst _ => T
+    | X87Round => T
+    | X87Scale => T
+    | X87Extract => T
+    | X87Remainder _ => T
     | X87Load80 _ => T
     | X87Store80 _ => T
     | X87LoadStack _ => T
@@ -716,8 +744,7 @@ Proof
               imul_ignores_undefined_cf,
               mul_wide_ignores_undefined_cf,
               rotate_ignores_undefined_cf, bit_count_ignores_undefined_cf,
-              bmi_flags_ignores_undefined_cf, bextr_flags_ignores_undefined_cf] >>
-  simp[]
+              bmi_flags_ignores_undefined_cf, bextr_flags_ignores_undefined_cf] >> simp[]
 QED
 
 Theorem step_ignores_undefined_cf:

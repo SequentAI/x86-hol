@@ -345,6 +345,57 @@ static void compute(enum x87_op op, struct binary80 x, struct binary80 y) {
   putchar('\n');
 }
 
+static void integer_compare(const struct fx_image *seed) {
+  enum { NORMAL, DENORMAL, UNMASKED_DENORMAL, UNDERFLOW, DENORMAL_QNAN,
+         UNMASKED_DENORMAL_QNAN };
+  static const char *const scenarios[] = {
+    [NORMAL] = "normal",
+    [DENORMAL] = "masked denormal",
+    [UNMASKED_DENORMAL] = "unmasked denormal",
+    [UNDERFLOW] = "masked stack underflow",
+    [DENORMAL_QNAN] = "masked denormal and qnan",
+    [UNMASKED_DENORMAL_QNAN] = "unmasked denormal and qnan"
+  };
+  struct sigaction previous, action = {.sa_sigaction = conversion_fault, .sa_flags = SA_SIGINFO};
+  sigemptyset(&action.sa_mask);
+  if (sigaction(SIGFPE, &action, &previous)) {
+    perror("sigaction");
+    exit(EXIT_FAILURE);
+  }
+  for (unsigned i = 0; i < sizeof scenarios / sizeof scenarios[0]; i++) {
+    struct fx_image input = *seed, out, after;
+    input.fsw |= 0x0200;
+    if (i != NORMAL && i != UNDERFLOW) input.st[0].value = (struct binary80){1, 0};
+    if (i == DENORMAL_QNAN || i == UNMASKED_DENORMAL_QNAN)
+      input.st[1].value = (struct binary80){UINT64_C(0xc000000000000000), 0x7fff};
+    if (i == UNMASKED_DENORMAL || i == UNMASKED_DENORMAL_QNAN) input.fcw &= ~2u;
+    if (i == UNDERFLOW) input.ftw &= ~(1u << ((top(input.fsw) + 1) % 8));
+    for (unsigned quiet = 0; quiet < 2; quiet++) {
+      unsigned char cf, pf, zf;
+#define COMPARE(insn) \
+      __asm__ volatile( \
+        "fxrstor64 %[input]\n\t" insn " %%st(1), %%st\n\t" \
+        "setc %[cf]\n\tsetp %[pf]\n\tsetz %[zf]\n\t" \
+        "fxsave64 %[out]\n\tfninit" \
+        : [out] "=m"(out), [cf] "=&q"(cf), [pf] "=&q"(pf), [zf] "=&q"(zf) \
+        : [input] "m"(input) : FX_CLOBBERS, "cc")
+      if (quiet) {
+        COMPARE("fucomip");
+      } else {
+        COMPARE("fcomi");
+      }
+#undef COMPARE
+      printf("%s c1=1 %s fsw=%04x flags=%04x fwait_trap=%d\n",
+             quiet ? "fucomip" : "fcomi", scenarios[i], out.fsw,
+             cf | pf << 2 | zf << 6, convert(WAIT, &out, &after));
+    }
+  }
+  if (sigaction(SIGFPE, &previous, NULL)) {
+    perror("sigaction");
+    exit(EXIT_FAILURE);
+  }
+}
+
 static void transcendental_and_remainders(void) {
   static const struct binary80 inputs[] = {
     {0, 0}, {0, 0x8000}, {UINT64_C(0xa000000000000000), 0x3ffd},
@@ -357,6 +408,11 @@ static void transcendental_and_remainders(void) {
   const struct binary80 trig_limit = {UINT64_C(0x8000000000000000), 0x403e};
   for (enum x87_op op = FSIN; op <= FPTAN; op++)
     compute(op, trig_limit, y);
+
+  const struct binary80 negative_three = {UINT64_C(0xc000000000000000), 0xc000};
+  const struct binary80 two = {UINT64_C(0x8000000000000000), 0x4000};
+  compute(FPREM, negative_three, two);
+  compute(FPREM1, negative_three, two);
 
   static const unsigned gaps[] = {64, 65, 127, 1000};
   for (enum x87_op op = FPREM; op <= FPREM1; op++)
@@ -373,6 +429,7 @@ int main(void) {
   mmx_write(&clear);
   masked_pointers(&clear, 0);
   masked_pointers(&clear, 1);
+  integer_compare(&clear);
 
   int controls_passed = 1;
   for (int pending = 0; pending <= 1; pending++) {

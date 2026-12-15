@@ -105,6 +105,16 @@ special values and flushes subnormal RCP results to signed zero. For
 ordinary values, the CPU answers carry whatever accuracy assumptions
 the proof supplies.
 
+x87 arithmetic and conversions use the binary80 register format. Loads
+extend single and double values exactly and stores round to the memory
+format under the x87 rounding control. The model records masked exceptions
+in the x87 status word and reports unmasked exceptions at the instruction
+that raises them. A waiting instruction faults when an unmasked exception
+is pending. Comparisons that write RFLAGS preserve C1 with occupied operands
+and clear it on masked stack underflow. NaNs take priority over denormal
+exceptions in comparisons. `FPREM` and `FPREM1` execute when the exponent
+difference is below 64. Larger differences return `Fault Unsupported`.
+
 `x86IsaCv` instantiates storage with sparse trees and translates `step_cv`
 for `cv_eval`. The executable step takes a `finite_cpu` profile and refines
 the functional step under `abstract_cpu` for that profile. `CpuFault`
