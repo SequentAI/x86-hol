@@ -251,7 +251,7 @@ HOL_FORMS: dict[str, set[str]] = {
     "Cmpxchg2 F": {"CMPXCHG8B"}, "Cmpxchg2 T": {"CMPXCHG16B"}, "BitScan F": {"BSF"},
     "BitScan T": {"BSR"}, "Xlat": {"XLAT"},
     "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32", "PREFETCHNTA", "PREFETCHT0", "PREFETCHT1",
-            "PREFETCHT2", "LFENCE", "MFENCE", "SFENCE"},
+            "PREFETCHT2", "PREFETCHRST2", "PREFETCHIT0", "PREFETCHIT1", "LFENCE", "MFENCE", "SFENCE"},
     "VecLoad": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "LDDQU", "MOVNTDQA"},
     "VecStore": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "MOVNTPS", "MOVNTPD",
                  "MOVNTDQ"},
@@ -819,7 +819,7 @@ TIER3_UNREACHABLE = {
     for digit, op in enumerate(("ADD", "OR", "ADC", "SBB", "AND", "SUB", "XOR"))
 }
 
-# The tier-1 and tier-3 iforms XED defines only outside 64-bit mode, and why.
+# Tier-1 and tier-3 iforms absent from the 64-bit Diamond Rapids sweep.
 UNREACHABLE = {
     **TIER3_UNREACHABLE,
     **{f"{op}_{form}_IMMb_82r{digit}": "82 is invalid in 64-bit mode"
@@ -834,6 +834,9 @@ UNREACHABLE = {
     "POPFD": "32-bit operand size, which 64-bit mode lacks for POPF",
     "MOVSX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
     "MOVZX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
+    "NOP_MEMv_0F18r4": "Diamond Rapids reports PREFETCHRST2",
+    "NOP_MEMv_0F18r6": "Diamond Rapids reports PREFETCHIT1",
+    "NOP_MEMv_0F18r7": "Diamond Rapids reports PREFETCHIT0",
 }
 
 
