@@ -183,6 +183,21 @@ val () = List.app (fn (name, opcode) =>
    ("fndisi_pending_is_unsupported", ``0xE1w:word8``),
    ("fnsetpm_pending_is_unsupported", ``0xE4w:word8``)];
 
+val invalid_bcd_input = ``place 0x200000 [0x0Aw]
+  (place 0x100100 [0xDFw; 0x25w; 0xFAw; 0xFEw; 0x0Fw; 0w] ^start)``;
+val () = check_fault "fbld_invalid_digit_needs_cpu_profile" invalid_bcd_input ``Unsupported``;
+val () = ignore (save_thm ("fbld_uses_profile_for_invalid_digit", EQT_ELIM (cv_eval
+  ``case step_cv (CpuX87 <| trans := []; partial := []; invalid_bcd := [(0xAw, 0x3FFF8000000000000000w)];
+                            save_pointers := []; save_selectors := []; save_mxcsr_mask := NONE |>)
+                 (word_flags 0w) ^invalid_bcd_input of
+      Next t => t.rip = 0x100106w ∧ t.x87.top = 7w ∧
+                cv_x87_read_phys t.x87 7w = 0x3FFF8000000000000000w
+    | _ => F``)));
+
+val () = check_fault "fxrstor_rejects_reserved_mxcsr"
+  ``place 0x20001A [1w]
+      (place 0x100100 [0x0Fw; 0xAEw; 0x0Dw; 0xF9w; 0xFEw; 0x0Fw; 0w] ^start)`` ``Unsupported``;
+
 (* rep stosb with RCX 3: one step stores one byte, counts RCX down and
    advances RDI, leaving RIP on the instruction until RCX reaches 0. *)
 Definition one_step_def:
@@ -224,17 +239,17 @@ val () =
 val x87_two = ``0x40008000000000000000w:word80``;
 val x87_clear_status = ``0w:word16``;
 
-fun x87_compare_start left right status =
+fun x87_test_start control left right status =
   let
     val stack = rhs (concl (EVAL
       ``x87_init (put_many 0 [^left; ^right] LN)
-          with <| tags := 3w; fsw := ^status |>``))
+          with <| fcw := ^control; tags := 3w; fsw := ^status |>``))
   in
     ``^start with x87 := ^stack``
   end;
 
 val compare_c1_start =
-  x87_compare_start ``0x3FFF8000000000000000w:word80`` x87_two ``0x4700w:word16``;
+  x87_test_start ``0x037Fw:word16`` ``0x3FFF8000000000000000w:word80`` x87_two ``0x4700w:word16``;
 val compare_cc = ``λr:finite_state x86_result.
   case r of Next s => SOME (s.x87.fsw && 0x4700w) | Fault _ => NONE``;
 
@@ -259,6 +274,31 @@ val () = app (fn insn => app (check_compare_c1 insn)
    ("fucomip", ``[0xDFw; 0xE9w]:word8 list``)];
 
 val partial_start =
-  x87_compare_start ``0x40408000000000000000w:word80`` x87_two x87_clear_status;
+  x87_test_start ``0x037Fw:word16`` ``0x40408000000000000000w:word80`` x87_two x87_clear_status;
 val () = check_fault "fprem_rejects_partial_reduction"
   ``place 0x100100 [0xD9w; 0xF8w] ^partial_start`` ``Unsupported``;
+
+local
+  val a = ``0x00038000000000000002w:word80``
+  val b = ``3w:word80``
+  val stack = x87_test_start ``0x036Fw:word16`` a b x87_clear_status
+  fun check (name, opcode, nearest) =
+    ignore (save_thm (name ^ "_partial_reduction_faults_on_unmasked_underflow",
+      EQT_ELIM (cv_eval
+        ``step_cv (CpuX87 <| trans := []; partial := [((^nearest, ^a, ^b), 4w)];
+                              invalid_bcd := []; save_pointers := []; save_selectors := [];
+                              save_mxcsr_mask := NONE |>)
+             (word_flags 0w) (place 0x100100 [0xD9w; ^opcode] ^stack) = Fault Unsupported``)))
+in
+  val () = app check [("fprem", ``0xF8w:word8``, ``F``), ("fprem1", ``0xF5w:word8``, ``T``)];
+end;
+
+val () = ignore (save_thm ("fsin_profile_only_supplies_exception_bits", EQT_ELIM (cv_eval
+  ``case step_cv
+      (CpuX87 <| trans := [((X87Sin, 0x037Fw, 0x3FFF8000000000000000w, 0w),
+                            (0x3FFED76AA47848677021w, 0w, 0xB8E0w, F))];
+                 partial := []; invalid_bcd := []; save_pointers := []; save_selectors := [];
+                 save_mxcsr_mask := NONE |>)
+      (word_flags 0w) (place 0x100100 [0xD9w; 0xFEw] ^compare_c1_start) of
+      Next t => x87_status_word t.x87 = 0x0020w ∧ t.rip = 0x100102w
+    | _ => F``)));

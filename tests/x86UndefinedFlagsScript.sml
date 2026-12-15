@@ -396,6 +396,36 @@ Proof
   PairCases_on `calc` >> rw[x87_arith_write_def, x87_cc_def]
 QED
 
+Triviality x87_trans_undefined_flags:
+  u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF ⇒
+  x87_trans_execute ops cpu u op len s = x87_trans_execute ops cpu u' op len s
+Proof
+  strip_tac >>
+  `∀overflow calc. x87_trans_write ops u op overflow calc len s =
+                   x87_trans_write ops u' op overflow calc len s` by
+    (rpt gen_tac >> PairCases_on `calc` >> Cases_on `x87_trans_trig op` >>
+     simp[x87_trans_write_def, LET_THM, x87_cc_def]) >>
+  simp[x87_trans_execute_def, LET_THM, x87_cc_def] >>
+  rpt (IF_CASES_TAC >> simp[]) >>
+  CASE_TAC >> simp[] >>
+  rpt (pairarg_tac >> simp[])
+QED
+
+Triviality x87_bcd_undefined_flags:
+  u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF ⇒
+  x87_bcd_write ops u a calc len s = x87_bcd_write ops u' a calc len s
+Proof
+  PairCases_on `calc` >> rw[x87_bcd_write_def, x87_cc_def]
+QED
+
+Triviality x87_remainder_undefined_flags:
+  u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF ⇒
+  x87_remainder_write ops u calc len s = x87_remainder_write ops u' calc len s
+Proof
+  PairCases_on `calc` >> Cases_on `calc2` >>
+  simp[x87_remainder_write_def, LET_THM, x87_cc_def]
+QED
+
 Theorem execute_undefined_flags:
   (case i of
      Binop op sz d r => op = ADD ∨ op = ADC ∨ op = SUB ∨ op = SBB ∨ op = CMP ∨ u.AF = u'.AF
@@ -437,6 +467,9 @@ Theorem execute_undefined_flags:
    | X87Scale => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Extract => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Remainder _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Trans _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87LoadBCD _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87StoreBCD _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Load80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87Store80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
    | X87LoadStack _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
@@ -511,14 +544,34 @@ Proof
       simp[])
   >~ [`X87Control ctl`]
   >- (Cases_on `ctl` >> rw[execute_with_def, x87_control_def] >>
-      gvs[x87_cc_def]) >>
-  simp[execute_with_def] >> TRY strip_tac >>
-  simp[x87_stack_status_def, x87_push_def, x87_cc_def, x87_arith_ignores_defined_cc,
-       x87_push_float_def, x87_store_result_def, x87_extract_result_def,
-       x87_remainder_write_def, x87_compare_result_def] >>
-  rpt (BasicProvers.PURE_CASE_TAC >> gvs[x87_arith_ignores_defined_cc, x87_cc_def]) >>
-  rpt (pairarg_tac >> gvs[x87_arith_ignores_defined_cc, x87_cc_def]) >>
-  rpt (BasicProvers.PURE_CASE_TAC >> gvs[x87_arith_ignores_defined_cc, x87_cc_def])
+      gvs[x87_cc_def])
+  >~ [`X87Trans _`]
+  >- (strip_tac >> simp[execute_with_def, x87_trans_undefined_flags])
+  >~ [`X87Remainder _`]
+  >- (strip_tac >>
+      `∀dst pop empty calc. x87_arith_write ops u dst pop empty calc len s =
+                           x87_arith_write ops u' dst pop empty calc len s` by
+        (rpt gen_tac >> irule x87_arith_ignores_defined_cc >> simp[]) >>
+      `∀calc. x87_remainder_write ops u calc len s = x87_remainder_write ops u' calc len s ∧
+              x87_remainder_write ops (u with PF := T) calc len s =
+              x87_remainder_write ops (u' with PF := T) calc len s` by
+        (gen_tac >> conj_tac >> irule x87_remainder_undefined_flags >> simp[]) >>
+      simp[execute_with_def, LET_THM] >>
+      rpt (BasicProvers.PURE_CASE_TAC >> simp[]))
+  >~ [`X87StoreBCD a`]
+  >- (strip_tac >>
+      `∀calc. x87_bcd_write ops u (address_of ops s len a) calc len s =
+              x87_bcd_write ops u' (address_of ops s len a) calc len s` by
+        (gen_tac >> irule x87_bcd_undefined_flags >> simp[]) >>
+      simp[execute_with_def, LET_THM]) >>
+  (ALL_TAC >-
+   (simp[execute_with_def] >> TRY strip_tac >>
+    simp[x87_stack_status_def, x87_push_def, x87_cc_def,
+         x87_arith_ignores_defined_cc, x87_push_float_def, x87_store_result_def,
+         x87_extract_result_def, x87_compare_result_def] >>
+    rpt (BasicProvers.PURE_CASE_TAC >> gvs[x87_arith_ignores_defined_cc, x87_cc_def]) >>
+    rpt (pairarg_tac >> gvs[x87_arith_ignores_defined_cc, x87_cc_def]) >>
+    rpt (BasicProvers.PURE_CASE_TAC >> gvs[x87_arith_ignores_defined_cc, x87_cc_def])))
 QED
 
 (* DIV, IDIV, BSF, BSR, narrow SHL and SHR, and 16-bit SHLD and SHRD
@@ -613,6 +666,9 @@ Definition x87_uses_cc_stream_def:
     | X87Scale => T
     | X87Extract => T
     | X87Remainder _ => T
+    | X87Trans _ => T
+    | X87LoadBCD _ => T
+    | X87StoreBCD _ => T
     | X87Load80 _ => T
     | X87Store80 _ => T
     | X87LoadStack _ => T

@@ -1,5 +1,5 @@
 Theory x86CaseTypes
-Ancestors x86Isa
+Ancestors x86IsaCv
 
 (* entry, RAX..R15, XMM0..XMM15, flags, data window at DATA_BASE, return
    address at STACK_TOP, data page permissions, stack page permissions *)
@@ -28,3 +28,5 @@ Type avx_fp_case = ``:word32 # word32 # avx_case``
 Type x87_snapshot = ``:word80 list # word16 # word16 # word8``
 Type x87_case = ``:x87_snapshot # x87_snapshot # word16 # word64 # word32 # exec_case``
 Type mmx_case = ``:word32 # x87_case``
+
+Type x87_slice5_case = ``:finite_cpu # word32 # x87_case``

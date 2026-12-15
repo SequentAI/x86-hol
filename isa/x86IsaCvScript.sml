@@ -1,15 +1,32 @@
 (* An executable instance of x86Isa over sparse maps, translated for cv_eval,
    with a kernel-checked refinement of the function-valued step. *)
 Theory x86IsaCv
-Ancestors x86Isa binary80 binaryFloatRound x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
+Ancestors x86Isa x86X87Arith x86X87Image binary80 binaryFloatRound x86Aes x86Fp binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
 Libs cv_transLib wordsLib
 
 Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
 
 Datatype:
+  finite_x87 = <|
+    trans : ((x87_trans # word16 # word80 # word80) # (word80 # word80 # word16 # bool)) list;
+    partial : ((bool # word80 # word80) # word80) list;
+    invalid_bcd : (word80 # word80) list;
+    save_pointers : ((x87_image_format # bool # x87_pointers) # x87_pointers) list;
+    save_selectors : ((x87_image_format # bool # x87_pointers) # (word16 # word16)) list;
+    save_mxcsr_mask : word32 option
+  |>
+End
+
+Datatype:
   finite_cpu = CpuFault | CpuDeFacto
              | CpuApprox ((word32 # word32) list) ((word32 # word32) list)
              | CpuPauseRexB bool
+             | CpuX87 finite_x87
+End
+
+Definition x87_profile_value_def:
+  x87_profile_value profile op cw a b =
+    OPTION_MAP (λ(v, extra, flags, up). (v, flags, up)) (ALOOKUP profile.trans (op, cw, a, b))
 End
 
 Definition abstract_cpu_def:
@@ -20,8 +37,38 @@ Definition abstract_cpu_def:
   abstract_cpu (CpuApprox rcp rsqrt) =
     default_cpu with <| rcp32 := ALOOKUP rcp; rsqrt32 := ALOOKUP rsqrt |> ∧
   abstract_cpu (CpuPauseRexB pause) =
-    default_cpu with pause_rexb := SOME pause
+    default_cpu with <| pause_rexb := SOME pause |> ∧
+  abstract_cpu (CpuX87 profile) =
+    default_cpu with
+      <| fsin := (λcw a. x87_profile_value profile X87Sin cw a 0w);
+         fcos := (λcw a. x87_profile_value profile X87Cos cw a 0w);
+         fsincos := (λcw a. ALOOKUP profile.trans (X87SinCos, cw, a, 0w));
+         fptan := (λcw a. ALOOKUP profile.trans (X87Tan,cw,a,0w));
+         fpatan := x87_profile_value profile X87Atan;
+         f2xm1 := (λcw a. x87_profile_value profile X87Exp2m1 cw a 0w);
+         fyl2x := x87_profile_value profile X87Log2;
+         fyl2xp1 := x87_profile_value profile X87Log2p1;
+         fprem_partial := (λnearest a b. ALOOKUP profile.partial (nearest,a,b));
+         fbld_invalid := ALOOKUP profile.invalid_bcd;
+         x87_save_pointers := (λformat pending prior. ALOOKUP profile.save_pointers (format,pending,prior));
+         x87_save_selectors := (λformat pending prior. ALOOKUP profile.save_selectors (format,pending,prior));
+         mxcsr_mask := profile.save_mxcsr_mask |>
 End
+
+Triviality abstract_cpu_x87:
+  (abstract_cpu c).fprem_partial nearest a b =
+    (case c of CpuX87 p => ALOOKUP p.partial (nearest,a,b) | _ => NONE) ∧
+  (abstract_cpu c).fbld_invalid w =
+    (case c of CpuX87 p => ALOOKUP p.invalid_bcd w | _ => NONE) ∧
+  (abstract_cpu c).x87_save_pointers format pending prior =
+    (case c of CpuX87 p => ALOOKUP p.save_pointers (format,pending,prior) | _ => NONE) ∧
+  (abstract_cpu c).x87_save_selectors format pending prior =
+    (case c of CpuX87 p => ALOOKUP p.save_selectors (format,pending,prior) | _ => NONE) ∧
+  (abstract_cpu c).mxcsr_mask =
+    (case c of CpuX87 p => p.save_mxcsr_mask | _ => NONE)
+Proof
+  Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
+QED
 
 Triviality abstract_cpu_bit_scan_zero:
   (abstract_cpu c).bit_scan_zero rev sz d =
@@ -623,6 +670,134 @@ Proof
        abstract_result_def]
 QED
 
+Triviality abstract_x87_trans_write:
+  x87_trans_write functional_storage u op overflow calc len (abstract_state s) =
+    abstract_result (x87_trans_write finite_storage u op overflow calc len s)
+Proof
+  PairCases_on `calc` >>
+  rw[x87_trans_write_def, abstract_state_x87, abstract_x87_ops,
+     abstract_result_def, abstract_updates, abstract_reads] >>
+  gvs[abstract_x87_ops, abstract_state_x87, abstract_result_def, abstract_updates]
+QED
+
+Triviality abstract_x87_trans:
+  x87_trans_execute functional_storage cpu u op len (abstract_state s) =
+    abstract_result (x87_trans_execute finite_storage cpu u op len s)
+Proof
+  simp[x87_trans_execute_def, abstract_state_x87, abstract_x87_ops] >>
+  rpt (BasicProvers.PURE_CASE_TAC >>
+       simp[abstract_x87_trans_write, abstract_result_def, abstract_updates,
+            abstract_reads, abstract_x87_ops, abstract_state_x87]) >>
+  rpt (pairarg_tac >> gvs[abstract_x87_trans_write])
+QED
+
+Triviality abstract_x87_bcd_write:
+  x87_bcd_write functional_storage u a calc len (abstract_state s) =
+    abstract_result (x87_bcd_write finite_storage u a calc len s)
+Proof
+  PairCases_on `calc` >>
+  rw[x87_bcd_write_def, abstract_state_x87, abstract_x87_ops, abstract_store80,
+     abstract_result_def, abstract_next_rip]
+QED
+
+Triviality abstract_x87_images:
+  (abstract_x87 x).tags = x.tags ∧
+  (abstract_x87 x).fip = x.fip ∧
+  (abstract_x87 x).fdp = x.fdp ∧
+  (abstract_x87 x).fop = x.fop ∧
+  (abstract_x87 x).st = lookup_word 0w x.st ∧
+  x87_init (lookup_word 0w x.st) = abstract_x87 (x87_init x.st) ∧
+  (abstract_x87 x with st := lookup_word 0w st) = abstract_x87 (x with st := st) ∧
+  x87_restore_env fx env (abstract_x87 x) = abstract_x87 (x87_restore_env fx env x) ∧
+  (abstract_state s).xmm = lookup_word 0w s.xmm ∧
+  (abstract_state s with xmm := lookup_word 0w xmm) = abstract_state (s with xmm := xmm)
+Proof
+  simp[abstract_x87_def, abstract_state_def, x87_init_def, x87_restore_env_def,
+       x87_pending_def, x87_state_component_equality]
+QED
+
+Triviality abstract_x87_stack_tags:
+  ∀n x. x87_stack_tags functional_storage n (abstract_x87 x) =
+        x87_stack_tags finite_storage n x
+Proof
+  Induct >> simp[x87_stack_tags_def, abstract_x87_ops]
+QED
+
+Triviality abstract_x87_save_regs:
+  ∀n r x. x87_save_regs functional_storage pad n r (abstract_x87 x) =
+          x87_save_regs finite_storage pad n r x
+Proof
+  Induct >> simp[x87_save_regs_def, abstract_x87_ops]
+QED
+
+Triviality abstract_x87_load_regs:
+  ∀n r bytes st. x87_load_regs functional_storage stride n r bytes (lookup_word 0w st) =
+                 lookup_word 0w (x87_load_regs finite_storage stride n r bytes st)
+Proof
+  Induct >> simp[x87_load_regs_def] >> rpt gen_tac >>
+  first_x_assum (fn th => REWRITE_TAC [GSYM th]) >>
+  AP_TERM_TAC >> simp[functional_storage_def, finite_storage_def]
+QED
+
+Triviality abstract_fxsave_xmms:
+  ∀n r xmm. fxsave_xmms functional_storage n r (lookup_word 0w xmm) =
+            fxsave_xmms finite_storage n r xmm
+Proof
+  Induct >> simp[fxsave_xmms_def, functional_storage_def, finite_storage_def]
+QED
+
+Triviality abstract_fxrstor_xmms:
+  ∀n r bytes xmm. fxrstor_xmms functional_storage n r bytes (lookup_word 0w xmm) =
+                  lookup_word 0w (fxrstor_xmms finite_storage n r bytes xmm)
+Proof
+  Induct >> simp[fxrstor_xmms_def] >> rpt gen_tac >>
+  first_x_assum (fn th => REWRITE_TAC [GSYM th]) >>
+  AP_TERM_TAC >> simp[functional_storage_def, finite_storage_def]
+QED
+
+Triviality abstract_x87_save_env_mem:
+  x87_save_env_mem functional_storage cpu short full a len (abstract_state s) =
+    abstract_result (x87_save_env_mem finite_storage cpu short full a len s)
+Proof
+  simp[x87_save_env_mem_def, abstract_state_x87, abstract_x87_ops, abstract_x87_images,
+       abstract_x87_stack_tags, abstract_x87_save_regs, abstract_access_ok, abstract_reads] >>
+  rpt (BasicProvers.PURE_CASE_TAC >>
+       simp[abstract_result_def, abstract_updates, abstract_x87_ops, abstract_state_x87,
+            abstract_x87_images, abstract_write_bytes])
+QED
+
+Triviality abstract_x87_restore_env_mem:
+  x87_restore_env_mem functional_storage short full a len (abstract_state s) =
+    abstract_result (x87_restore_env_mem finite_storage short full a len s)
+Proof
+  Cases_on `full` >>
+  simp[x87_restore_env_mem_def, abstract_state_x87, abstract_x87_ops, abstract_x87_images,
+       abstract_x87_load_regs, abstract_access_ok, abstract_read_bytes, abstract_reads,
+       abstract_result_def, abstract_updates] >>
+  rpt (BasicProvers.PURE_CASE_TAC >> simp[abstract_result_def, abstract_state_x87, abstract_updates])
+QED
+
+Triviality abstract_fxsave_mem:
+  fxsave_mem functional_storage cpu wide a len (abstract_state s) =
+    abstract_result (fxsave_mem finite_storage cpu wide a len s)
+Proof
+  simp[fxsave_mem_def, abstract_state_x87, abstract_x87_ops, abstract_x87_images,
+       abstract_x87_save_regs, abstract_fxsave_xmms, abstract_access_ok, abstract_reads, abstract_mxcsr] >>
+  rpt (BasicProvers.PURE_CASE_TAC >>
+       simp[abstract_result_def, abstract_updates, abstract_write_bytes])
+QED
+
+Triviality abstract_fxrstor_mem:
+  fxrstor_mem functional_storage wide a len (abstract_state s) =
+    abstract_result (fxrstor_mem finite_storage wide a len s)
+Proof
+  simp[fxrstor_mem_def, abstract_state_x87, abstract_x87_ops, abstract_x87_images,
+       abstract_x87_load_regs, abstract_fxrstor_xmms, abstract_access_ok, abstract_read_bytes,
+       abstract_reads, abstract_result_def, abstract_updates, abstract_mxcsr] >>
+  rpt (BasicProvers.PURE_CASE_TAC >>
+       simp[abstract_result_def, abstract_state_x87, abstract_x87_images, abstract_updates, abstract_mxcsr])
+QED
+
 Triviality abstract_execute:
   execute_with functional_storage cpu u i len (abstract_state s) =
     abstract_result (execute_with finite_storage cpu u i len s)
@@ -637,7 +812,8 @@ Proof
          abstract_state_x87, abstract_x87_ops, abstract_x87_control, abstract_x87_push, abstract_x87_arith,
          abstract_load80, abstract_store80, abstract_mmx,
          abstract_x87_compare, abstract_x87_push_float, abstract_x87_store,
-         abstract_x87_extract, abstract_x87_remainder,
+         abstract_x87_extract, abstract_x87_remainder, abstract_x87_trans, abstract_x87_bcd_write,
+         abstract_x87_save_env_mem, abstract_x87_restore_env_mem, abstract_fxsave_mem, abstract_fxrstor_mem,
          abstract_execute_vfp, abstract_execute_vfp_convert, abstract_write_vfp, abstract_mxcsr,
          abstract_execute_vcvtph2ps, abstract_execute_vcvtps2ph,
          abstract_execute_vfma,
@@ -940,6 +1116,122 @@ Definition cv_x87_remainder_write_def:
   cv_x87_remainder_write u calc len s = x87_remainder_write finite_storage u calc len s
 End
 
+Definition cv_x87_trans_calc_def:
+  cv_x87_trans_calc c op cw a b =
+    x87_trans_calc (abstract_cpu c) op cw a b
+End
+
+Definition cv_x87_bcd_load_def:
+  cv_x87_bcd_load c w =
+    x87_bcd_load (abstract_cpu c) w
+End
+
+Definition cv_x87_saved_env_def:
+  cv_x87_saved_env c format pending prior cw sw tags =
+    x87_saved_env (abstract_cpu c) format pending prior cw sw tags
+End
+
+Definition cv_x87_trans_write_def:
+  cv_x87_trans_write u op overflow calc len (s:finite_state) =
+    x87_trans_write finite_storage u op overflow calc len s
+End
+
+Definition cv_x87_trans_execute_def:
+  cv_x87_trans_execute c u op len (s:finite_state) =
+    x87_trans_execute finite_storage (abstract_cpu c) u op len s
+End
+
+Definition cv_x87_bcd_write_def:
+  cv_x87_bcd_write u a calc len (s:finite_state) =
+    x87_bcd_write finite_storage u a calc len s
+End
+
+Definition cv_x87_stack_tags_def:
+  cv_x87_stack_tags 0 (x:word80 spt x87_state) = 0w : word16 ∧
+  cv_x87_stack_tags (SUC n) x =
+    let r = n2w n : word3 in
+      cv_x87_stack_tags n x ||
+      (x87_full_tag (x87_empty x r) (lookup_word 0w x.st r) << (2 * n))
+End
+
+Triviality cv_x87_stack_tags_eq:
+  ∀n x. cv_x87_stack_tags n x = x87_stack_tags finite_storage n x
+Proof
+  Induct >> simp[cv_x87_stack_tags_def, x87_stack_tags_def, x87_read_phys_def, finite_storage_def]
+QED
+
+Definition cv_x87_save_regs_def:
+  cv_x87_save_regs pad 0 (r:word3) (x:word80 spt x87_state) = [] : word8 list ∧
+  cv_x87_save_regs pad (SUC n) r x =
+    bytes_of_num 10 (w2n (lookup_word 0w x.st r)) ++ REPLICATE pad 0w ++
+    cv_x87_save_regs pad n (r + 1w) x
+End
+
+Triviality cv_x87_save_regs_eq:
+  ∀n pad r x. cv_x87_save_regs pad n r x = x87_save_regs finite_storage pad n r x
+Proof
+  Induct >> simp[cv_x87_save_regs_def, x87_save_regs_def, x87_read_phys_def, finite_storage_def]
+QED
+
+Definition cv_x87_load_regs_def:
+  cv_x87_load_regs stride 0 (r:word3) bytes (st:word80 spt) = st ∧
+  cv_x87_load_regs stride (SUC n) r bytes st =
+    cv_x87_load_regs stride n (r + 1w) (DROP stride bytes)
+      (insert_word r (n2w (x87_image_num 10 0 bytes)) st)
+End
+
+Triviality cv_x87_load_regs_eq:
+  ∀n stride r bytes st. cv_x87_load_regs stride n r bytes st =
+                          x87_load_regs finite_storage stride n r bytes st
+Proof
+  Induct >> simp[cv_x87_load_regs_def, x87_load_regs_def, finite_storage_def]
+QED
+
+Definition cv_fxsave_xmms_def:
+  cv_fxsave_xmms 0 (r:word4) (xmm:word128 spt) = [] : word8 list ∧
+  cv_fxsave_xmms (SUC n) r xmm =
+    bytes_of_num 16 (w2n (lookup_word 0w xmm r)) ++ cv_fxsave_xmms n (r + 1w) xmm
+End
+
+Triviality cv_fxsave_xmms_eq:
+  ∀n r xmm. cv_fxsave_xmms n r xmm = fxsave_xmms finite_storage n r xmm
+Proof
+  Induct >> simp[cv_fxsave_xmms_def, fxsave_xmms_def, finite_storage_def]
+QED
+
+Definition cv_fxrstor_xmms_def:
+  cv_fxrstor_xmms 0 (r:word4) bytes (xmm:word128 spt) = xmm ∧
+  cv_fxrstor_xmms (SUC n) r bytes xmm =
+    cv_fxrstor_xmms n (r + 1w) (DROP 16 bytes)
+      (insert_word r (n2w (x87_image_num 16 0 bytes)) xmm)
+End
+
+Triviality cv_fxrstor_xmms_eq:
+  ∀n r bytes xmm. cv_fxrstor_xmms n r bytes xmm = fxrstor_xmms finite_storage n r bytes xmm
+Proof
+  Induct >> simp[cv_fxrstor_xmms_def, fxrstor_xmms_def, finite_storage_def]
+QED
+
+Definition cv_x87_save_env_mem_def:
+  cv_x87_save_env_mem c short full a len (s:finite_state) =
+    x87_save_env_mem finite_storage (abstract_cpu c) short full a len s
+End
+
+Definition cv_x87_restore_env_mem_def:
+  cv_x87_restore_env_mem short full a len (s:finite_state) =
+    x87_restore_env_mem finite_storage short full a len s
+End
+
+Definition cv_fxsave_mem_def:
+  cv_fxsave_mem c wide a len (s:finite_state) =
+    fxsave_mem finite_storage (abstract_cpu c) wide a len s
+End
+
+Definition cv_fxrstor_mem_def:
+  cv_fxrstor_mem wide a len (s:finite_state) =
+    fxrstor_mem finite_storage wide a len s
+End
+
 Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
@@ -999,6 +1291,18 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_x87_push_def, cv_x87_arith_load_def, cv_x87_arith_write_def,
                cv_x87_push_float_def, cv_x87_store_result_def,
                cv_x87_extract_result_def, cv_x87_remainder_write_def,
+               cv_x87_trans_calc_def,
+               cv_x87_bcd_load_def,
+               cv_x87_saved_env_def,
+               cv_x87_trans_write_def,
+               cv_x87_trans_execute_def,
+               cv_x87_bcd_write_def,
+               cv_x87_stack_tags_eq, cv_x87_save_regs_eq, cv_x87_load_regs_eq,
+               cv_fxsave_xmms_eq, cv_fxrstor_xmms_eq,
+               cv_x87_save_env_mem_def,
+               cv_x87_restore_env_mem_def,
+               cv_fxsave_mem_def,
+               cv_fxrstor_mem_def,
                cv_mmx_read_q_def, cv_mmx_write_q_def, cv_mmx_write_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
@@ -1045,7 +1349,7 @@ fun specialise_clause th =
     |> SIMP_RULE (srw_ss()) [finite_storage_apply, abstract_cpu_def,
                               abstract_cpu_bit_scan_zero, abstract_cpu_shld16_over,
                               abstract_cpu_bswap16, abstract_cpu_approx,
-                              abstract_cpu_pause_rexb]
+                              abstract_cpu_pause_rexb, abstract_cpu_x87]
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
   end;
 
@@ -1054,6 +1358,12 @@ fun translate th =
 
 fun translate_specialised th =
   translate (LIST_CONJ (map specialise_clause (CONJUNCTS (SPEC_ALL th))));
+
+fun at_finite_state th =
+  let
+    val def = SPEC_ALL th
+    val state = List.last (snd (strip_comb (lhs (concl def))))
+  in INST_TYPE (match_type (type_of state) ``:finite_state``) def end;
 
 val aes_sbox_pre_def = cv_auto_trans_pre "aes_sbox_pre" Sbox_def;
 val aes_inv_sbox_pre_def = cv_auto_trans_pre "aes_inv_sbox_pre" InvSbox_def;
@@ -1228,12 +1538,35 @@ Proof
   rw[f80_remainder_pre_def, f80_units_def] >> metis_tac[f80_significand_nonzero]
 QED
 
+val () = app cv_auto_trans
+  [x87_trans_push_def, x87_trans_pop_def, x87_trans_trig_def, x87_trans_range_def,
+   x87_tan_special_operand_def, x87_atan_axis_def, x87_log_special_def, x87_trans_special_def,
+   x87_bcd_decode_def, x87_bcd_encode_def, x87_bcd_indefinite_def, x87_bcd_store_def,
+   x87_image_num_def, x87_env_length_def, x87_full_tag_def, x87_abridge_tags_def,
+   x87_encode_env_def, x87_decode_env_def, x87_profile_value_def];
+val () = translate_x87 x87_restore_env_def;
+val () = app translate
+  [cv_x87_stack_tags_def, cv_x87_save_regs_def, cv_x87_load_regs_def,
+   cv_fxsave_xmms_def, cv_fxrstor_xmms_def];
+
+Triviality cv_x87_trans_calc_eq:
+  cv_x87_trans_calc c op cw a b =
+    case x87_trans_special op (fp_rounding (w2w cw << 3)) a b of
+      SOME ans => SOME ans
+    | NONE =>
+        case c of CpuX87 p =>
+          if x87_trans_push op then ALOOKUP p.trans (op,cw,a,0w)
+          else OPTION_MAP (λ(v, raised, up). (v, 0w, raised, up))
+                 (x87_profile_value p op cw a (if x87_trans_pop op then b else 0w))
+        | _ => NONE
+Proof
+  Cases_on `op` >> Cases_on `c` >>
+  simp[cv_x87_trans_calc_def, x87_trans_calc_def, x87_trans_approx_def, default_cpu_def, abstract_cpu_def]
+QED
+
+val () = cv_auto_trans cv_x87_trans_calc_eq;
 val () = app cv_auto_trans [x87_load_integer_def, x87_examine_def, x87_constant_word_def];
-val () =
-  let
-    val def = SPEC_ALL x87_compare_result_def
-    val state = List.last (snd (strip_comb (lhs (concl def))))
-  in translate (INST_TYPE (match_type (type_of state) ``:finite_state``) def) end;
+val () = translate (at_finite_state x87_compare_result_def);
 
 val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,
@@ -1243,5 +1576,26 @@ val () = app translate_specialised
    x87_read_phys_def, x87_write_phys_constructor,
    x87_push_def, x87_arith_load_def, x87_arith_write_def,
    x87_push_float_def, x87_store_result_def, x87_extract_result_def, x87_remainder_write_def,
-   mmx_write_def, mmx_read_q_def, mmx_write_q_def,
-   execute_with_def, step_with_def];
+   x87_bcd_load_def, x87_saved_env_def, mmx_write_def, mmx_read_q_def, mmx_write_q_def];
+val () = app (translate_specialised o at_finite_state)
+  [x87_trans_write_def, x87_trans_execute_def, x87_bcd_write_def,
+   x87_save_env_mem_def, fxsave_mem_def];
+
+Triviality x87_set_st_constructor:
+  (x with st := st) = x87_state st x.top x.fcw x.fsw x.tags x.fip x.fdp x.fop
+Proof
+  simp[x87_state_component_equality]
+QED
+
+Triviality fxrstor_state_constructor:
+  (s with <| x87 := x; xmm := xmm; mxcsr := mxcsr; rip := rip |>) =
+  x86_machine s.regs xmm s.ymmh s.fs_base s.gs_base rip s.flags s.df mxcsr x s.mem s.perms
+Proof
+  simp[x86_machine_component_equality]
+QED
+
+val () = translate_specialised
+  (SIMP_RULE bool_ss [x87_set_st_constructor] (at_finite_state x87_restore_env_mem_def));
+val () = translate_specialised
+  (SIMP_RULE bool_ss [x87_set_st_constructor, fxrstor_state_constructor] (at_finite_state fxrstor_mem_def));
+val () = app translate_specialised [execute_with_def, step_with_def];

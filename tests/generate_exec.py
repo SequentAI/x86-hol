@@ -49,6 +49,7 @@ from fp_cases import fp_cases
 from generated import check_generated
 from mmx_cases import mmx_cases
 from x87_cases import x87_cases
+from x87_slice5 import Slice5Case, recorded_cases
 
 PAGE = 4096
 TIMEOUT = 60  # seconds for all native cases; each takes microseconds
@@ -496,7 +497,13 @@ def perm(permissions: str) -> str:
     return "perm " + " ".join("T" if c in permissions else "F" for c in "rwx")
 
 
-def render_case(case: ExecCase, outcome: Outcome) -> list[str]:
+def memory_term(data: bytes, *, packed: bool) -> str:
+    if packed and len(data) >= 80:
+        return f"(bytes_of_num {len(data)} 0x{int.from_bytes(data, 'little'):x})"
+    return words(data, 2)
+
+
+def render_case(case: ExecCase, outcome: Outcome, *, packed: bool = False) -> list[str]:
     if outcome.fault:
         result = "Faulted " + FAULTS[outcome.fault]
     else:
@@ -507,16 +514,17 @@ def render_case(case: ExecCase, outcome: Outcome) -> list[str]:
     return [f"    ({words(case.code, 2)},",
             f"     (0x{case.entry:x}w, {words(case.regs, 16)},",
             f"      {words(case.xmm)},",
-            f"      0x{case.flags:x}w, {words(case.data, 2)},",
+            f"      0x{case.flags:x}w, {memory_term(case.data, packed=packed)},",
             f"      0x{case.ret_addr:x}w, {perm(case.data_prot)}, {perm(case.stack_prot)}),",
             f"     {result},",
-            f"     {words(outcome.data[:len(case.data)], 2)},",
+            f"     {memory_term(outcome.data[:len(case.data)], packed=packed)},",
             f"     {words(outcome.stack[STACK_WINDOW - case.stack_watch:], 2)})"]
 
 
-def render_wrapped_case(case: ExecCase, outcome: Outcome, *header: str) -> list[str]:
+def render_wrapped_case(case: ExecCase, outcome: Outcome, *header: str,
+                        packed: bool = False) -> list[str]:
     lines = [*header,
-             *(" " + line for row in render_case(case, outcome) for line in row.splitlines())]
+             *(" " + line for row in render_case(case, outcome, packed=packed) for line in row.splitlines())]
     lines[-1] += ")"
     return lines
 
@@ -549,7 +557,8 @@ def x87_term(x87: X87State, mask: int) -> str:
     return f"({words(x87.st, 20)}, 0x{x87.fcw:04x}w, 0x{x87.fsw & mask:04x}w, 0x{x87.tags:02x}w)"
 
 
-def render_x87_state(case: ExecCase, outcome: Outcome, *, compare_fault_state: bool = True) -> list[str]:
+def render_x87_state(case: ExecCase, outcome: Outcome, *, compare_fault_state: bool = True,
+                     packed: bool = False) -> list[str]:
     assert case.x87 is not None and outcome.x87 is not None
     if case.x87_fault_flag:
         raised = outcome.x87.fsw & ~case.x87.fcw & 0x3F
@@ -572,6 +581,7 @@ def render_x87_state(case: ExecCase, outcome: Outcome, *, compare_fault_state: b
         f"    ({x87_term(case.x87, 0xFFFF)},",
         f"     {observed}, 0x{mask:04x}w, 0x{outcome.rip:x}w,",
         f"     0x{case.mxcsr:08x}w,",
+        packed=packed,
     )
 
 
@@ -589,6 +599,81 @@ def render_mmx(case: ExecCase, outcome: Outcome) -> list[str]:
     lines[0] = f"    (0x{mxcsr:08x}w, {lines[0].lstrip()}"
     lines[-1] += ")"
     return lines
+
+
+def render_x87_slice5(fixture: Slice5Case) -> list[str]:
+    case = fixture.case
+    stop = case.entry
+    if case.expected_fault != "alignment":
+        stop += len(case.code) - (case.expected_fault == "x87")
+    expected = Outcome(case.expected_fault, fixture.data, b"", rip=stop,
+                       regs=tuple(case.regs), xmm=fixture.xmm, flags=case.flags,
+                       mxcsr=fixture.mxcsr, x87=fixture.expected)
+    lines = [f"    ({fixture.cpu_term()}, 0x{fixture.mxcsr:08x}w,",
+             *render_x87_state(case, expected, compare_fault_state=False, packed=True)]
+    lines[-1] += ")"
+    return lines
+
+
+def check_x87_slice5_native(fixtures: list[Slice5Case], cc: str) -> None:
+    captured = run_native([fixture.case for fixture in fixtures], cc)
+    for fixture, actual in zip(fixtures, captured, strict=True):
+        case = fixture.case
+        actual_x87 = actual.x87
+        assert actual_x87 is not None
+        if actual.fault != case.expected_fault:
+            raise SystemExit(f"{case.name}: expected {case.expected_fault}, observed {actual.fault}")
+        if actual.fault == "x87":
+            pending = actual_x87.fsw & ~actual_x87.fcw & 0x3F
+            if actual.rip != case.entry + len(case.code) - 1 or pending != 4:
+                raise SystemExit(f"{case.name}: expected pending #Z at FWAIT, got {pending:#x} at {actual.rip:#x}")
+        if actual.fault is not None:
+            continue
+        mask = case.x87_status_mask
+        expected = fixture.expected
+        try:
+            normalized = fixture.check_arithmetic(actual_x87)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+        if replace(normalized, fsw=normalized.fsw & mask) != replace(expected, fsw=expected.fsw & mask):
+            raise SystemExit(f"{case.name}: expected {expected}, observed {actual_x87} (FSW mask {mask:#x})")
+        if actual.rip != case.entry + len(case.code) or (
+            actual.regs != tuple(case.regs) or actual.flags != case.flags
+            or actual.xmm != fixture.xmm or actual.mxcsr != fixture.mxcsr
+        ):
+            raise SystemExit(f"{case.name}: native RIP, integer, XMM or MXCSR state differs")
+        actual_data = fixture.masked_data(actual.data)
+        if actual_data != fixture.data:
+            offset = next(i for i, (got, want) in enumerate(zip(actual_data, fixture.data, strict=True)) if got != want)
+            raise SystemExit(f"{case.name}: image byte {offset:#x} is {actual_data[offset]:#04x}, "
+                             f"expected {fixture.data[offset]:#04x}")
+
+
+def sync_x87_slice5(directory: Path, *, check: bool, cc: str | None = None) -> None:
+    profiles = recorded_cases()
+    if cc is not None:
+        cpu_info = Path("/proc/cpuinfo").read_text()
+        for vendor, fixtures in profiles:
+            if re.search(rf"^vendor_id\s*:\s*{vendor}$", cpu_info, re.MULTILINE):
+                check_x87_slice5_native(fixtures, cc)
+                print(f"{len(fixtures)} x87 arithmetic and save-image cases match on {vendor}")
+                break
+        else:
+            raise SystemExit("no recorded x87 profile for this native CPU vendor")
+    cases = []
+    bodies = []
+    seen: set[tuple[str, ...]] = set()
+    for _, fixtures in profiles:
+        for fixture in fixtures:
+            body = render_x87_slice5(fixture)
+            term = tuple(body)
+            if term not in seen:
+                seen.add(term)
+                cases.append(fixture.case)
+                bodies.append(body)
+    family = _Family("X87Slice5", "x87_slice5_case", "x87_slice5_case", "x87_slice5_agrees",
+                     cases, render_x87_state)
+    family.sync(directory, family.sources(bodies), "recorded AMD and Intel profiles", check=check)
 
 
 def check_approximation(case: ExecCase, outcome: Outcome) -> Outcome:
@@ -727,7 +812,9 @@ def main() -> None:
     args = parser.parse_args()
     if (args.fp or args.avx or args.avx_fp or args.f16c or args.fma or args.x87) and args.backend != "native":
         parser.error("--fp, --avx, --avx-fp, --f16c, --fma and --x87 require the native backend")
+    directory = Path(__file__).resolve().parent
     if args.x87:
+        sync_x87_slice5(directory, check=args.check, cc=args.cc)
         families = [_Family("X87", "x87_case", "x87_case", "x87_agrees",
                             x87_cases(), render_x87),
                     _Family("Mmx", "mmx_case", "mmx_case", "mmx_agrees",
@@ -749,7 +836,6 @@ def main() -> None:
     else:
         families = [_Family("Exec", "exec_case", "exec_case", "agrees CpuDeFacto",
                             exec_cases(), render_case)]
-    directory = Path(__file__).resolve().parent
     cases = [case for family in families for case in family.cases]
     outcomes = (capture_native(cases, args.cc, avx=args.avx)
                 if args.backend == "native" else run_unicorn(cases))
