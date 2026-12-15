@@ -110,7 +110,7 @@ Datatype:
   size = S8 | S16 | S32 | S64
 End
 
-(* CPU-defined choices for results that the architecture leaves undefined.
+(* CPU-defined choices for behavior that varies across processors.
    NONE keeps the model fail-closed with Fault Unsupported. *)
 Datatype:
   x86_cpu = <|
@@ -118,7 +118,8 @@ Datatype:
     shld16_over : bool -> word16 -> word16 -> word8 -> word16 option;
     bswap16 : word16 -> word16 option;
     rcp32 : word32 -> word32 option;
-    rsqrt32 : word32 -> word32 option
+    rsqrt32 : word32 -> word32 option;
+    pause_rexb : bool option
   |>
 End
 
@@ -128,7 +129,8 @@ Definition default_cpu_def:
     shld16_over := K (K (K (K (NONE : word16 option))));
     bswap16 := K (NONE : word16 option);
     rcp32 := K (NONE : word32 option);
-    rsqrt32 := K (NONE : word32 option)
+    rsqrt32 := K (NONE : word32 option);
+    pause_rexb := NONE
   |>
 End
 
@@ -391,6 +393,7 @@ Datatype:
                                         (* 0F A4 ib, A5 (CL): SHLD (T); 0F AC, AD: SHRD *)
   | Bswap size word4                    (* 0F C8+r *)
   | Xchg size rm rm                     (* 86, 87 /r; 90+r *)
+  | PauseRexB size                       (* F3 REX.B 90 *)
   | Xadd size rm rm                     (* 0F C0, C1 /r *)
   | Cmpxchg size rm rm                  (* 0F B0, B1 /r *)
   | Cmpxchg2 bool address               (* 0F C7 /1: CMPXCHG8B; REX.W: CMPXCHG16B (T) *)
@@ -2078,7 +2081,8 @@ Definition decode_one_def:
                     Decoded (_, rm, _) n => Decoded (Pop ssz rm) (1 + n)
                   | other => unmatched other)
       else if op && 0xF8w = 0x90w then
-        (if op = 0x90w ∧ (pf.rep = 0xF3w ∨ ¬word_bit 0 rex) then Decoded Nop 1
+        (if op = 0x90w ∧ ¬word_bit 0 rex then Decoded Nop 1
+         else if op = 0x90w ∧ pf.rep = 0xF3w then Decoded (PauseRexB sz) 1
          else Decoded (Xchg sz (RmReg rb) (RmReg 0w)) 1)
       else if op = 0x98w then Decoded (Cbw sz) 1
       else if op = 0x99w then Decoded (Cwd sz) 1
@@ -5640,6 +5644,14 @@ Definition execute_with_def:
              case write_operand ops sz s len a vb of
                Next t => next_rip len (write_operand ops sz t len b va)
              | Fault f => Fault f) ∧
+  execute_with ops cpu u (PauseRexB sz) len s =
+    (case cpu.pause_rexb of
+       NONE => Fault Unsupported
+     | SOME pause =>
+         next_rip len (Next
+           (if pause then s
+            else write_sized ops sz 8w (read_reg ops s 0w)
+                   (write_sized ops sz 0w (read_reg ops s 8w) s)))) ∧
   execute_with ops cpu u (Xadd sz d src) len s =
     (case read_operand ops sz s len d of
        NONE => Fault Load
@@ -6695,6 +6707,8 @@ Proof
   >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[])
   >~ [`default_cpu.bswap16`]
   >- simp[default_cpu_def, AllCaseEqs()]
+  >~ [`default_cpu.pause_rexb`]
+  >- simp[default_cpu_def]
   >~ [`default_cpu.bit_scan_zero`]
   >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[])
   >~ [`vfp_approx_layout fmt`]
