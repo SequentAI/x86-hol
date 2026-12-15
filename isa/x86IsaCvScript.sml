@@ -22,7 +22,7 @@ Definition abstract_cpu_def:
   abstract_cpu (CpuApprox rcp rsqrt) =
     default_cpu with <| rcp32 := ALOOKUP rcp; rsqrt32 := ALOOKUP rsqrt |> ∧
   abstract_cpu (CpuPauseRexB pause) =
-    default_cpu with pause_rexb := SOME pause ∧
+    (default_cpu with pause_rexb := SOME pause) ∧
   abstract_cpu (CpuSha rules) =
     default_cpu with sha_unaligned := ALOOKUP rules
 End
