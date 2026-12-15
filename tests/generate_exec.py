@@ -635,10 +635,12 @@ def stateless_requirements(case: ExecCase) -> CpuFeature:
 
 
 def stateless_binding(cpu: NativeCpu, case: ExecCase, line: str) -> str:
-    mask = struct.pack("<III", OUTCOME_MASK & ~case.undefined, len(case.data), case.stack_watch)
+    # The packed code page alone cannot distinguish trailing INT3 bytes from fill.
+    fields = struct.pack("<IIII", len(case.code), OUTCOME_MASK & ~case.undefined,
+                         len(case.data), case.stack_watch)
     digest = sha256(("\n".join(cpu.record) + "\n").encode())
     digest.update(native_case_payload(case))
-    digest.update(mask)
+    digest.update(fields)
     digest.update(line.encode())
     return digest.hexdigest()
 
@@ -665,11 +667,15 @@ def report_stateless(cases: list[ExecCase], outcomes: list[Outcome | Skipped], *
 
 def capture_stateless(directory: Path, cases: list[ExecCase], cc: str) -> None:
     run = run_native(cases, cc)
-    report_stateless(cases, stateless_outcomes(cases, run), label="recorded native outcomes")
     bound = [f"{stateless_binding(run.cpu, case, line)} {line}"
              for case, line in zip(cases, run.lines, strict=True)]
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "stateless.txt").write_text("\n".join((*run.cpu.record, *bound)) + "\n")
+    outcomes = stateless_outcomes(cases, run)
+    for case, outcome in zip(cases, outcomes, strict=True):
+        if isinstance(outcome, Outcome):
+            check_outcomes([case], [outcome], "native", check_all_faults=True)
+    report_stateless(cases, outcomes, label="recorded native outcomes")
 
 
 def read_stateless_capture(path: Path, cases: list[ExecCase]) -> list[Outcome | Skipped]:
