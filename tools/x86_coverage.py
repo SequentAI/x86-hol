@@ -251,6 +251,7 @@ HOL_FORMS: dict[str, set[str]] = {
     "Xchg": {"XCHG"}, "Xadd": {"XADD"}, "Cmpxchg": {"CMPXCHG"},
     "Cmpxchg2 F": {"CMPXCHG8B"}, "Cmpxchg2 T": {"CMPXCHG16B"}, "BitScan F": {"BSF"},
     "BitScan T": {"BSR"}, "Xlat": {"XLAT"},
+    "PauseRexB": {"PAUSE"},
     "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32", "PREFETCHNTA", "PREFETCHT0", "PREFETCHT1",
             "PREFETCHT2", "PREFETCHRST2", "PREFETCHIT0", "PREFETCHIT1", "LFENCE", "MFENCE", "SFENCE"},
     "VecLoad": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "LDDQU", "MOVNTDQA"},

@@ -44,6 +44,39 @@ val () = check_fault "fetch_rejects_undecodable_instruction_past_code"
 (* ud2 *)
 val () = check_fault "unmodelled_opcode_is_unsupported"
   ``place 0x100100 [0x0Fw; 0x0Bw] ^start`` ``Unsupported``;
+val () = check_fault "pause_rexb_without_cpu_choice_is_unsupported"
+  ``place 0x100100 [0xF3w; 0x41w; 0x90w] ^start`` ``Unsupported``;
+
+(* Replay the full register results of the native PAUSE probe. *)
+local
+  fun registers a b = ``^a::REPLICATE 3 0w ++
+    0x300FF8w::REPLICATE 3 0w ++ ^b::REPLICATE 7 (0w:word64)``
+  val input_regs = registers ``0x123456789ABCDEF0w:word64`` ``0xFEDCBA9876543210w:word64``
+  fun replay (name, code, stop, exchanged) =
+    let
+      fun check suffix cpu expected =
+        save_thm (name ^ suffix, EQT_ELIM (cv_eval
+          ``agrees (CpuPauseRexB ^cpu)
+              (^code, (0x100100w, ^input_regs, REPLICATE 16 0w, 0w, [],
+                       0x1001F0w, perm T T F, perm T T F),
+               Reached ^stop ^expected (REPLICATE 16 0w) 0w 0xCD5w, [], [])``))
+    in
+      ignore (check "_pause" T input_regs);
+      ignore (check "_xchg" F exchanged)
+    end
+  val exchanged16 = registers ``0x123456789ABC3210w:word64`` ``0xFEDCBA987654DEF0w:word64``
+in
+  val () = List.app replay
+    [("pause_rexb_32", ``[0xF3w; 0x41w; 0x90w]:word8 list``, ``0x100103w:word64``,
+      registers ``0x76543210w:word64`` ``0x9ABCDEF0w:word64``),
+     ("pause_rexb_64", ``[0xF3w; 0x49w; 0x90w]:word8 list``, ``0x100103w:word64``,
+      registers ``0xFEDCBA9876543210w:word64`` ``0x123456789ABCDEF0w:word64``),
+     ("pause_rexb_66_f3", ``[0x66w; 0xF3w; 0x41w; 0x90w]:word8 list``,
+      ``0x100104w:word64``, exchanged16),
+     ("pause_rexb_f3_66", ``[0xF3w; 0x66w; 0x41w; 0x90w]:word8 list``,
+      ``0x100104w:word64``, exchanged16)]
+end;
+
 (* 15 operand-size prefixes: no instruction within the 15-byte limit *)
 val () = check_fault "prefixes_past_length_limit_are_unsupported"
   ``place 0x100100 (REPLICATE 15 0x66w) ^start`` ``Unsupported``;

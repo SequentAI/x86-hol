@@ -351,8 +351,8 @@ int main(void) {
     } else if (caught_signal == SIGILL && caught_context.gregs[REG_TRAPNO] == 6) {
       printf("fault unsupported"); /* invalid opcode (#UD) */
     } else {
-      fprintf(stderr, "unexpected signal %d at %llx\n", caught_signal, (unsigned long long)rip);
-      return 1;
+      printf("fault signal=%d,trap=%lld,rip=0x%llx", caught_signal,
+             (long long)caught_context.gregs[REG_TRAPNO], (unsigned long long)rip);
     }
     printf(" %x", caught_mxcsr);
     print_bytes(DATA_BASE, test.observe_x87 ? X87_DATA_SIZE : DATA_SIZE);

@@ -10,6 +10,7 @@ Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt
 Datatype:
   finite_cpu = CpuFault | CpuDeFacto
              | CpuApprox ((word32 # word32) list) ((word32 # word32) list)
+             | CpuPauseRexB bool
              | CpuSha ((sha_op # bool) list)
 End
 
@@ -20,6 +21,8 @@ Definition abstract_cpu_def:
                         bswap16 := (λv. SOME 0w) |> ∧
   abstract_cpu (CpuApprox rcp rsqrt) =
     default_cpu with <| rcp32 := ALOOKUP rcp; rsqrt32 := ALOOKUP rsqrt |> ∧
+  abstract_cpu (CpuPauseRexB pause) =
+    default_cpu with pause_rexb := SOME pause ∧
   abstract_cpu (CpuSha rules) =
     default_cpu with sha_unaligned := ALOOKUP rules
 End
@@ -40,6 +43,13 @@ QED
 Triviality abstract_cpu_bswap16:
   (abstract_cpu c).bswap16 v =
     case c of CpuDeFacto => SOME 0w | _ => NONE
+Proof
+  Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
+QED
+
+Triviality abstract_cpu_pause_rexb:
+  (abstract_cpu c).pause_rexb =
+    case c of CpuPauseRexB pause => SOME pause | _ => NONE
 Proof
   Cases_on `c` >> simp[abstract_cpu_def, default_cpu_def]
 QED
@@ -1058,7 +1068,8 @@ fun specialise_clause th =
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
     |> SIMP_RULE (srw_ss()) [finite_storage_apply, abstract_cpu_def,
                               abstract_cpu_bit_scan_zero, abstract_cpu_shld16_over,
-                              abstract_cpu_bswap16, abstract_cpu_approx, abstract_cpu_sha]
+                              abstract_cpu_bswap16, abstract_cpu_approx,
+                              abstract_cpu_pause_rexb, abstract_cpu_sha]
     |> PURE_REWRITE_RULE (map (GSYM o SPEC_ALL) aliases)
   end;
 

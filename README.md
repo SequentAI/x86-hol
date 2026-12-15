@@ -94,7 +94,9 @@ REX.W selects the 64-bit forms. Base writes use 48-bit canonicality.
 A run uses a single `x86_cpu` to supply results for zero-source BSF/BSR,
 16-bit SHLD/SHRD with a masked count above 16, 16-bit BSWAP, and the
 scalar and packed RCP and RSQRT approximations. A proof can assume the
-CPU's result as a function of the instruction's operands.
+CPU's result as a function of the instruction's operands. For
+`F3 + REX.B + 90`, `pause_rexb` selects PAUSE (`SOME T`) or a
+register exchange between RAX and R8 at the decoded size (`SOME F`).
 The CPU profile also selects, per SHA opcode, whether an unaligned legacy
 memory operand faults for alignment or proceeds to a permission-checked
 load. Aligned and register SHA forms are independent of that policy.
@@ -123,8 +125,9 @@ for `cv_eval`. The executable step takes a `finite_cpu` profile and refines
 the functional step under `abstract_cpu` for that profile. `CpuFault`
 corresponds to `default_cpu`. `CpuDeFacto` preserves the destination of
 zero-source BSF/BSR and clears the low word on 16-bit BSWAP.
-`CpuApprox` supplies finite lookup tables for RCP and RSQRT. `CpuSha`
-supplies per-opcode unaligned SHA policies.
+`CpuApprox` supplies finite lookup tables for RCP and RSQRT.
+`CpuPauseRexB` supplies the PAUSE or exchange choice.
+`CpuSha` supplies per-opcode unaligned SHA policies.
 
 The conformance theories check decoded instructions and their lengths
 against `llvm-objdump`, and check execution and fault outcomes against
