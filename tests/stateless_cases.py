@@ -58,6 +58,16 @@ class Encoding:
                                setup_segments=False, required_features=self.feature)
 
 
+def _unaligned(case: ExecCase) -> ExecCase:
+    regs = case.regs.copy()
+    regs[RDI] += 1
+    return replace(case, name=f"{case.name} unaligned", regs=regs, expected_fault="alignment")
+
+
+def is_sha_alignment_probe(case: ExecCase) -> bool:
+    return case.required_features == CpuFeature.SHA and case.expected_fault == "alignment"
+
+
 def stateless_cases() -> list[ExecCase]:
     rng = Random(0xB17)
     encodings = [
@@ -76,12 +86,9 @@ def stateless_cases() -> list[ExecCase]:
           for op, name in enumerate(("vpdpbusd", "vpdpbusds", "vpdpwssd", "vpdpwssds"), 0x50)),
     ]
     cases = [case for enc in encodings for case in enc.cases(rng)]
+    legacy_reads = [case for case in cases if case.data and case.avx is None]
     for feature in (CpuFeature.SHA, CpuFeature.GFNI):
-        aligned = next(case for case in cases if case.required_features == feature and case.data)
-        regs = aligned.regs.copy()
-        regs[RDI] += 1
-        cases.append(replace(aligned, name=f"{aligned.name} unaligned", regs=regs,
-                             expected_fault="alignment"))
+        cases.append(_unaligned(next(case for case in legacy_reads if case.required_features == feature)))
         vec = next(case for case in cases if case.required_features == feature and not case.data)
         cases.append(replace(vec, name=f"{vec.name} preserves YMM upper bits",
                              avx=AvxState(tuple(rng.getrandbits(128) for _ in range(16)))))
@@ -90,4 +97,8 @@ def stateless_cases() -> list[ExecCase]:
     regs[RDI] = DATA_BASE + 4096 - 16
     cases.append(replace(wide, name=f"{wide.name} crosses the data boundary", regs=regs,
                          expected_fault="load"))
+    extra_probes = ("sha1msg1", "sha1msg2", "sha256rnds2", "sha256msg1", "sha256msg2", "sha1rnds4",
+                    "gf2p8affineqb", "gf2p8affineinvqb")
+    cases.extend(_unaligned(next(case for case in legacy_reads if case.name.split()[0] == mnemonic))
+                 for mnemonic in extra_probes)
     return cases

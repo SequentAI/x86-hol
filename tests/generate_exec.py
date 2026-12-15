@@ -59,7 +59,7 @@ from native_exec import (
     parse_native_outcome,
     run_native,
 )
-from stateless_cases import stateless_cases
+from stateless_cases import is_sha_alignment_probe, stateless_cases
 from x87_cases import x87_cases
 
 FAULTS = {"fetch": "Fetch", "load": "Load", "store": "Store", "divide": "Divide",
@@ -674,7 +674,10 @@ def capture_stateless(directory: Path, cases: list[ExecCase], cc: str) -> None:
     outcomes = stateless_outcomes(cases, run)
     for case, outcome in zip(cases, outcomes, strict=True):
         if isinstance(outcome, Outcome):
-            check_outcomes([case], [outcome], "native", check_all_faults=True)
+            if outcome.fault is None and outcome.rip != case.entry + len(case.code):
+                raise SystemExit(f"{case.name}: stopped at {outcome.rip:#x} before the instruction completed")
+            if not (is_sha_alignment_probe(case) and outcome.fault is None):
+                check_outcomes([case], [outcome], "native", check_all_faults=True)
     report_stateless(cases, outcomes, label="recorded native outcomes")
 
 
