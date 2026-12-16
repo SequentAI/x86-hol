@@ -11,6 +11,7 @@ __all__ = ["Slice5Case", "recorded_cases"]
 _RECORDS = Path(__file__).with_name("x87-observations")
 _ONE = 0x3FFF8000000000000000
 _SIGN = 1 << 79
+_INDEFINITE = 0xFFFFC000000000000000
 _X87_RESULT = 0xBAFF
 _TRIG_RESULT = 0xBEFF
 _IMAGE_OFFSET = 512
@@ -63,6 +64,7 @@ class _SaveProfile:
     pending: bool
     before: _Pointers
     saved: _Pointers
+    restored_selectors: tuple[int, int]
     cs: int
     ds: int
     mxcsr_mask: int | None
@@ -73,14 +75,19 @@ class _SaveProfile:
         slots = {"X87Env16": (8, 12), "X87Env32": (16, 24), "X87Fx32": (12, 20)}
         cs, ds = (int.from_bytes(saved[offset:offset + 2], "little")
                   for offset in slots.get(layout, (0, 0)))
+        restored_selectors = (int.from_bytes(initial[12:14], "little"),
+                              int.from_bytes(initial[20:22], "little")) if from_narrow else (0, 0)
         fcw, fsw = struct.unpack_from("<HH", initial)
         return cls(layout, bool(fsw & ~fcw & 0x3F),
                    _Pointers.from_image(initial, "X87Fx32" if from_narrow else "X87Fx64"),
-                   _Pointers.from_image(saved, layout), cs, ds,
+                   _Pointers.from_image(saved, layout), restored_selectors, cs, ds,
                    int.from_bytes(saved[28:32], "little") if layout.startswith("X87Fx") else None)
 
     def entries(self) -> tuple[str, str, str]:
-        key = f"({self.layout}, {_bool(self.pending)}, {self.before.term()})"
+        cs, ds = self.restored_selectors
+        context = (f"<| last_instruction := NONE; last_operand := NONE; "
+                   f"restored_selectors := ({_word(cs)}, {_word(ds)}) |>")
+        key = f"({self.layout}, {_bool(self.pending)}, {self.before.term()}, {context})"
         mask = "NONE" if self.mxcsr_mask is None else f"SOME {_word(self.mxcsr_mask)}"
         return (f"[({key}, {self.saved.term()})]",
                 f"[({key}, ({_word(self.cs)}, {_word(self.ds)}))]",
@@ -308,6 +315,22 @@ def _legacy_cases(run: _ImageRun, *, pending: bool) -> list[Slice5Case]:
     return cases
 
 
+def _fptan_special_cases() -> list[Slice5Case]:
+    cases = []
+    for label, operand, value, invalid in (
+        ("QNaN", 0x7FFFC123456789ABCDEF, 0x7FFFC123456789ABCDEF, 0),
+        ("SNaN", 0x7FFF8123456789ABCDEF, 0x7FFFC123456789ABCDEF, 1),
+        ("positive infinity", 0x7FFF8000000000000000, _INDEFINITE, 1),
+        ("negative infinity", 0xFFFF8000000000000000, _INDEFINITE, 1),
+        ("unsupported", 0x40004000000000000000, _INDEFINITE, 1),
+    ):
+        initial = X87State((0,) * 7 + (operand,), fsw=0x3800, tags=0x80)
+        expected = X87State((0,) * 6 + (value, value), fsw=0x3000 | invalid, tags=0xC0)
+        cases.append(_fixture(f"FPTAN {label}", bytes.fromhex("d9f2"), initial, expected,
+                              flags_mask=_TRIG_RESULT & ~0x200))
+    return cases
+
+
 def _bcd_cases() -> list[Slice5Case]:
     initial = X87State(fsw=3 << 11)
     zero = replace(initial, st=(0, 0, _SIGN, 0, 0, 0, 0, 0), fsw=2 << 11, tags=4)
@@ -330,7 +353,7 @@ def recorded_cases() -> tuple[tuple[str, list[Slice5Case]], ...]:
         record = (_RECORDS / filename).read_text()
         masked, pending = record.split("images and conversions pending=0\n", 1)[1].split(
             "images and conversions pending=1\n", 1)
-        cases = _arithmetic_cases(record) + _bcd_cases()
+        cases = _arithmetic_cases(record) + _fptan_special_cases() + _bcd_cases()
         for raw, active in ((masked, False), (pending, True)):
             run = _ImageRun(raw)
             cases += _fx_cases(run, pending=active) + _legacy_cases(run, pending=active)

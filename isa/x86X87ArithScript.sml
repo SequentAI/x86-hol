@@ -74,8 +74,7 @@ Definition x87_trans_special_def:
     let c = f80_class a; d = if x87_trans_pop op then f80_class b else c;
         one = (0x3FFF8000000000000000w : 80 word)
     in
-      if op = X87Tan ∧ x87_tan_special_operand c then NONE
-      else if c = B80Unsupported ∨ d = B80Unsupported then
+      if c = B80Unsupported ∨ d = B80Unsupported then
         SOME (f80_indefinite, f80_indefinite, 1w, F)
       else if f80_is_nan c ∨ f80_is_nan d then
         let (v, flags, up) = f80_nan_result c d a (if x87_trans_pop op then b else a)

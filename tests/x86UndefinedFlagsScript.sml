@@ -546,7 +546,8 @@ Proof
   >- (Cases_on `ctl` >> rw[execute_with_def, x87_control_def] >>
       gvs[x87_cc_def])
   >~ [`X87Trans _`]
-  >- (strip_tac >> simp[execute_with_def, x87_trans_undefined_flags])
+  >- (strip_tac >> REWRITE_TAC[execute_with_def] >>
+      AP_TERM_TAC >> irule x87_trans_undefined_flags >> simp[])
   >~ [`X87Remainder _`]
   >- (strip_tac >>
       `∀dst pop empty calc. x87_arith_write ops u dst pop empty calc len s =
@@ -565,7 +566,9 @@ Proof
         (gen_tac >> irule x87_bcd_undefined_flags >> simp[]) >>
       simp[execute_with_def, LET_THM]) >>
   (ALL_TAC >-
-   (simp[execute_with_def] >> TRY strip_tac >>
+   (REWRITE_TAC[execute_with_def] >> TRY strip_tac >>
+    TRY (qmatch_rename_tac `x87_record_result _ _ _ _ _ = x87_record_result _ _ _ _ _` >>
+         AP_TERM_TAC) >>
     simp[x87_stack_status_def, x87_push_def, x87_cc_def,
          x87_arith_ignores_defined_cc, x87_push_float_def, x87_store_result_def,
          x87_extract_result_def, x87_compare_result_def] >>

@@ -22,6 +22,14 @@ End
 Type word80 = ``:80 word``
 
 Datatype:
+  x87_save_context = <|
+    last_instruction : (word64 # word11) option;
+    last_operand : word64 option;
+    restored_selectors : word16 # word16
+  |>
+End
+
+Datatype:
   x87_state = <|
     st : 'f;
     top : word3;
@@ -30,12 +38,15 @@ Datatype:
     tags : word8;
     fip : word64;
     fdp : word64;
-    fop : word11
+    fop : word11;
+    save_context : x87_save_context
   |>
 End
 
 Definition x87_init_def:
-  x87_init st = x87_state st 0w 0x037Fw 0w 0w 0w 0w 0w
+  x87_init st =
+    x87_state st 0w 0x037Fw 0w 0w 0w 0w 0w
+      <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0w, 0w) |>
 End
 
 (* FSW bits 13:11 come from TOP. Tags use physical register order, with 1
@@ -130,8 +141,8 @@ Datatype:
     fyl2xp1 : word16 -> word80 -> word80 -> (word80 # word16 # bool) option;
     fprem_partial : bool -> word80 -> word80 -> word80 option;
     fbld_invalid : word80 -> word80 option;
-    x87_save_pointers : x87_image_format -> bool -> x87_pointers -> x87_pointers option;
-    x87_save_selectors : x87_image_format -> bool -> x87_pointers -> (word16 # word16) option;
+    x87_save_pointers : x87_image_format -> bool -> x87_pointers -> x87_save_context -> x87_pointers option;
+    x87_save_selectors : x87_image_format -> bool -> x87_pointers -> x87_save_context -> (word16 # word16) option;
     mxcsr_mask : word32 option
   |>
 End
@@ -148,7 +159,7 @@ Definition default_cpu_def:
     fptan := λ_ _. NONE; fpatan := λ_ _ _. NONE; f2xm1 := λ_ _. NONE;
     fyl2x := λ_ _ _. NONE; fyl2xp1 := λ_ _ _. NONE;
     fprem_partial := λ_ _ _. NONE; fbld_invalid := K NONE;
-    x87_save_pointers := λ_ _ _. NONE; x87_save_selectors := λ_ _ _. NONE;
+    x87_save_pointers := λ_ _ _ _. NONE; x87_save_selectors := λ_ _ _ _. NONE;
     mxcsr_mask := NONE
   |>
 End
@@ -5645,27 +5656,29 @@ Definition x87_restore_env_def:
          fsw := env.status && 0x477Fw;
          top := w2w (env.status >>> 11);
          tags := if fx then w2w env.tag_word else x87_abridge_tags 8 env.tag_word;
-         fip := env.pointers.ip; fdp := env.pointers.dp; fop := env.pointers.opcode |>
+         fip := env.pointers.ip; fdp := env.pointers.dp; fop := env.pointers.opcode;
+         save_context := <| last_instruction := NONE; last_operand := NONE;
+                            restored_selectors := env.selectors |> |>
     in y with fsw := y.fsw || (if x87_pending y then 0x8080w else 0w)
 End
 
 Definition x87_saved_env_def:
-  x87_saved_env cpu format pending prior cw sw tags =
+  x87_saved_env cpu format pending prior context cw sw tags =
     let selectors = if format = X87Fx64 then SOME (0w, 0w)
-                    else cpu.x87_save_selectors format pending prior
+                    else cpu.x87_save_selectors format pending prior context
     in
-      case cpu.x87_save_pointers format pending prior of
+      case cpu.x87_save_pointers format pending prior context of
         NONE => NONE
       | SOME pointers =>
           OPTION_MAP
-            (λ(cs, ds).
-              x87_encode_env format
-                <| control := cw; status := sw; tag_word := tags; pointers := pointers |> cs ds)
+            (λcsds. x87_encode_env format
+              <| control := cw; status := sw; tag_word := tags;
+                 pointers := pointers; selectors := csds |>)
             selectors
 End
 
 Theorem x87_saved_env_default_cpu[local,simp]:
-  x87_saved_env default_cpu format pending prior cw sw tags = NONE
+  x87_saved_env default_cpu format pending prior context cw sw tags = NONE
 Proof
   simp[x87_saved_env_def, default_cpu_def]
 QED
@@ -5678,7 +5691,8 @@ Definition x87_save_env_mem_def:
       if ¬access_ok ops Write count s adr then Fault Store
       else
         case x87_saved_env cpu format (x87_pending x)
-               <| ip := x.fip; dp := x.fdp; opcode := x.fop |> x.fcw (x87_status_word x)
+               <| ip := x.fip; dp := x.fdp; opcode := x.fop |> x.save_context
+               x.fcw (x87_status_word x)
                (x87_stack_tags ops 8 x) of
           NONE => Fault Unsupported
         | SOME env =>
@@ -5711,7 +5725,7 @@ Definition fxsave_mem_def:
     else
       let x = s.x87; format = if wide then X87Fx64 else X87Fx32 in
       case (x87_saved_env cpu format (x87_pending x)
-              <| ip := x.fip; dp := x.fdp; opcode := x.fop |>
+              <| ip := x.fip; dp := x.fdp; opcode := x.fop |> x.save_context
               x.fcw (x87_status_word x) (w2w x.tags), cpu.mxcsr_mask) of
         (SOME env, SOME mask) =>
           let bytes = env ++ bytes_of_num 4 (w2n (s.mxcsr && 0xFFFFw)) ++
@@ -5772,6 +5786,44 @@ Definition mmx_write_q_def:
   mmx_write_q ops len (RmMem a) v s =
     store ops 8 (address_of ops s len a) v (s with x87 := x87_mmx s.x87)
 End
+
+(* The save profile needs the encoding as well as the decoded operation.
+   The old state supplies code bytes and the effective operand address. *)
+Definition x87_record_last_def:
+  x87_record_last (ops:('f,'g,'m,'p,'x) x86_storage) len
+    (s:('f,'g,'m,'p,'x) x86_machine) operand (t:('f,'g,'m,'p,'x) x86_machine) =
+    case SND (split_prefixes (read_bytes ops len s s.rip)) of
+      op::m::_ =>
+        let context = t.x87.save_context;
+            opcode = ((w2w op : word11) << 8) || w2w m;
+            dp = case operand of
+                   NONE => context.last_operand
+                 | SOME a => SOME (address_of ops s len a)
+        in t with x87 := t.x87 with save_context :=
+          context with <| last_instruction := SOME (s.rip, opcode); last_operand := dp |>
+    | _ => t
+End
+
+Definition x87_record_result_def[simp]:
+  x87_record_result ops len s operand (Fault f) = Fault f ∧
+  x87_record_result ops len s operand (Next t) =
+    Next (x87_record_last ops len s operand t)
+End
+
+Theorem x87_record_result_next[simp]:
+  x87_record_result ops len s operand result = Next t ⇔
+  ∃v. result = Next v ∧ t = x87_record_last ops len s operand v
+Proof
+  Cases_on `result` >> simp[EQ_SYM_EQ]
+QED
+
+Theorem x87_record_last_flags[simp]:
+  (x87_record_last ops len s operand t).flags = t.flags ∧
+  (x87_record_last ops len s operand t).x87.fsw = t.x87.fsw
+Proof
+  simp[x87_record_last_def] >>
+  rpt (BasicProvers.PURE_CASE_TAC >> simp[])
+QED
 
 Definition execute_with_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
@@ -6226,168 +6278,191 @@ Definition execute_with_def:
                  Next (if stop then t with rip := s.rip + n2w len else t)) ∧
   execute_with ops cpu u Nop len s = Next (s with rip := s.rip + n2w len) ∧
   execute_with ops cpu u (X87Arith op form i) len s =
-    (let x = s.x87; r = x.top + i;
-         (dst, src) = if form = X87ToTop then (x.top, r) else (r, x.top)
-     in if x87_pending x then Fault Unsupported else
-       let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                   (word_bit 4 x.fcw) F (x87_read_phys ops x dst) (x87_read_phys ops x src)
-       in x87_arith_write ops u dst (form = X87ToStackPop)
-            (x87_empty x dst ∨ x87_empty x src) calc len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; r = x.top + i;
+           (dst, src) = if form = X87ToTop then (x.top, r) else (r, x.top)
+       in if x87_pending x then Fault Unsupported else
+         let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                     (word_bit 4 x.fcw) F (x87_read_phys ops x dst) (x87_read_phys ops x src)
+         in x87_arith_write ops u dst (form = X87ToStackPop)
+              (x87_empty x dst ∨ x87_empty x src) calc len s) ∧
   execute_with ops cpu u (X87ArithMem op double a) len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-       case x87_arith_load ops double (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME (operand, denormal) =>
-           let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                        (word_bit 4 x.fcw) denormal (x87_read_phys ops x x.top) operand
-           in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case x87_arith_load ops double (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME (operand, denormal) =>
+             let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                          (word_bit 4 x.fcw) denormal (x87_read_phys ops x x.top) operand
+             in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
   execute_with ops cpu u X87Sqrt len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-       let calc = f80_sqrt (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                    (x87_read_phys ops x x.top)
-       in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         let calc = f80_sqrt (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                      (x87_read_phys ops x x.top)
+         in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
   execute_with ops cpu u (X87ArithInt op sz a) len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-       case load ops (size_bytes sz) (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME w =>
-           let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                        (word_bit 4 x.fcw) F (x87_read_phys ops x x.top) (x87_load_integer sz w)
-           in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case load ops (size_bytes sz) (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME w =>
+             let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                          (word_bit 4 x.fcw) F (x87_read_phys ops x x.top) (x87_load_integer sz w)
+             in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
   execute_with ops cpu u (X87Compare quiet int_flags pops i) len s =
-    (let x = s.x87; src = x.top + i;
-         empty = (x87_empty x x.top ∨ x87_empty x src);
-         a = x87_read_phys ops x x.top;
-         b = x87_read_phys ops x src
-     in if x87_pending x then Fault Unsupported
-        else x87_compare_result int_flags pops empty (f80_compare quiet F a b) len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + i;
+           empty = (x87_empty x x.top ∨ x87_empty x src);
+           a = x87_read_phys ops x x.top;
+           b = x87_read_phys ops x src
+       in if x87_pending x then Fault Unsupported
+          else x87_compare_result int_flags pops empty (f80_compare quiet F a b) len s) ∧
   execute_with ops cpu u (X87CompareMem dbl pop a) len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-       case x87_arith_load ops dbl (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME (w, denormal) =>
-           x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
-             (f80_compare F denormal (x87_read_phys ops x x.top) w) len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case x87_arith_load ops dbl (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME (w, denormal) =>
+             x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
+               (f80_compare F denormal (x87_read_phys ops x x.top) w) len s) ∧
   execute_with ops cpu u (X87CompareInt sz pop a) len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-       case load ops (size_bytes sz) (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME w =>
-           x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
-             (f80_compare F F (x87_read_phys ops x x.top) (x87_load_integer sz w)) len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case load ops (size_bytes sz) (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME w =>
+             x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
+               (f80_compare F F (x87_read_phys ops x x.top) (x87_load_integer sz w)) len s) ∧
   execute_with ops cpu u X87Test len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-         x87_compare_result F 0 (x87_empty x x.top)
-           (f80_compare F F (x87_read_phys ops x x.top) 0w) len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+           x87_compare_result F 0 (x87_empty x x.top)
+             (f80_compare F F (x87_read_phys ops x x.top) 0w) len s) ∧
   execute_with ops cpu u X87Examine len s =
-    (let x = s.x87; v = x87_read_phys ops x x.top in
-       if x87_pending x then Fault Unsupported else
-         Next (s with <| x87 := x87_cc (x87_examine (x87_empty x x.top) v) (f80_sign v) x;
-                         rip := s.rip + n2w len |>)) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; v = x87_read_phys ops x x.top in
+         if x87_pending x then Fault Unsupported else
+           Next (s with <| x87 := x87_cc (x87_examine (x87_empty x x.top) v) (f80_sign v) x;
+                           rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (X87Cmov cc i) len s =
-    (let x = s.x87; src = x.top + i;
-         empty = (x87_empty x x.top ∨ x87_empty x src)
-     in if x87_pending x ∨ empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-        else
-          let y = if empty then x87_stack_status u T F x else x87_cc u u.OF x;
-              z = if empty ∨ condition cc s.flags then
-                    x87_write_phys ops x.top
-                      (if empty then x87_indefinite else x87_read_phys ops x src) y
-                  else y
-          in Next (s with <| x87 := z; rip := s.rip + n2w len |>)) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + i;
+           empty = (x87_empty x x.top ∨ x87_empty x src)
+       in if x87_pending x ∨ empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+          else
+            let y = if empty then x87_stack_status u T F x else x87_cc u u.OF x;
+                z = if empty ∨ condition cc s.flags then
+                      x87_write_phys ops x.top
+                        (if empty then x87_indefinite else x87_read_phys ops x src) y
+                    else y
+            in Next (s with <| x87 := z; rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (X87Sign flip) len s =
-    (let x = s.x87; v = x87_read_phys ops x x.top; sign = (1w:word80) << 79 in
-       if x87_pending x then Fault Unsupported else
-         x87_arith_write ops u x.top F (x87_empty x x.top)
-           (if flip then v ?? sign else v && ¬sign, 0w, F) len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; v = x87_read_phys ops x x.top; sign = (1w:word80) << 79 in
+         if x87_pending x then Fault Unsupported else
+           x87_arith_write ops u x.top F (x87_empty x x.top)
+             (if flip then v ?? sign else v && ¬sign, 0w, F) len s) ∧
   execute_with ops cpu u (X87LoadFloat dbl a) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case x87_arith_load ops dbl (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME (v, denormal) => x87_push_float ops u denormal v len s) ∧
+    x87_record_result ops len s (SOME a)
+      (if x87_pending s.x87 then Fault Unsupported else
+         case x87_arith_load ops dbl (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME (v, denormal) => x87_push_float ops u denormal v len s) ∧
   execute_with ops cpu u (X87StoreFloat dbl pop a) len s =
-    (let x = s.x87; empty = x87_empty x x.top;
-         v = if empty then x87_indefinite else x87_read_phys ops x x.top;
-         m = fp_rounding (w2w x.fcw << 3);
-         sz = if dbl then S64 else S32;
-         (value, flags, up) = if dbl then f80_narrow 52 11 m (word_bit 4 x.fcw) v
-                             else f80_narrow 23 8 m (word_bit 4 x.fcw) v
-     in if x87_pending x then Fault Unsupported else
-         x87_store_result ops u sz pop a (value, if empty then 0x41w else flags, up) len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87; empty = x87_empty x x.top;
+           v = if empty then x87_indefinite else x87_read_phys ops x x.top;
+           m = fp_rounding (w2w x.fcw << 3);
+           sz = if dbl then S64 else S32;
+           (value, flags, up) = if dbl then f80_narrow 52 11 m (word_bit 4 x.fcw) v
+                               else f80_narrow 23 8 m (word_bit 4 x.fcw) v
+       in if x87_pending x then Fault Unsupported else
+           x87_store_result ops u sz pop a (value, if empty then 0x41w else flags, up) len s) ∧
   execute_with ops cpu u (X87LoadInt sz a) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case load ops (size_bytes sz) (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME w => x87_push ops u F (x87_load_integer sz w) len s) ∧
+    x87_record_result ops len s (SOME a)
+      (if x87_pending s.x87 then Fault Unsupported else
+         case load ops (size_bytes sz) (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME w => x87_push ops u F (x87_load_integer sz w) len s) ∧
   execute_with ops cpu u (X87StoreInt mode sz a) len s =
-    (let x = s.x87; bits = 8 * size_bytes sz; truncate = (mode = X87IntTruncate);
-         m = if truncate then roundTowardZero else fp_rounding (w2w x.fcw << 3);
-         (value, flags, up) = if x87_empty x x.top then (1w << (bits - 1), 0x41w, F)
-                             else f80_to_integer bits m (x87_read_phys ops x x.top)
-     in if x87_pending x then Fault Unsupported else
-         x87_store_result ops u sz (mode ≠ X87IntStore) a (value, flags, up) len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87; bits = 8 * size_bytes sz; truncate = (mode = X87IntTruncate);
+           m = if truncate then roundTowardZero else fp_rounding (w2w x.fcw << 3);
+           (value, flags, up) = if x87_empty x x.top then (1w << (bits - 1), 0x41w, F)
+                               else f80_to_integer bits m (x87_read_phys ops x x.top)
+       in if x87_pending x then Fault Unsupported else
+           x87_store_result ops u sz (mode ≠ X87IntStore) a (value, flags, up) len s) ∧
   execute_with ops cpu u (X87LoadConst k) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       x87_push ops u F (x87_constant_word k (fp_rounding (w2w s.x87.fcw << 3))) len s) ∧
+    x87_record_result ops len s NONE
+      (if x87_pending s.x87 then Fault Unsupported else
+         x87_push ops u F (x87_constant_word k (fp_rounding (w2w s.x87.fcw << 3))) len s) ∧
   execute_with ops cpu u X87Round len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-         x87_arith_write ops u x.top F (x87_empty x x.top)
-           (f80_round_integral (fp_rounding (w2w x.fcw << 3)) (x87_read_phys ops x x.top)) len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+           x87_arith_write ops u x.top F (x87_empty x x.top)
+             (f80_round_integral (fp_rounding (w2w x.fcw << 3)) (x87_read_phys ops x x.top)) len s) ∧
   execute_with ops cpu u X87Scale len s =
-    (let x = s.x87; src = x.top + 1w in
-       if x87_pending x then Fault Unsupported else
-         x87_arith_write ops u x.top F (x87_empty x x.top ∨ x87_empty x src)
-           (f80_scale (fp_rounding (w2w x.fcw << 3)) (word_bit 4 x.fcw)
-              (x87_read_phys ops x x.top) (x87_read_phys ops x src)) len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + 1w in
+         if x87_pending x then Fault Unsupported else
+           x87_arith_write ops u x.top F (x87_empty x x.top ∨ x87_empty x src)
+             (f80_scale (fp_rounding (w2w x.fcw << 3)) (word_bit 4 x.fcw)
+                (x87_read_phys ops x x.top) (x87_read_phys ops x src)) len s) ∧
   execute_with ops cpu u X87Extract len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       x87_extract_result ops u (x87_read_phys ops s.x87 s.x87.top) len s) ∧
+    x87_record_result ops len s NONE
+      (if x87_pending s.x87 then Fault Unsupported else
+         x87_extract_result ops u (x87_read_phys ops s.x87 s.x87.top) len s) ∧
   execute_with ops cpu u (X87Remainder nearest) len s =
-    (let x = s.x87; src = x.top + 1w in
-       if x87_pending x then Fault Unsupported
-       else if x87_empty x x.top ∨ x87_empty x src then
-         x87_arith_write ops u x.top F T (x87_indefinite, 0w, F) len s
-       else
-         let a = x87_read_phys ops x x.top; b = x87_read_phys ops x src in
-         case f80_remainder nearest (word_bit 4 x.fcw) a b of
-           NONE =>
-             (case cpu.fprem_partial nearest a b of
-                NONE => Fault Unsupported
-              | SOME v =>
-                  let denormal = if f80_denormal (f80_class a) ∨ f80_denormal (f80_class b)
-                                 then 2w else 0w;
-                      underflow = if ¬word_bit 4 x.fcw ∧ f80_class v = B80Subnormal
-                                  then 16w else 0w
-                  in x87_remainder_write ops (u with PF := T)
-                       (v, denormal || underflow, NONE) len s)
-         | SOME calc => x87_remainder_write ops u calc len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + 1w in
+         if x87_pending x then Fault Unsupported
+         else if x87_empty x x.top ∨ x87_empty x src then
+           x87_arith_write ops u x.top F T (x87_indefinite, 0w, F) len s
+         else
+           let a = x87_read_phys ops x x.top; b = x87_read_phys ops x src in
+           case f80_remainder nearest (word_bit 4 x.fcw) a b of
+             NONE =>
+               (case cpu.fprem_partial nearest a b of
+                  NONE => Fault Unsupported
+                | SOME v =>
+                    let denormal = if f80_denormal (f80_class a) ∨ f80_denormal (f80_class b)
+                                   then 2w else 0w;
+                        underflow = if ¬word_bit 4 x.fcw ∧ f80_class v = B80Subnormal
+                                    then 16w else 0w
+                    in x87_remainder_write ops (u with PF := T)
+                         (v, denormal || underflow, NONE) len s)
+           | SOME calc => x87_remainder_write ops u calc len s) ∧
   execute_with ops cpu u (X87Trans op) len s =
-    x87_trans_execute ops cpu u op len s ∧
+    x87_record_result ops len s NONE
+      (x87_trans_execute ops cpu u op len s) ∧
   execute_with ops cpu u (X87LoadBCD a) len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported
-       else case load80 ops (address_of ops s len a) s of
-              NONE => Fault Load
-            | SOME v =>
-                if ¬x87_empty x (x.top - 1w) then x87_push ops u F 0w len s
-                else case x87_bcd_load cpu v of
-                       NONE => Fault Unsupported
-                     | SOME value => x87_push ops u F value len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported
+         else case load80 ops (address_of ops s len a) s of
+                NONE => Fault Load
+              | SOME v =>
+                  if ¬x87_empty x (x.top - 1w) then x87_push ops u F 0w len s
+                  else case x87_bcd_load cpu v of
+                         NONE => Fault Unsupported
+                       | SOME value => x87_push ops u F value len s) ∧
   execute_with ops cpu u (X87StoreBCD a) len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported
-       else
-         let calc = if x87_empty x x.top then (x87_bcd_indefinite, 0x41w, F)
-                    else x87_bcd_store (fp_rounding (w2w x.fcw << 3))
-                           (x87_read_phys ops x x.top)
-         in x87_bcd_write ops u (address_of ops s len a) calc len s) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported
+         else
+           let calc = if x87_empty x x.top then (x87_bcd_indefinite, 0x41w, F)
+                      else x87_bcd_store (fp_rounding (w2w x.fcw << 3))
+                             (x87_read_phys ops x x.top)
+           in x87_bcd_write ops u (address_of ops s len a) calc len s) ∧
   execute_with ops cpu u (X87RestoreEnv short full a) len s =
     x87_restore_env_mem ops short full (address_of ops s len a) len s ∧
   execute_with ops cpu u (X87SaveEnv short full a) len s =
@@ -6397,55 +6472,64 @@ Definition execute_with_def:
   execute_with ops cpu u (FxRestore wide a) len s =
     fxrstor_mem ops wide (address_of ops s len a) len s ∧
   execute_with ops cpu u (X87Load80 a) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case load80 ops (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME v => x87_push ops u F v len s) ∧
+    x87_record_result ops len s (SOME a)
+      (if x87_pending s.x87 then Fault Unsupported else
+         case load80 ops (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME v => x87_push ops u F v len s) ∧
   execute_with ops cpu u (X87LoadStack i) len s =
-    (let x = s.x87; r = x.top + i in
-       if x87_pending x then Fault Unsupported
-       else x87_push ops u (x87_empty x r) (x87_read_phys ops x r) len s) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; r = x.top + i in
+         if x87_pending x then Fault Unsupported
+         else x87_push ops u (x87_empty x r) (x87_read_phys ops x r) len s) ∧
   execute_with ops cpu u (X87Store80 a) len s =
-    (let x = s.x87; st_empty = x87_empty x x.top in
-       if x87_pending x ∨ st_empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-       else
-         let adr = address_of ops s len a;
-             v = if st_empty then x87_indefinite else x87_read_phys ops x x.top;
-             y = x87_pop (x87_stack_status u st_empty F x)
-         in next_rip len (store80 ops adr v (s with x87 := y))) ∧
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87; st_empty = x87_empty x x.top in
+         if x87_pending x ∨ st_empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+         else
+           let adr = address_of ops s len a;
+               v = if st_empty then x87_indefinite else x87_read_phys ops x x.top;
+               y = x87_pop (x87_stack_status u st_empty F x)
+           in next_rip len (store80 ops adr v (s with x87 := y))) ∧
   execute_with ops cpu u (X87StoreStack x87_mode i) len s =
-    (let x = s.x87; st_empty = x87_empty x x.top;
-         x87_fault = (st_empty ∧ x87_mode ≠ X87CopyPopNoCheck)
-     in
-       if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-       else
-         let y = x87_stack_status u x87_fault F x;
-             v = if x87_fault then x87_indefinite else x87_read_phys ops x x.top;
-             z = if st_empty ∧ ¬x87_fault then y else x87_write_phys ops (x.top + i) v y
-         in
-           Next (s with <| x87 := (if x87_mode = X87Copy then z else x87_pop z);
-                           rip := s.rip + n2w len |>)) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; st_empty = x87_empty x x.top;
+           x87_fault = (st_empty ∧ x87_mode ≠ X87CopyPopNoCheck)
+       in
+         if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+         else
+           let y = x87_stack_status u x87_fault F x;
+               v = if x87_fault then x87_indefinite else x87_read_phys ops x x.top;
+               z = if st_empty ∧ ¬x87_fault then y else x87_write_phys ops (x.top + i) v y
+           in
+             Next (s with <| x87 := (if x87_mode = X87Copy then z else x87_pop z);
+                             rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (X87Exchange i) len s =
-    (let x = s.x87; r = x.top + i;
-         e0 = x87_empty x x.top; ei = x87_empty x r; x87_fault = (e0 ∨ ei)
-     in
-       if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-       else
-         let v0 = if e0 then x87_indefinite else x87_read_phys ops x x.top;
-             vi = if ei then x87_indefinite else x87_read_phys ops x r;
-             y = x87_write_phys ops r v0 (x87_stack_status u x87_fault F x)
-         in Next (s with <| x87 := x87_write_phys ops x.top vi y;
-                            rip := s.rip + n2w len |>)) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87; r = x.top + i;
+           e0 = x87_empty x x.top; ei = x87_empty x r; x87_fault = (e0 ∨ ei)
+       in
+         if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+         else
+           let v0 = if e0 then x87_indefinite else x87_read_phys ops x x.top;
+               vi = if ei then x87_indefinite else x87_read_phys ops x r;
+               y = x87_write_phys ops r v0 (x87_stack_status u x87_fault F x)
+           in Next (s with <| x87 := x87_write_phys ops x.top vi y;
+                              rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (X87Free pop i) len s =
-    (let x = s.x87 in
-       if x87_pending x then Fault Unsupported else
-         let y = x87_free (x.top + i) (x87_cc u u.OF x) in
-           Next (s with <| x87 := (if pop then x87_pop y else y);
-                           rip := s.rip + n2w len |>)) ∧
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+           let y = x87_free (x.top + i) (x87_cc u u.OF x) in
+             Next (s with <| x87 := (if pop then x87_pop y else y);
+                             rip := s.rip + n2w len |>)) ∧
   execute_with ops cpu u (X87Control op) len s =
-    (case x87_control u op s.x87 of
-       NONE => Fault Unsupported
-     | SOME x => Next (s with <| x87 := x; rip := s.rip + n2w len |>)) ∧
+    (let result = case x87_control u op s.x87 of
+          NONE => Fault Unsupported
+        | SOME x => Next (s with <| x87 := x; rip := s.rip + n2w len |>)
+     in if op = X87Nop ∨ op = X87IncTop ∨ op = X87DecTop then
+          x87_record_result ops len s NONE result
+        else result) ∧
   execute_with ops cpu u (X87LoadCW a) len s =
     (if x87_pending s.x87 then Fault Unsupported else
        case load ops 2 (address_of ops s len a) s of
@@ -7024,7 +7108,7 @@ Proof
   >~ [`fp_approx_result default_cpu`]
   >- simp[AllCaseEqs()]
   >~ [`x87_trans_execute ops default_cpu`]
-  >- (strip_tac >> gen_tac >> irule x87_trans_execute_default_cpu >> simp[])
+  >- (simp[x87_record_result_next] >> metis_tac[x87_trans_execute_default_cpu])
   >~ [`x87_bcd_load default_cpu`]
   >- (simp[x87_bcd_load_def, default_cpu_def, AllCaseEqs(), LET_THM] >> metis_tac[])
   >~ [`default_cpu.fprem_partial`]

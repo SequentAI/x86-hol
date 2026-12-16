@@ -302,3 +302,80 @@ val () = ignore (save_thm ("fsin_profile_only_supplies_exception_bits", EQT_ELIM
       (word_flags 0w) (place 0x100100 [0xD9w; 0xFEw] ^compare_c1_start) of
       Next t => x87_status_word t.x87 = 0x0020w ∧ t.rip = 0x100102w
     | _ => F``)));
+
+local
+  val zero_pointers = ``<| ip := 0w; dp := 0w; opcode := 0w |>``
+  val u = ``word_flags 0w``
+  val input_regs = ``REPLICATE 7 0w ++ [0x200000w] ++ REPLICATE 8 (0w:word64)``
+  fun replay name cpu code data stop predicate =
+    ignore (save_thm (name, EQT_ELIM (cv_eval
+      ``case run_to ^cpu ^stop 8 ^u
+                 (test_state ^code (0x100100w, ^input_regs, REPLICATE 16 0w, 0w,
+                                   ^data, 0w, perm T T F, perm T T F)) of
+          (NONE, t) => t.rip = ^stop ∧ ^predicate t.mem
+        | _ => F``)))
+in
+  (* FLDZ, FADDS [RDI], FNSTENV [RDI+8],
+     FADDS [RDI+4], FNSTENV [RDI+36]. *)
+  val () =
+    let
+      val first_context = ``<| last_instruction := SOME (0x100102w, 0x007w);
+                              last_operand := SOME 0x200000w; restored_selectors := (0w, 0w) |>``
+      val second_context = ``<| last_instruction := SOME (0x100107w, 0x047w);
+                               last_operand := SOME 0x200004w; restored_selectors := (0w, 0w) |>``
+      val observed_first = ``<| ip := 0x100102w; dp := 0x200000w; opcode := 0x007w |>``
+      val observed_second = ``<| ip := 0x100107w; dp := 0x200004w; opcode := 0x047w |>``
+      val key1 = ``(X87Env32, F, ^zero_pointers, ^first_context)``
+      val key2 = ``(X87Env32, F, ^zero_pointers, ^second_context)``
+      val cpu = ``CpuX87 <| trans := []; partial := []; invalid_bcd := [];
+                           save_pointers := [(^key1, ^observed_first); (^key2, ^observed_second)];
+                           save_selectors := [(^key1, (0w, 0w)); (^key2, (0w, 0w))];
+                           save_mxcsr_mask := NONE |>``
+      val code = ``[0xD9w; 0xEEw; 0xD8w; 0x07w; 0xD9w; 0x77w; 0x08w;
+                   0xD8w; 0x47w; 0x04w; 0xD9w; 0x77w; 0x24w]:word8 list``
+      val data = ``le_bytes 4 0x3F800000w ++ le_bytes 4 0x3F800000w``
+      val saved_pointers =
+        ``λmem. read_mem 0x200014 12 mem =
+                  le_bytes 4 0x100102w ++ [0w; 0w; 7w; 0w] ++ le_bytes 4 0x200000w ∧
+               read_mem 0x200030 12 mem =
+                  le_bytes 4 0x100107w ++ [0w; 0w; 0x47w; 0w] ++ le_bytes 4 0x200004w``
+    in
+      replay "two_x87_saves_use_distinct_instruction_and_operand_addresses"
+        cpu code data ``0x10010Dw:word64`` saved_pointers
+    end
+
+  (* FXRSTOR [RDI], FNSTENV [RDI+1024], FXRSTOR [RDI+512], FNSTENV [RDI+1056]. *)
+  val () =
+    let
+      fun key cs ds =
+        ``(X87Env32, F, ^zero_pointers,
+           <| last_instruction := NONE; last_operand := NONE; restored_selectors := (^cs, ^ds) |>)``
+      fun image cs ds =
+        ``le_bytes 8 0x037Fw ++ le_bytes 4 0w ++ le_bytes 4 ^cs ++
+          le_bytes 4 0w ++ le_bytes 4 ^ds ++ le_bytes 4 0x1F80w ++ REPLICATE 484 0w``
+      val key1 = key ``0x23w:word16`` ``0x2Bw:word16``
+      val key2 = key ``0x33w:word16`` ``0x3Bw:word16``
+      val cpu = ``CpuX87 <| trans := []; partial := []; invalid_bcd := [];
+                           save_pointers := [(^key1, ^zero_pointers); (^key2, ^zero_pointers)];
+                           save_selectors := [(^key1, (0x23w, 0x2Bw)); (^key2, (0x33w, 0x3Bw))];
+                           save_mxcsr_mask := NONE |>``
+      val code = ``[0x0Fw; 0xAEw; 0x0Fw; 0xD9w; 0xB7w; 0w; 4w; 0w; 0w;
+                   0x0Fw; 0xAEw; 0x8Fw; 0w; 2w; 0w; 0w;
+                   0xD9w; 0xB7w; 0x20w; 4w; 0w; 0w]:word8 list``
+      val first = image ``0x23w:word64`` ``0x2Bw:word64``
+      val second = image ``0x33w:word64`` ``0x3Bw:word64``
+      val saved_selectors =
+        ``λmem. read_mem 0x200410 2 mem = [0x23w; 0w] ∧
+               read_mem 0x200418 2 mem = [0x2Bw; 0w] ∧
+               read_mem 0x200430 2 mem = [0x33w; 0w] ∧
+               read_mem 0x200438 2 mem = [0x3Bw; 0w]``
+    in
+      replay "two_x87_restores_preserve_distinct_selectors" cpu code
+        ``^first ++ ^second`` ``0x100116w:word64`` saved_selectors
+    end
+end
+
+val () = check_fault "fptan_unmasked_invalid_faults"
+  ``place 0x100100 [0xD9w; 0xF2w]
+    ^(x87_test_start ``0x037Ew:word16`` ``0x7FFF8000000000000000w:word80`` x87_two x87_clear_status)``
+  ``Unsupported``;

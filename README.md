@@ -129,11 +129,12 @@ registers in the save image begin at logical ST(0). FXSAVE and FXRSTOR
 include XMM0–15 and MXCSR, require 16-byte alignment and preserve the
 upper YMM halves. Restores can load a pending x87 exception. The
 save-image FIP, FDP, FOP and FCS/FDS fields use CPU assumptions over the
-restored x87 environment. FXSAVE also takes its saved MXCSR_MASK from the
-CPU profile. FXSAVE and FXRSTOR check access to the full 512-byte
-operand. FXSAVE writes the first 416 bytes, leaving the reserved tail
-and the software-use bytes unchanged. FXRSTOR uses the same reserved-bit
-check as LDMXCSR.
+restored pointers and selectors, the last x87 instruction address and
+opcode, and the last x87 memory operand address. FXSAVE also takes its
+saved MXCSR_MASK from the CPU profile. FXSAVE and FXRSTOR check access
+to the full 512-byte operand. FXSAVE writes the first 416 bytes, leaving
+the reserved tail and the software-use bytes unchanged. FXRSTOR uses
+the same reserved-bit check as LDMXCSR.
 
 `x86IsaCv` instantiates storage with sparse trees and translates `step_cv`
 for `cv_eval`. The executable step takes a `finite_cpu` profile and refines

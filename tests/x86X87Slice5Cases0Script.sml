@@ -884,9 +884,109 @@ Definition x87_slice5_case_43_def[nocompute]:
       [])))
 End
 
-(* FBLD preserves signed zero *)
+(* FPTAN QNaN *)
 Definition x87_slice5_case_44_def[nocompute]:
   x87_slice5_case_44 : x87_slice5_case =
+    (CpuFault, 0x00001f80w,
+    (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x7fffc123456789abcdefw], 0x037fw, 0x3800w, 0x80w),
+     ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x7fffc123456789abcdefw; 0x7fffc123456789abcdefw], 0x037fw, 0x3000w, 0xc0w), 0xbcffw, 0x100102w,
+     0x00001f80w,
+     ([0xd9w; 0xf2w],
+      (0x100100w, [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w],
+       [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w],
+       0x0w, [],
+       0x1001f0w, perm T T F, perm T T F),
+      Reached 0x100102w
+        [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w]
+        [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w]
+        0x0w 0xcd5w,
+      [],
+      [])))
+End
+
+(* FPTAN SNaN *)
+Definition x87_slice5_case_45_def[nocompute]:
+  x87_slice5_case_45 : x87_slice5_case =
+    (CpuFault, 0x00001f80w,
+    (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x7fff8123456789abcdefw], 0x037fw, 0x3800w, 0x80w),
+     ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x7fffc123456789abcdefw; 0x7fffc123456789abcdefw], 0x037fw, 0x3001w, 0xc0w), 0xbcffw, 0x100102w,
+     0x00001f80w,
+     ([0xd9w; 0xf2w],
+      (0x100100w, [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w],
+       [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w],
+       0x0w, [],
+       0x1001f0w, perm T T F, perm T T F),
+      Reached 0x100102w
+        [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w]
+        [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w]
+        0x0w 0xcd5w,
+      [],
+      [])))
+End
+
+(* FPTAN positive infinity *)
+Definition x87_slice5_case_46_def[nocompute]:
+  x87_slice5_case_46 : x87_slice5_case =
+    (CpuFault, 0x00001f80w,
+    (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w], 0x037fw, 0x3800w, 0x80w),
+     ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xffffc000000000000000w; 0xffffc000000000000000w], 0x037fw, 0x3001w, 0xc0w), 0xbcffw, 0x100102w,
+     0x00001f80w,
+     ([0xd9w; 0xf2w],
+      (0x100100w, [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w],
+       [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w],
+       0x0w, [],
+       0x1001f0w, perm T T F, perm T T F),
+      Reached 0x100102w
+        [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w]
+        [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w]
+        0x0w 0xcd5w,
+      [],
+      [])))
+End
+
+(* FPTAN negative infinity *)
+Definition x87_slice5_case_47_def[nocompute]:
+  x87_slice5_case_47 : x87_slice5_case =
+    (CpuFault, 0x00001f80w,
+    (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xffff8000000000000000w], 0x037fw, 0x3800w, 0x80w),
+     ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xffffc000000000000000w; 0xffffc000000000000000w], 0x037fw, 0x3001w, 0xc0w), 0xbcffw, 0x100102w,
+     0x00001f80w,
+     ([0xd9w; 0xf2w],
+      (0x100100w, [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w],
+       [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w],
+       0x0w, [],
+       0x1001f0w, perm T T F, perm T T F),
+      Reached 0x100102w
+        [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w]
+        [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w]
+        0x0w 0xcd5w,
+      [],
+      [])))
+End
+
+(* FPTAN unsupported *)
+Definition x87_slice5_case_48_def[nocompute]:
+  x87_slice5_case_48 : x87_slice5_case =
+    (CpuFault, 0x00001f80w,
+    (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x40004000000000000000w], 0x037fw, 0x3800w, 0x80w),
+     ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xffffc000000000000000w; 0xffffc000000000000000w], 0x037fw, 0x3001w, 0xc0w), 0xbcffw, 0x100102w,
+     0x00001f80w,
+     ([0xd9w; 0xf2w],
+      (0x100100w, [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w],
+       [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w],
+       0x0w, [],
+       0x1001f0w, perm T T F, perm T T F),
+      Reached 0x100102w
+        [0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000300ff8w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000200000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w; 0x0000000000000000w]
+        [0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w; 0x0w]
+        0x0w 0xcd5w,
+      [],
+      [])))
+End
+
+(* FBLD preserves signed zero *)
+Definition x87_slice5_case_49_def[nocompute]:
+  x87_slice5_case_49 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x1800w, 0x00w),
      ([0x00000000000000000000w; 0x00000000000000000000w; 0x80000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x1000w, 0x04w), 0xbaffw, 0x100102w,
@@ -905,8 +1005,8 @@ Definition x87_slice5_case_44_def[nocompute]:
 End
 
 (* FBSTP rounds 2.5 to even *)
-Definition x87_slice5_case_45_def[nocompute]:
-  x87_slice5_case_45 : x87_slice5_case =
+Definition x87_slice5_case_50_def[nocompute]:
+  x87_slice5_case_50 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x4000a000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x1000w, 0x04w),
      ([0x00000000000000000000w; 0x00000000000000000000w; 0x4000a000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x1820w, 0x00w), 0xbaffw, 0x100102w,
@@ -925,8 +1025,8 @@ Definition x87_slice5_case_45_def[nocompute]:
 End
 
 (* FXSAVE64 rejects an unaligned image *)
-Definition x87_slice5_case_46_def[nocompute]:
-  x87_slice5_case_46 : x87_slice5_case =
+Definition x87_slice5_case_51_def[nocompute]:
+  x87_slice5_case_51 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x1800w, 0x00w),
      ([], 0w, 0w, 0w), 0x0000w, 0x100100w,
@@ -942,9 +1042,9 @@ Definition x87_slice5_case_46_def[nocompute]:
 End
 
 (* FXSAVE at TOP=3 *)
-Definition x87_slice5_case_47_def[nocompute]:
-  x87_slice5_case_47 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x0w; dp := 0x0w; opcode := 0x0w |>)]; save_selectors := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
+Definition x87_slice5_case_52_def[nocompute]:
+  x87_slice5_case_52 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x0w; dp := 0x0w; opcode := 0x0w |>)]; save_selectors := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -962,9 +1062,9 @@ Definition x87_slice5_case_47_def[nocompute]:
 End
 
 (* FXSAVE64 at TOP=3 *)
-Definition x87_slice5_case_48_def[nocompute]:
-  x87_slice5_case_48 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x0w; dp := 0x0w; opcode := 0x0w |>)]; save_selectors := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x37fw, 0x37fw))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
+Definition x87_slice5_case_53_def[nocompute]:
+  x87_slice5_case_53 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x0w; dp := 0x0w; opcode := 0x0w |>)]; save_selectors := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x37fw, 0x37fw))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x10010cw,
      0x00001f80w,
@@ -982,9 +1082,9 @@ Definition x87_slice5_case_48_def[nocompute]:
 End
 
 (* FXRSTOR selectors read back in FNSTENV *)
-Definition x87_slice5_case_49_def[nocompute]:
-  x87_slice5_case_49 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), (0x23w, 0x2bw))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_54_def[nocompute]:
+  x87_slice5_case_54 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), (0x23w, 0x2bw))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100109w,
      0x00001f80w,
@@ -1002,8 +1102,8 @@ Definition x87_slice5_case_49_def[nocompute]:
 End
 
 (* FXRSTOR at TOP=3 *)
-Definition x87_slice5_case_50_def[nocompute]:
-  x87_slice5_case_50 : x87_slice5_case =
+Definition x87_slice5_case_55_def[nocompute]:
+  x87_slice5_case_55 : x87_slice5_case =
     (CpuFault, 0x00003fc0w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100103w,
@@ -1022,8 +1122,8 @@ Definition x87_slice5_case_50_def[nocompute]:
 End
 
 (* FXRSTOR64 at TOP=3 *)
-Definition x87_slice5_case_51_def[nocompute]:
-  x87_slice5_case_51 : x87_slice5_case =
+Definition x87_slice5_case_56_def[nocompute]:
+  x87_slice5_case_56 : x87_slice5_case =
     (CpuFault, 0x00003fc0w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100104w,
@@ -1042,9 +1142,9 @@ Definition x87_slice5_case_51_def[nocompute]:
 End
 
 (* FNSTENV 16 *)
-Definition x87_slice5_case_52_def[nocompute]:
-  x87_slice5_case_52 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_57_def[nocompute]:
+  x87_slice5_case_57 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -1062,9 +1162,9 @@ Definition x87_slice5_case_52_def[nocompute]:
 End
 
 (* FNSAVE 16 *)
-Definition x87_slice5_case_53_def[nocompute]:
-  x87_slice5_case_53 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_58_def[nocompute]:
+  x87_slice5_case_58 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x0000w, 0x00w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -1082,8 +1182,8 @@ Definition x87_slice5_case_53_def[nocompute]:
 End
 
 (* FLDENV 16 at TOP=3 *)
-Definition x87_slice5_case_54_def[nocompute]:
-  x87_slice5_case_54 : x87_slice5_case =
+Definition x87_slice5_case_59_def[nocompute]:
+  x87_slice5_case_59 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100103w,
@@ -1102,8 +1202,8 @@ Definition x87_slice5_case_54_def[nocompute]:
 End
 
 (* FRSTOR 16 at TOP=3 *)
-Definition x87_slice5_case_55_def[nocompute]:
-  x87_slice5_case_55 : x87_slice5_case =
+Definition x87_slice5_case_60_def[nocompute]:
+  x87_slice5_case_60 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100103w,
@@ -1122,9 +1222,9 @@ Definition x87_slice5_case_55_def[nocompute]:
 End
 
 (* FNSTENV 32 *)
-Definition x87_slice5_case_56_def[nocompute]:
-  x87_slice5_case_56 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_61_def[nocompute]:
+  x87_slice5_case_61 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x10010aw,
      0x00001f80w,
@@ -1142,9 +1242,9 @@ Definition x87_slice5_case_56_def[nocompute]:
 End
 
 (* FNSAVE 32 *)
-Definition x87_slice5_case_57_def[nocompute]:
-  x87_slice5_case_57 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_62_def[nocompute]:
+  x87_slice5_case_62 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x0000w, 0x00w), 0xffffw, 0x10010aw,
      0x00001f80w,
@@ -1162,8 +1262,8 @@ Definition x87_slice5_case_57_def[nocompute]:
 End
 
 (* FLDENV 32 at TOP=3 *)
-Definition x87_slice5_case_58_def[nocompute]:
-  x87_slice5_case_58 : x87_slice5_case =
+Definition x87_slice5_case_63_def[nocompute]:
+  x87_slice5_case_63 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100102w,
@@ -1182,8 +1282,8 @@ Definition x87_slice5_case_58_def[nocompute]:
 End
 
 (* FRSTOR 32 at TOP=3 *)
-Definition x87_slice5_case_59_def[nocompute]:
-  x87_slice5_case_59 : x87_slice5_case =
+Definition x87_slice5_case_64_def[nocompute]:
+  x87_slice5_case_64 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100102w,
@@ -1202,9 +1302,9 @@ Definition x87_slice5_case_59_def[nocompute]:
 End
 
 (* FXSAVE at TOP=3 *)
-Definition x87_slice5_case_60_def[nocompute]:
-  x87_slice5_case_60 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
+Definition x87_slice5_case_65_def[nocompute]:
+  x87_slice5_case_65 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037bw, 0x9884w, 0x38w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -1222,9 +1322,9 @@ Definition x87_slice5_case_60_def[nocompute]:
 End
 
 (* FXSAVE64 at TOP=3 *)
-Definition x87_slice5_case_61_def[nocompute]:
-  x87_slice5_case_61 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x37bw, 0x37bw))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
+Definition x87_slice5_case_66_def[nocompute]:
+  x87_slice5_case_66 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x37bw, 0x37bw))]; save_mxcsr_mask := SOME 0x2ffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037bw, 0x9884w, 0x38w), 0xffffw, 0x10010cw,
      0x00001f80w,
@@ -1242,9 +1342,9 @@ Definition x87_slice5_case_61_def[nocompute]:
 End
 
 (* FXRSTOR selectors read back in FNSTENV *)
-Definition x87_slice5_case_62_def[nocompute]:
-  x87_slice5_case_62 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), (0x23w, 0x2bw))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_67_def[nocompute]:
+  x87_slice5_case_67 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), (0x23w, 0x2bw))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1804w, 0x38w), 0xffffw, 0x100109w,
      0x00001f80w,
@@ -1262,8 +1362,8 @@ Definition x87_slice5_case_62_def[nocompute]:
 End
 
 (* FXRSTOR loads #MF *)
-Definition x87_slice5_case_63_def[nocompute]:
-  x87_slice5_case_63 : x87_slice5_case =
+Definition x87_slice5_case_68_def[nocompute]:
+  x87_slice5_case_68 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([], 0w, 0w, 0w), 0x0000w, 0x100103w,
@@ -1279,8 +1379,8 @@ Definition x87_slice5_case_63_def[nocompute]:
 End
 
 (* FXRSTOR64 loads #MF *)
-Definition x87_slice5_case_64_def[nocompute]:
-  x87_slice5_case_64 : x87_slice5_case =
+Definition x87_slice5_case_69_def[nocompute]:
+  x87_slice5_case_69 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([], 0w, 0w, 0w), 0x0000w, 0x100104w,
@@ -1296,9 +1396,9 @@ Definition x87_slice5_case_64_def[nocompute]:
 End
 
 (* FNSTENV 16 *)
-Definition x87_slice5_case_65_def[nocompute]:
-  x87_slice5_case_65 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_70_def[nocompute]:
+  x87_slice5_case_70 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1804w, 0x38w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -1316,9 +1416,9 @@ Definition x87_slice5_case_65_def[nocompute]:
 End
 
 (* FNSAVE 16 *)
-Definition x87_slice5_case_66_def[nocompute]:
-  x87_slice5_case_66 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_71_def[nocompute]:
+  x87_slice5_case_71 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x9abcw; dp := 0xabcdw; opcode := 0x0w |>)]; save_selectors := [((X87Env16, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x0000w, 0x00w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -1336,8 +1436,8 @@ Definition x87_slice5_case_66_def[nocompute]:
 End
 
 (* FLDENV 16 loads #MF *)
-Definition x87_slice5_case_67_def[nocompute]:
-  x87_slice5_case_67 : x87_slice5_case =
+Definition x87_slice5_case_72_def[nocompute]:
+  x87_slice5_case_72 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([], 0w, 0w, 0w), 0x0000w, 0x100103w,
@@ -1353,8 +1453,8 @@ Definition x87_slice5_case_67_def[nocompute]:
 End
 
 (* FRSTOR 16 loads #MF *)
-Definition x87_slice5_case_68_def[nocompute]:
-  x87_slice5_case_68 : x87_slice5_case =
+Definition x87_slice5_case_73_def[nocompute]:
+  x87_slice5_case_73 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([], 0w, 0w, 0w), 0x0000w, 0x100103w,
@@ -1370,9 +1470,9 @@ Definition x87_slice5_case_68_def[nocompute]:
 End
 
 (* FNSTENV 32 *)
-Definition x87_slice5_case_69_def[nocompute]:
-  x87_slice5_case_69 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_74_def[nocompute]:
+  x87_slice5_case_74 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1804w, 0x38w), 0xffffw, 0x10010aw,
      0x00001f80w,
@@ -1390,9 +1490,9 @@ Definition x87_slice5_case_69_def[nocompute]:
 End
 
 (* FNSAVE 32 *)
-Definition x87_slice5_case_70_def[nocompute]:
-  x87_slice5_case_70 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_75_def[nocompute]:
+  x87_slice5_case_75 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x0000w, 0x00w), 0xffffw, 0x10010aw,
      0x00001f80w,
@@ -1410,8 +1510,8 @@ Definition x87_slice5_case_70_def[nocompute]:
 End
 
 (* FLDENV 32 loads #MF *)
-Definition x87_slice5_case_71_def[nocompute]:
-  x87_slice5_case_71 : x87_slice5_case =
+Definition x87_slice5_case_76_def[nocompute]:
+  x87_slice5_case_76 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w; 0x3fff8000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([], 0w, 0w, 0w), 0x0000w, 0x100102w,
@@ -1427,8 +1527,8 @@ Definition x87_slice5_case_71_def[nocompute]:
 End
 
 (* FRSTOR 32 loads #MF *)
-Definition x87_slice5_case_72_def[nocompute]:
-  x87_slice5_case_72 : x87_slice5_case =
+Definition x87_slice5_case_77_def[nocompute]:
+  x87_slice5_case_77 : x87_slice5_case =
     (CpuFault, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([], 0w, 0w, 0w), 0x0000w, 0x100102w,
@@ -1444,8 +1544,8 @@ Definition x87_slice5_case_72_def[nocompute]:
 End
 
 (* FCOS 0xbffd8000000000000000w *)
-Definition x87_slice5_case_73_def[nocompute]:
-  x87_slice5_case_73 : x87_slice5_case =
+Definition x87_slice5_case_78_def[nocompute]:
+  x87_slice5_case_78 : x87_slice5_case =
     (CpuX87 <| trans := [((X87Cos, 0x037fw, 0xbffd8000000000000000w, 0x0w), (0x3ffef80aa4fbef750ba7w, 0x0w, 0x20w, F))]; partial := []; invalid_bcd := []; save_pointers := []; save_selectors := []; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xbffd8000000000000000w], 0x037fw, 0x3800w, 0x80w),
      ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x3ffef80aa4fbef750ba7w], 0x037fw, 0x3820w, 0x80w), 0xbeffw, 0x100102w,
@@ -1464,8 +1564,8 @@ Definition x87_slice5_case_73_def[nocompute]:
 End
 
 (* FSINCOS 0x3ffda000000000000000w *)
-Definition x87_slice5_case_74_def[nocompute]:
-  x87_slice5_case_74 : x87_slice5_case =
+Definition x87_slice5_case_79_def[nocompute]:
+  x87_slice5_case_79 : x87_slice5_case =
     (CpuX87 <| trans := [((X87SinCos, 0x037fw, 0x3ffda000000000000000w, 0x0w), (0x3ffd9d6894bb4e9ec004w, 0x3ffef399f500c9e9fd38w, 0x20w, T))]; partial := []; invalid_bcd := []; save_pointers := []; save_selectors := []; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x3ffda000000000000000w], 0x037fw, 0x3800w, 0x80w),
      ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x3ffef399f500c9e9fd38w; 0x3ffd9d6894bb4e9ec004w], 0x037fw, 0x3220w, 0xc0w), 0xbeffw, 0x100102w,
@@ -1484,8 +1584,8 @@ Definition x87_slice5_case_74_def[nocompute]:
 End
 
 (* FSINCOS 0xbffd8000000000000000w *)
-Definition x87_slice5_case_75_def[nocompute]:
-  x87_slice5_case_75 : x87_slice5_case =
+Definition x87_slice5_case_80_def[nocompute]:
+  x87_slice5_case_80 : x87_slice5_case =
     (CpuX87 <| trans := [((X87SinCos, 0x037fw, 0xbffd8000000000000000w, 0x0w), (0xbffcfd5776a798abb5d4w, 0x3ffef80aa4fbef750ba7w, 0x20w, F))]; partial := []; invalid_bcd := []; save_pointers := []; save_selectors := []; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xbffd8000000000000000w], 0x037fw, 0x3800w, 0x80w),
      ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x3ffef80aa4fbef750ba7w; 0xbffcfd5776a798abb5d4w], 0x037fw, 0x3020w, 0xc0w), 0xbeffw, 0x100102w,
@@ -1504,8 +1604,8 @@ Definition x87_slice5_case_75_def[nocompute]:
 End
 
 (* F2XM1 0x3ffda000000000000000w *)
-Definition x87_slice5_case_76_def[nocompute]:
-  x87_slice5_case_76 : x87_slice5_case =
+Definition x87_slice5_case_81_def[nocompute]:
+  x87_slice5_case_81 : x87_slice5_case =
     (CpuX87 <| trans := [((X87Exp2m1, 0x037fw, 0x3ffda000000000000000w, 0x0w), (0x3ffcf7a993048d088d6dw, 0x0w, 0x20w, F))]; partial := []; invalid_bcd := []; save_pointers := []; save_selectors := []; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x3ffda000000000000000w], 0x037fw, 0x3800w, 0x80w),
      ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x3ffcf7a993048d088d6dw], 0x037fw, 0x3820w, 0x80w), 0xbaffw, 0x100102w,
@@ -1524,8 +1624,8 @@ Definition x87_slice5_case_76_def[nocompute]:
 End
 
 (* FYL2XP1 0xbffd8000000000000000w *)
-Definition x87_slice5_case_77_def[nocompute]:
-  x87_slice5_case_77 : x87_slice5_case =
+Definition x87_slice5_case_82_def[nocompute]:
+  x87_slice5_case_82 : x87_slice5_case =
     (CpuX87 <| trans := [((X87Log2p1, 0x037fw, 0xbffd8000000000000000w, 0x3fffc000000000000000w), (0xbffe9f5fd8a9063e3490w, 0x0w, 0x20w, F))]; partial := []; invalid_bcd := []; save_pointers := []; save_selectors := []; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xbffd8000000000000000w; 0x3fffc000000000000000w], 0x037fw, 0x3000w, 0xc0w),
      ([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0xbffd8000000000000000w; 0xbffe9f5fd8a9063e3490w], 0x037fw, 0x3820w, 0x80w), 0xbaffw, 0x100102w,
@@ -1544,9 +1644,9 @@ Definition x87_slice5_case_77_def[nocompute]:
 End
 
 (* FXSAVE at TOP=3 *)
-Definition x87_slice5_case_78_def[nocompute]:
-  x87_slice5_case_78 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
+Definition x87_slice5_case_83_def[nocompute]:
+  x87_slice5_case_83 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx32, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -1564,9 +1664,9 @@ Definition x87_slice5_case_78_def[nocompute]:
 End
 
 (* FXSAVE64 at TOP=3 *)
-Definition x87_slice5_case_79_def[nocompute]:
-  x87_slice5_case_79 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x37fw, 0x37fw))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
+Definition x87_slice5_case_84_def[nocompute]:
+  x87_slice5_case_84 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx64, F, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x37fw, 0x37fw))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x10010cw,
      0x00001f80w,
@@ -1584,9 +1684,9 @@ Definition x87_slice5_case_79_def[nocompute]:
 End
 
 (* FXRSTOR selectors read back in FNSTENV *)
-Definition x87_slice5_case_80_def[nocompute]:
-  x87_slice5_case_80 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_85_def[nocompute]:
+  x87_slice5_case_85 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, F, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1800w, 0x38w), 0xffffw, 0x100109w,
      0x00001f80w,
@@ -1604,9 +1704,9 @@ Definition x87_slice5_case_80_def[nocompute]:
 End
 
 (* FXSAVE at TOP=3 *)
-Definition x87_slice5_case_81_def[nocompute]:
-  x87_slice5_case_81 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
+Definition x87_slice5_case_86_def[nocompute]:
+  x87_slice5_case_86 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx32, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x0w, 0x0w))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037bw, 0x9884w, 0x38w), 0xffffw, 0x10010bw,
      0x00001f80w,
@@ -1624,9 +1724,9 @@ Definition x87_slice5_case_81_def[nocompute]:
 End
 
 (* FXSAVE64 at TOP=3 *)
-Definition x87_slice5_case_82_def[nocompute]:
-  x87_slice5_case_82 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>), (0x37bw, 0x37bw))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
+Definition x87_slice5_case_87_def[nocompute]:
+  x87_slice5_case_87 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Fx64, T, <| ip := 0x234556789abcw; dp := 0x34566789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x0w, 0x0w) |>), (0x37bw, 0x37bw))]; save_mxcsr_mask := SOME 0xffffw |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037bw, 0x9884w, 0x38w), 0xffffw, 0x10010cw,
      0x00001f80w,
@@ -1644,9 +1744,9 @@ Definition x87_slice5_case_82_def[nocompute]:
 End
 
 (* FXRSTOR selectors read back in FNSTENV *)
-Definition x87_slice5_case_83_def[nocompute]:
-  x87_slice5_case_83 : x87_slice5_case =
-    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
+Definition x87_slice5_case_88_def[nocompute]:
+  x87_slice5_case_88 : x87_slice5_case =
+    (CpuX87 <| trans := []; partial := []; invalid_bcd := []; save_pointers := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>)]; save_selectors := [((X87Env32, T, <| ip := 0x56789abcw; dp := 0x6789abcdw; opcode := 0x345w |>, <| last_instruction := NONE; last_operand := NONE; restored_selectors := (0x23w, 0x2bw) |>), (0x0w, 0x0w))]; save_mxcsr_mask := NONE |>, 0x00001f80w,
     (([0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w; 0x00000000000000000000w], 0x037fw, 0x0000w, 0x00w),
      ([0x4003b000000000000000w; 0x4004c000000000000000w; 0xffff00000009fffffffdw; 0x3fff8000000000000000w; 0x00000000000000000000w; 0x7fff8000000000000000w; 0x40019000000000000000w; 0x4002a000000000000000w], 0x037fw, 0x1804w, 0x38w), 0xffffw, 0x100109w,
      0x00001f80w,

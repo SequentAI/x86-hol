@@ -14,7 +14,8 @@ Datatype:
     control : word16;
     status : word16;
     tag_word : word16;
-    pointers : x87_pointers
+    pointers : x87_pointers;
+    selectors : word16 # word16
   |>
 End
 
@@ -41,8 +42,9 @@ Definition x87_abridge_tags_def:
 End
 
 Definition x87_encode_env_def:
-  x87_encode_env format env (cs:word16) (ds:word16) =
-    let fcw = w2n env.control; fsw = w2n env.status; tags = w2n env.tag_word;
+  x87_encode_env format env =
+    let (cs, ds) = env.selectors;
+        fcw = w2n env.control; fsw = w2n env.status; tags = w2n env.tag_word;
         ip = w2n env.pointers.ip; dp = w2n env.pointers.dp; op = w2n env.pointers.opcode
     in
     case format of
@@ -70,17 +72,21 @@ Definition x87_decode_env_def:
       X87Env16 => <| control := n2w (x87_image_num 2 0 bs); status := n2w (x87_image_num 2 2 bs);
                     tag_word := n2w (x87_image_num 2 4 bs);
                     pointers := <| ip := n2w (x87_image_num 2 6 bs);
-                                   dp := n2w (x87_image_num 2 10 bs); opcode := 0w |> |>
+                                   dp := n2w (x87_image_num 2 10 bs); opcode := 0w |>;
+                   selectors := (n2w (x87_image_num 2 8 bs), n2w (x87_image_num 2 12 bs)) |>
     | X87Env32 => <| control := n2w (x87_image_num 2 0 bs); status := n2w (x87_image_num 2 4 bs);
                     tag_word := n2w (x87_image_num 2 8 bs);
                     pointers := <| ip := n2w (x87_image_num 4 12 bs);
-                                   dp := n2w (x87_image_num 4 20 bs); opcode := n2w (x87_image_num 2 18 bs) |> |>
+                                   dp := n2w (x87_image_num 4 20 bs); opcode := n2w (x87_image_num 2 18 bs) |>;
+                   selectors := (n2w (x87_image_num 2 16 bs), n2w (x87_image_num 2 24 bs)) |>
     | X87Fx32 => <| control := n2w (x87_image_num 2 0 bs); status := n2w (x87_image_num 2 2 bs);
                    tag_word := n2w (x87_image_num 1 4 bs);
                    pointers := <| ip := n2w (x87_image_num 4 8 bs);
-                                  dp := n2w (x87_image_num 4 16 bs); opcode := n2w (x87_image_num 2 6 bs) |> |>
+                                  dp := n2w (x87_image_num 4 16 bs); opcode := n2w (x87_image_num 2 6 bs) |>;
+                   selectors := (n2w (x87_image_num 2 12 bs), n2w (x87_image_num 2 20 bs)) |>
     | X87Fx64 => <| control := n2w (x87_image_num 2 0 bs); status := n2w (x87_image_num 2 2 bs);
                    tag_word := n2w (x87_image_num 1 4 bs);
                    pointers := <| ip := n2w (x87_image_num 8 8 bs);
-                                  dp := n2w (x87_image_num 8 16 bs); opcode := n2w (x87_image_num 2 6 bs) |> |>
+                                  dp := n2w (x87_image_num 8 16 bs); opcode := n2w (x87_image_num 2 6 bs) |>;
+                   selectors := (0w, 0w) |>
 End

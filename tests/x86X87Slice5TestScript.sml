@@ -4,4 +4,4 @@ Ancestors x86TestHarness x86X87Slice5Cases0
 Libs wordsLib x86CaseReplayLib
 
 val () = x86CaseReplayLib.check (DB.fetch "x86X87Slice5Cases0")
-  "x87_slice5_case" 0 84 ``x87_slice5_agrees``;
+  "x87_slice5_case" 0 89 ``x87_slice5_agrees``;

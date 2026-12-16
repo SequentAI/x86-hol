@@ -11,8 +11,8 @@ Datatype:
     trans : ((x87_trans # word16 # word80 # word80) # (word80 # word80 # word16 # bool)) list;
     partial : ((bool # word80 # word80) # word80) list;
     invalid_bcd : (word80 # word80) list;
-    save_pointers : ((x87_image_format # bool # x87_pointers) # x87_pointers) list;
-    save_selectors : ((x87_image_format # bool # x87_pointers) # (word16 # word16)) list;
+    save_pointers : ((x87_image_format # bool # x87_pointers # x87_save_context) # x87_pointers) list;
+    save_selectors : ((x87_image_format # bool # x87_pointers # x87_save_context) # (word16 # word16)) list;
     save_mxcsr_mask : word32 option
   |>
 End
@@ -50,8 +50,10 @@ Definition abstract_cpu_def:
          fyl2xp1 := x87_profile_value profile X87Log2p1;
          fprem_partial := (λnearest a b. ALOOKUP profile.partial (nearest,a,b));
          fbld_invalid := ALOOKUP profile.invalid_bcd;
-         x87_save_pointers := (λformat pending prior. ALOOKUP profile.save_pointers (format,pending,prior));
-         x87_save_selectors := (λformat pending prior. ALOOKUP profile.save_selectors (format,pending,prior));
+         x87_save_pointers := (λformat pending prior context.
+           ALOOKUP profile.save_pointers (format,pending,prior,context));
+         x87_save_selectors := (λformat pending prior context.
+           ALOOKUP profile.save_selectors (format,pending,prior,context));
          mxcsr_mask := profile.save_mxcsr_mask |>
 End
 
@@ -60,10 +62,10 @@ Triviality abstract_cpu_x87:
     (case c of CpuX87 p => ALOOKUP p.partial (nearest,a,b) | _ => NONE) ∧
   (abstract_cpu c).fbld_invalid w =
     (case c of CpuX87 p => ALOOKUP p.invalid_bcd w | _ => NONE) ∧
-  (abstract_cpu c).x87_save_pointers format pending prior =
-    (case c of CpuX87 p => ALOOKUP p.save_pointers (format,pending,prior) | _ => NONE) ∧
-  (abstract_cpu c).x87_save_selectors format pending prior =
-    (case c of CpuX87 p => ALOOKUP p.save_selectors (format,pending,prior) | _ => NONE) ∧
+  (abstract_cpu c).x87_save_pointers format pending prior context =
+    (case c of CpuX87 p => ALOOKUP p.save_pointers (format,pending,prior,context) | _ => NONE) ∧
+  (abstract_cpu c).x87_save_selectors format pending prior context =
+    (case c of CpuX87 p => ALOOKUP p.save_selectors (format,pending,prior,context) | _ => NONE) ∧
   (abstract_cpu c).mxcsr_mask =
     (case c of CpuX87 p => p.save_mxcsr_mask | _ => NONE)
 Proof
@@ -136,7 +138,7 @@ End
 Definition abstract_x87_def:
   abstract_x87 (x:word80 spt x87_state) : (word3 -> word80) x87_state =
     <| st := lookup_word 0w x.st; top := x.top; fcw := x.fcw; fsw := x.fsw;
-       tags := x.tags; fip := x.fip; fdp := x.fdp; fop := x.fop |>
+       tags := x.tags; fip := x.fip; fdp := x.fdp; fop := x.fop; save_context := x.save_context |>
 End
 
 Definition abstract_state_def:
@@ -560,7 +562,8 @@ Triviality abstract_x87_ops:
   (abstract_x87 x with top := t) = abstract_x87 (x with top := t) ∧
   (abstract_x87 x with fcw := c) = abstract_x87 (x with fcw := c) ∧
   (abstract_x87 x with fsw := w) = abstract_x87 (x with fsw := w) ∧
-  (abstract_x87 x with tags := tags) = abstract_x87 (x with tags := tags)
+  (abstract_x87 x with tags := tags) = abstract_x87 (x with tags := tags) ∧
+  (abstract_x87 x with save_context := context) = abstract_x87 (x with save_context := context)
 Proof
   simp[abstract_x87_def, x87_pending_def, x87_status_word_def, x87_empty_def,
        x87_read_phys_def, x87_write_phys_def, x87_cc_def, x87_stack_status_def,
@@ -705,6 +708,7 @@ Triviality abstract_x87_images:
   (abstract_x87 x).fip = x.fip ∧
   (abstract_x87 x).fdp = x.fdp ∧
   (abstract_x87 x).fop = x.fop ∧
+  (abstract_x87 x).save_context = x.save_context ∧
   (abstract_x87 x).st = lookup_word 0w x.st ∧
   x87_init (lookup_word 0w x.st) = abstract_x87 (x87_init x.st) ∧
   (abstract_x87 x with st := lookup_word 0w st) = abstract_x87 (x with st := st) ∧
@@ -798,6 +802,23 @@ Proof
        simp[abstract_result_def, abstract_state_x87, abstract_x87_images, abstract_updates, abstract_mxcsr])
 QED
 
+Triviality abstract_x87_record_last:
+  x87_record_last functional_storage len (abstract_state s) operand (abstract_state t) =
+    abstract_state (x87_record_last finite_storage len s operand t)
+Proof
+  simp[x87_record_last_def, abstract_read_bytes, abstract_reads,
+       abstract_state_x87, abstract_x87_ops, abstract_x87_images, abstract_address_of] >>
+  rpt (BasicProvers.PURE_CASE_TAC >>
+       simp[abstract_state_x87, abstract_x87_ops, abstract_x87_images])
+QED
+
+Triviality abstract_x87_record_result:
+  x87_record_result functional_storage len (abstract_state s) operand (abstract_result result) =
+    abstract_result (x87_record_result finite_storage len s operand result)
+Proof
+  Cases_on `result` >> simp[abstract_result_def, abstract_x87_record_last]
+QED
+
 Triviality abstract_execute:
   execute_with functional_storage cpu u i len (abstract_state s) =
     abstract_result (execute_with finite_storage cpu u i len s)
@@ -808,6 +829,8 @@ Proof
   (* Focus each constructor so holbuild times its tactics separately. *)
   (ALL_TAC >-
    (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
+    SIMP_TAC bool_ss [LET_THM, Q.ISPEC `abstract_result` COND_RAND,
+                      GSYM abstract_x87_record_result] >>
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
          abstract_state_x87, abstract_x87_ops, abstract_x87_control, abstract_x87_push, abstract_x87_arith,
          abstract_load80, abstract_store80, abstract_mmx,
@@ -1127,8 +1150,8 @@ Definition cv_x87_bcd_load_def:
 End
 
 Definition cv_x87_saved_env_def:
-  cv_x87_saved_env c format pending prior cw sw tags =
-    x87_saved_env (abstract_cpu c) format pending prior cw sw tags
+  cv_x87_saved_env c format pending prior context cw sw tags =
+    x87_saved_env (abstract_cpu c) format pending prior context cw sw tags
 End
 
 Definition cv_x87_trans_write_def:
@@ -1232,6 +1255,16 @@ Definition cv_fxrstor_mem_def:
     fxrstor_mem finite_storage wide a len s
 End
 
+Definition cv_x87_record_last_def:
+  cv_x87_record_last len s operand t =
+    x87_record_last finite_storage len s operand t
+End
+
+Definition cv_x87_record_result_def:
+  cv_x87_record_result len s operand result =
+    x87_record_result finite_storage len s operand result
+End
+
 Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
@@ -1303,6 +1336,7 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_x87_restore_env_mem_def,
                cv_fxsave_mem_def,
                cv_fxrstor_mem_def,
+               cv_x87_record_last_def, cv_x87_record_result_def,
                cv_mmx_read_q_def, cv_mmx_write_q_def, cv_mmx_write_def,
                cv_store128_def, cv_read_aligned_xmm_def, cv_read_vec_def, cv_maskmov_def,
                cv_read_operand_def,
@@ -1481,7 +1515,7 @@ val () = translate cv_enter_frames_def;
 Triviality x87_write_phys_constructor:
   x87_write_phys ops r v x =
     x87_state (ops.put_st r v x.st) x.top x.fcw x.fsw
-              (x.tags || (1w << w2n r)) x.fip x.fdp x.fop
+              (x.tags || (1w << w2n r)) x.fip x.fdp x.fop x.save_context
 Proof
   simp[x87_write_phys_def, x87_state_component_equality]
 QED
@@ -1582,7 +1616,7 @@ val () = app (translate_specialised o at_finite_state)
    x87_save_env_mem_def, fxsave_mem_def];
 
 Triviality x87_set_st_constructor:
-  (x with st := st) = x87_state st x.top x.fcw x.fsw x.tags x.fip x.fdp x.fop
+  (x with st := st) = x87_state st x.top x.fcw x.fsw x.tags x.fip x.fdp x.fop x.save_context
 Proof
   simp[x87_state_component_equality]
 QED
@@ -1598,4 +1632,21 @@ val () = translate_specialised
   (SIMP_RULE bool_ss [x87_set_st_constructor] (at_finite_state x87_restore_env_mem_def));
 val () = translate_specialised
   (SIMP_RULE bool_ss [x87_set_st_constructor, fxrstor_state_constructor] (at_finite_state fxrstor_mem_def));
-val () = app translate_specialised [execute_with_def, step_with_def];
+Triviality x87_set_save_context_constructor:
+  (x with save_context := context) =
+    x87_state x.st x.top x.fcw x.fsw x.tags x.fip x.fdp x.fop context
+Proof
+  simp[x87_state_component_equality]
+QED
+
+Triviality x87_set_last_pointers_constructor:
+  (context with <| last_instruction := instr; last_operand := operand |>) =
+    x87_save_context instr operand context.restored_selectors
+Proof
+  simp[x87_save_context_component_equality]
+QED
+
+val () = translate_specialised
+  (SIMP_RULE bool_ss [x87_set_save_context_constructor, x87_set_last_pointers_constructor]
+     x87_record_last_def);
+val () = app translate_specialised [x87_record_result_def, execute_with_def, step_with_def];
