@@ -115,7 +115,26 @@ that raises them. A waiting instruction faults when an unmasked exception
 is pending. Comparisons that write RFLAGS preserve C1 with occupied operands
 and clear it on masked stack underflow. NaNs take priority over denormal
 exceptions in comparisons. `FPREM` and `FPREM1` execute when the exponent
-difference is below 64. Larger differences return `Fault Unsupported`.
+difference is below 64. Larger differences use a CPU-supplied partial
+remainder and set C2. Ordinary transcendental results, their rounding
+direction and result-dependent exception flags use CPU entries. The model
+handles specified special values, the trigonometric range check and x87
+stack changes. FBLD converts valid packed decimal digits exactly and
+uses a CPU result for invalid digits. FBSTP rounds to an 18-digit packed
+decimal integer under FCW.RC.
+
+FLDENV, FNSTENV, FRSTOR and FNSAVE support the 14- and 28-byte
+environment formats. The tag word uses physical register order, and
+registers in the save image begin at logical ST(0). FXSAVE and FXRSTOR
+include XMM0–15 and MXCSR, require 16-byte alignment and preserve the
+upper YMM halves. Restores can load a pending x87 exception. The
+save-image FIP, FDP, FOP and FCS/FDS fields use CPU assumptions over the
+restored pointers and selectors, the last x87 instruction address and
+opcode, and the last x87 memory operand address. FXSAVE also takes its
+saved MXCSR_MASK from the CPU profile. FXSAVE and FXRSTOR check access
+to the full 512-byte operand. FXSAVE writes the first 416 bytes, leaving
+the reserved tail and the software-use bytes unchanged. FXRSTOR uses
+the same reserved-bit check as LDMXCSR.
 
 `x86IsaCv` instantiates storage with sparse trees and translates `step_cv`
 for `cv_eval`. The executable step takes a `finite_cpu` profile and refines
@@ -124,6 +143,8 @@ corresponds to `default_cpu`. `CpuDeFacto` preserves the destination of
 zero-source BSF/BSR and clears the low word on 16-bit BSWAP.
 `CpuApprox` supplies finite lookup tables for RCP and RSQRT.
 `CpuPauseRexB` supplies the PAUSE or exchange choice.
+`CpuX87` supplies finite lookup tables for x87 CPU-dependent results and
+image fields.
 
 The conformance theories check decoded instructions and their lengths
 against `llvm-objdump`, and check execution and fault outcomes against
@@ -180,7 +201,9 @@ x86-64 Linux. It exercises every arithmetic form, precision and rounding
 control, pending exceptions, and masked stack faults. For an unmasked
 arithmetic exception it checks that native FWAIT traps with the
 corresponding flag set, then replays the model's fault at the arithmetic
-instruction.
+instruction. The CPU-dependent x87 and save-image cases replay the
+recorded AMD and Intel profiles. Native runners check their vendor's
+results and the partial-remainder equation.
 
 ## Coverage
 

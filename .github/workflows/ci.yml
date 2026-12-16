@@ -39,7 +39,7 @@ jobs:
             binary64RoundProofTheory binary64Theory binary64FlagsTheory binary64ArithTheory \
             binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory \
             binaryFloatRoundTheory binary80Theory binaryFloatRoundProofTheory \
-            binary16Theory binary16FlagsTheory binary16ConvertTheory \
+            binary16Theory binary16FlagsTheory binary16ConvertTheory x86X87ArithTheory x86X87ImageTheory \
             "${test_scripts[@]/Script.sml/Theory}"
 
       - name: Install LLVM tools for the coverage gate
