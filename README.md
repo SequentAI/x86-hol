@@ -216,9 +216,10 @@ accepts that XED or `llvm-objdump` rejects or reads differently. Words
 that XED and the model read alike but `llvm-objdump` alone rejects, such
 as some valid legacy prefix orders, are listed apart as reference
 disagreements. It fetches and builds XED at a pinned commit on first use.
-CI runs the sweep and requires coverage of all tier-3 forms except
-SYSCALL and the seven LOCK forms using opcode `82`, which must remain
-unreachable in 64-bit mode.
+CI runs the sweep and requires coverage of all tier-4 forms (x87, MMX,
+FXSAVE and FXRSTOR). For tiers 2 through 4, any intentional coverage gap
+must have a reason in `LEFT_OUT`. The seven tier-3 LOCK forms using
+opcode `82` must remain unreachable in 64-bit mode.
 
 ```sh
 python3 tools/x86_coverage.py --json coverage.json
