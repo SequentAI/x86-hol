@@ -838,6 +838,17 @@ Proof
   Cases_on `result` >> simp[abstract_result_def, abstract_x87_record_last]
 QED
 
+Triviality abstract_execute_simd_ext:
+  execute_simd_ext functional_storage cpu ext len (abstract_state s) =
+    abstract_result (execute_simd_ext finite_storage cpu ext len s)
+Proof
+  Cases_on `ext` >>
+  simp[execute_simd_ext_def, abstract_read_sha_xmm, abstract_read_aligned_xmm,
+       abstract_read_vex_vec, abstract_reads] >>
+  rpt (BasicProvers.PURE_CASE_TAC >>
+       simp[abstract_result_def, abstract_updates, write_vex_vec_def])
+QED
+
 Triviality abstract_execute:
   execute_with functional_storage cpu u i len (abstract_state s) =
     abstract_result (execute_with finite_storage cpu u i len s)
@@ -860,7 +871,7 @@ Proof
          abstract_execute_vcvtph2ps, abstract_execute_vcvtps2ph,
          abstract_execute_vfma,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
-         abstract_read_sha_xmm,
+         abstract_execute_simd_ext,
          abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, write_vex_vec_def,
          abstract_maskmov, abstract_write_masked_bytes, abstract_segment_base, abstract_read_gather,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
@@ -1289,6 +1300,10 @@ Definition cv_x87_record_result_def:
     x87_record_result finite_storage len s operand result
 End
 
+Definition cv_execute_simd_ext_def:
+  cv_execute_simd_ext cpu ext len s = execute_simd_ext finite_storage (abstract_cpu cpu) ext len s
+End
+
 Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
@@ -1368,7 +1383,7 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_string_step_def, cv_execute_fp_arithmetic_def, cv_fp_approx_lane_def,
                cv_write_vfp_def, cv_execute_vfp_def, cv_execute_vfp_convert_def,
                cv_execute_vcvtph2ps_def, cv_write_vcvtps2ph_def, cv_execute_vcvtps2ph_def,
-               cv_execute_vfma_def,
+               cv_execute_vfma_def, cv_execute_simd_ext_def,
                cv_fp_approx_result_def, cv_execute_def, step_cv_def];
 
 Triviality finite_storage_apply:
@@ -1638,7 +1653,7 @@ val () = app translate_specialised
   [fp_approx_lane_def, fp_approx_result_def, string_step_def, execute_fp_arithmetic_def,
    write_vfp_def, execute_vfp_def, execute_vfp_convert_def,
    execute_vcvtph2ps_def, write_vcvtps2ph_def, execute_vcvtps2ph_def,
-   execute_vfma_def,
+   execute_vfma_def, execute_simd_ext_def,
    x87_read_phys_def, x87_write_phys_constructor,
    x87_push_def, x87_arith_load_def, x87_arith_write_def,
    x87_push_float_def, x87_store_result_def, x87_extract_result_def, x87_remainder_write_def,

@@ -499,6 +499,9 @@ HOL_KEY_WORDS = {
 
 def hol_key(instruction: str) -> str:
     words = instruction.split()
+    if words[0] == "SimdExt":
+        words = words[1:]
+        words[0] = words[0].removeprefix("(")
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
     count = HOL_KEY_WORDS.get(words[0])

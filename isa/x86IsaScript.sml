@@ -409,6 +409,15 @@ Datatype:
 End
 
 Datatype:
+  simd_ext =
+    Sha sha_op word4 rm word8
+  | Gfni gfni word4 rm word8
+  | VGfni vl gfni word4 word4 rm word8
+  | Vnni vl vnni word4 word4 rm
+  | VAesRound vl aes_round word4 word4 rm
+End
+
+Datatype:
   x86_instr =
     MovImm size rm word64               (* B0+r ib, B8+r iw/id/io, C6 /0 ib, C7 /0 iz *)
   | Mov size rm rm                      (* 88..8B /r; A0..A3 moffs64 *)
@@ -601,11 +610,7 @@ Datatype:
   | VPbinop vl pbinop word4 word4 rm
   | VPbinopImm vl pimm word4 word4 rm word8
   | VPshiftImm vl packed_shift word4 word4 word8
-  | Sha sha_op word4 rm word8
-  | Gfni gfni word4 rm word8
-  | VGfni vl gfni word4 word4 rm word8
-  | Vnni vl vnni word4 word4 rm
-  | VAesRound vl aes_round word4 word4 rm
+  | SimdExt simd_ext
   | VBlendv vl size word4 word4 rm word4
   | VPtest vl word4 rm
   | VMovmsk size word4 word4
@@ -1238,7 +1243,7 @@ Definition decode_sse_def:
              case sha_opcode op of
                SOME sh =>
                  (case decode_modrm bits rest' of
-                    Decoded (d, src) n => Decoded (Sha sh d src 0w) (3 + n)
+                    Decoded (d, src) n => Decoded (SimdExt (Sha sh d src 0w)) (3 + n)
                   | other => unmatched other)
              | NONE =>
                  if op ≤₊ 0x0Bw ∨ 0x1Cw ≤₊ op ∧ op ≤₊ 0x1Ew then
@@ -1253,7 +1258,7 @@ Definition decode_sse_def:
              if op ≠ 0x0Fw ∧ op ≠ 0xCCw then Rejected
              else case modrm_imm bits 1 rest' of
                     Decoded (x, rm, imm) n =>
-                      Decoded (if op = 0xCCw then Sha SHA1RNDS4 x rm (w2w imm)
+                      Decoded (if op = 0xCCw then SimdExt (Sha SHA1RNDS4 x rm (w2w imm))
                                else MmxPackedImm PALIGNR (w2w x) (mmx_operand rm) (w2w imm)) (3 + n)
                   | other => unmatched other)
       else if p = 0x66w ∧ b = 0x38w then
@@ -1269,7 +1274,7 @@ Definition decode_sse_def:
                              else if op = 0x14w then Pblendvb S32 d src
                              else if op = 0x15w then Pblendvb S64 d src
                              else if op = 0x17w then Ptest d src
-                             else if op = 0xCFw then Gfni GF2P8MULB d src 0w
+                             else if op = 0xCFw then SimdExt (Gfni GF2P8MULB d src 0w)
                              else AesRound (THE (aes_opcode op)) d src) (3 + n)
                 | other => unmatched other)
              else if op = 0x2Aw then
@@ -1308,7 +1313,7 @@ Definition decode_sse_def:
                                  SOME iop => PbinopImm iop x rm (w2w imm)
                                | NONE =>
                                    case gfni_affine_opcode op of
-                                     SOME gf => Gfni gf x rm (w2w imm)
+                                     SOME gf => SimdExt (Gfni gf x rm (w2w imm))
                                    | NONE =>
                                        if op <₊ 0x20w then Pextr (THE lane_sz) rm x (w2w imm)
                                        else Pinsr (THE lane_sz) x rm (w2w imm)) (3 + n)
@@ -1735,17 +1740,17 @@ Definition decode_vex_packed_def:
               else if vex.mmap = 2w ∧ p = 0x66w then
                 (if op = 0x17w ∧ v = 0w then vex_rm (VPtest vl) bits rest
                  else if op = 0xCFw ∧ ¬vex.w then
-                   vex_rm (λd src. VGfni vl GF2P8MULB d v src 0w) bits rest
+                   vex_rm (λd src. SimdExt (VGfni vl GF2P8MULB d v src 0w)) bits rest
                  else case (if vex.w then NONE else vnni_opcode op) of
-                        SOME dot => vex_rm (λd src. Vnni vl dot d v src) bits rest
+                        SOME dot => vex_rm (λd src. SimdExt (Vnni vl dot d v src)) bits rest
                       | NONE =>
                           case aes_opcode op of
-                            SOME aes => vex_rm (λd src. VAesRound vl aes d v src) bits rest
+                            SOME aes => vex_rm (λd src. SimdExt (VAesRound vl aes d v src)) bits rest
                           | NONE => Rejected)
               else if vex.mmap = 3w ∧ p = 0x66w then
                 (if vex.w then
                    case gfni_affine_opcode op of
-                     SOME gf => vex_imm (λd src imm8. VGfni vl gf d v src imm8) bits rest
+                     SOME gf => vex_imm (λd src imm8. SimdExt (VGfni vl gf d v src imm8)) bits rest
                    | NONE => Rejected
                  else if op = 0x4Aw ∨ op = 0x4Bw ∨ op = 0x4Cw then
                    vex_imm (λd src imm8.
@@ -5957,6 +5962,45 @@ Proof
   rpt (BasicProvers.PURE_CASE_TAC >> simp[])
 QED
 
+Definition execute_simd_ext_def:
+  execute_simd_ext ops cpu (Sha op d src imm) len s =
+    (case read_sha_xmm ops cpu op s len src of
+       Fault f => Fault f
+     | Next b =>
+         Next (write_xmm ops d (sha_result op (read_xmm ops s d) b (read_xmm ops s 0w) imm) s
+               with rip := s.rip + n2w len)) ∧
+  execute_simd_ext ops cpu (Gfni op d src imm) len s =
+    (case read_aligned_xmm ops s len src of
+       Fault f => Fault f
+     | Next b =>
+         Next (write_xmm ops d (gfni_result op 16 (read_xmm ops s d) b imm) s
+               with rip := s.rip + n2w len)) ∧
+  execute_simd_ext ops cpu (VGfni vl op d v src imm) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (gfni_result op 16 (read_xmm ops s v) lo imm)
+                 (gfni_result op 16 (read_ymmh ops s v) hi imm) s
+               with rip := s.rip + n2w len)) ∧
+  execute_simd_ext ops cpu (Vnni vl op d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (vnni_result op (read_xmm ops s d) (read_xmm ops s v) lo)
+                 (vnni_result op (read_ymmh ops s d) (read_ymmh ops s v) hi) s
+               with rip := s.rip + n2w len)) ∧
+  execute_simd_ext ops cpu (VAesRound vl op d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (aes_round_result op (read_xmm ops s v) lo)
+                 (aes_round_result op (read_ymmh ops s v) hi) s
+               with rip := s.rip + n2w len))
+End
+
 Definition execute_with_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
@@ -7001,42 +7045,7 @@ Definition execute_with_def:
        Next (write_vex_vec ops vl d (pbinop_result 128 op (read_xmm ops s src) (w2w imm))
                                     (pbinop_result 128 op (read_ymmh ops s src) (w2w imm)) s
              with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (Sha op d src imm) len s =
-    (case read_sha_xmm ops cpu op s len src of
-       Fault f => Fault f
-     | Next b =>
-         Next (write_xmm ops d (sha_result op (read_xmm ops s d) b (read_xmm ops s 0w) imm) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (Gfni op d src imm) len s =
-    (case read_aligned_xmm ops s len src of
-       Fault f => Fault f
-     | Next b =>
-         Next (write_xmm ops d (gfni_result op 16 (read_xmm ops s d) b imm) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VGfni vl op d v src imm) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (write_vex_vec ops vl d
-                 (gfni_result op 16 (read_xmm ops s v) lo imm)
-                 (gfni_result op 16 (read_ymmh ops s v) hi imm) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (Vnni vl op d v src) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (write_vex_vec ops vl d
-                 (vnni_result op (read_xmm ops s d) (read_xmm ops s v) lo)
-                 (vnni_result op (read_ymmh ops s d) (read_ymmh ops s v) hi) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VAesRound vl op d v src) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (write_vex_vec ops vl d
-                 (aes_round_result op (read_xmm ops s v) lo)
-                 (aes_round_result op (read_ymmh ops s v) hi) s
-               with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (SimdExt ext) len s = execute_simd_ext ops cpu ext len s ∧
   execute_with ops cpu u (VBlendv vl sz d v src m) len s =
     (case read_vex_vec ops s len (vex_bytes vl) src of
        Fault f => Fault f
@@ -7269,8 +7278,10 @@ Proof
       simp[vfp_approx_layout_def, AllCaseEqs()])
   >~ [`fp_approx_result default_cpu`]
   >- simp[AllCaseEqs()]
-  >~ [`read_sha_xmm ops default_cpu op s len src`]
-  >- (Cases_on `src` >>
+  >~ [`execute_simd_ext ops default_cpu ext`]
+  >- (Cases_on `ext` >> simp[execute_simd_ext_def] >>
+      rename1 `read_sha_xmm ops default_cpu op s len src` >>
+      Cases_on `src` >>
       simp[read_sha_xmm_def, default_cpu_def, AllCaseEqs()] >> metis_tac[])
   >~ [`x87_trans_execute ops default_cpu`]
   >- (simp[x87_record_result_next] >> metis_tac[x87_trans_execute_default_cpu])

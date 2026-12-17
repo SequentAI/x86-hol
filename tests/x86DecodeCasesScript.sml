@@ -13622,28 +13622,28 @@ Definition decode_cases_def:
      Decoded (VPbinopImm V128 AESKEYGENASSIST 0w 0w (RmMem (Mem (SOME 7w) NONE 0w 0x1w)) 0x1bw) 7);
     (* vaesenc register: vaesenc %xmm3,%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xdcw; 0xc3w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESENC 0w 2w (RmReg 3w)) 5);
+     Decoded (SimdExt (VAesRound V128 AESENC 0w 2w (RmReg 3w))) 5);
     (* vaesenc unaligned memory: vaesenc 0x1(%rdi),%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xdcw; 0x47w; 0x01w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESENC 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w))) 6);
+     Decoded (SimdExt (VAesRound V128 AESENC 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w)))) 6);
     (* vaesenclast register: vaesenclast %xmm3,%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xddw; 0xc3w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESENCLAST 0w 2w (RmReg 3w)) 5);
+     Decoded (SimdExt (VAesRound V128 AESENCLAST 0w 2w (RmReg 3w))) 5);
     (* vaesenclast unaligned memory: vaesenclast 0x1(%rdi),%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xddw; 0x47w; 0x01w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESENCLAST 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w))) 6);
+     Decoded (SimdExt (VAesRound V128 AESENCLAST 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w)))) 6);
     (* vaesdec register: vaesdec %xmm3,%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xdew; 0xc3w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESDEC 0w 2w (RmReg 3w)) 5);
+     Decoded (SimdExt (VAesRound V128 AESDEC 0w 2w (RmReg 3w))) 5);
     (* vaesdec unaligned memory: vaesdec 0x1(%rdi),%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xdew; 0x47w; 0x01w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESDEC 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w))) 6);
+     Decoded (SimdExt (VAesRound V128 AESDEC 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w)))) 6);
     (* vaesdeclast register: vaesdeclast %xmm3,%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xdfw; 0xc3w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESDECLAST 0w 2w (RmReg 3w)) 5);
+     Decoded (SimdExt (VAesRound V128 AESDECLAST 0w 2w (RmReg 3w))) 5);
     (* vaesdeclast unaligned memory: vaesdeclast 0x1(%rdi),%xmm2,%xmm0 *)
     ([0xc4w; 0xe2w; 0x69w; 0xdfw; 0x47w; 0x01w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
-     Decoded (VAesRound V128 AESDECLAST 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w))) 6);
+     Decoded (SimdExt (VAesRound V128 AESDECLAST 0w 2w (RmMem (Mem (SOME 7w) NONE 0w 0x1w)))) 6);
     (* vmovdqa xmm rejects an unaligned source: vmovdqa 0x1(%rdi),%xmm0 *)
     ([0xc5w; 0xf9w; 0x6fw; 0x47w; 0x01w; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw; 0xccw],
      Decoded (VVecLoad V128 T 0w (Mem (SOME 7w) NONE 0w 0x1w)) 5);
