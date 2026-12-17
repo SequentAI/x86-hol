@@ -196,7 +196,7 @@ KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble"
          "PshiftImm", "MmxPacked", "MmxPackedImm", "MmxShift", "AesRound", "Sha", "Gfni", "Pcmpd",
          "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan", "Cmpxchg2",
          "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free",
-         "X87Cmov", "X87Sign", "X87LoadConst", "X87Remainder"}
+         "X87Cmov", "X87Sign", "X87LoadConst", "X87Remainder", "X87Trans", "FxSave", "FxRestore"}
 
 # Constructors keyed by a lane size where they have one.
 SIZED = {"Pinsr", "Pextr", "MovdXmm", "Movmsk", "Pblendvb", "VMovdXmm", "VPinsr", "MmxLoad", "MmxStore"}
@@ -206,6 +206,17 @@ HOL_FORMS: dict[str, set[str]] = {
     "X87Extract": {"FXTRACT"}, "X87Examine": {"FXAM"}, "X87Test": {"FTST"},
     "X87Sign T": {"FCHS"}, "X87Sign F": {"FABS"},
     "X87Remainder F": {"FPREM"}, "X87Remainder T": {"FPREM1"},
+    "X87Trans X87Sin": {"FSIN"}, "X87Trans X87Cos": {"FCOS"},
+    "X87Trans X87SinCos": {"FSINCOS"}, "X87Trans X87Tan": {"FPTAN"},
+    "X87Trans X87Atan": {"FPATAN"}, "X87Trans X87Exp2m1": {"F2XM1"},
+    "X87Trans X87Log2": {"FYL2X"}, "X87Trans X87Log2p1": {"FYL2XP1"},
+    "X87LoadBCD": {"FBLD"}, "X87StoreBCD": {"FBSTP"},
+    "X87RestoreEnv F F": {"FLDENV"}, "X87RestoreEnv T F": {"FLDENV"},
+    "X87RestoreEnv F T": {"FRSTOR"}, "X87RestoreEnv T T": {"FRSTOR"},
+    "X87SaveEnv F F": {"FNSTENV"}, "X87SaveEnv T F": {"FNSTENV"},
+    "X87SaveEnv F T": {"FNSAVE"}, "X87SaveEnv T T": {"FNSAVE"},
+    "FxSave F": {"FXSAVE"}, "FxSave T": {"FXSAVE64"},
+    "FxRestore F": {"FXRSTOR"}, "FxRestore T": {"FXRSTOR64"},
     "X87LoadFloat": {"FLD"}, "X87LoadInt": {"FILD"},
     "X87StoreInt X87IntStore": {"FIST"}, "X87StoreInt X87IntPop": {"FISTP"},
     "X87StoreInt X87IntTruncate": {"FISTTP"},
@@ -476,7 +487,8 @@ HOL_KEY_WORDS = {
     for count, names in (
         (2, "X87ArithMem X87ArithInt X87StoreInt CvtPi2Xmm ScalarSD CvtSD2SI CvtSS2SI "
             "CvtPD2DQ ReadSegBase WriteSegBase VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
-        (3, "X87Arith X87CompareMem X87CompareInt X87StoreFloat CvtXmm2Pi VAesRound VGfni Vnni "
+        (3, "X87Arith X87CompareMem X87CompareInt X87StoreFloat X87SaveEnv X87RestoreEnv CvtXmm2Pi "
+            "VAesRound VGfni Vnni "
             "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
             "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
         (4, "X87Compare StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),

@@ -31,7 +31,7 @@
 #define FLAG_MASK 0x8d5UL /* CF PF AF ZF SF OF: the flags a case sets */
 #define OUTCOME_MASK 0xcd5UL /* and DF: the flags an outcome records */
 #define DATA_SIZE 256
-#define X87_DATA_SIZE 512
+#define X87_DATA_SIZE 1024
 #define FRSTOR_SIZE 108
 #define FXSAVE_X87_SIZE 160
 #define STACK_WINDOW 128

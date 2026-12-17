@@ -527,10 +527,35 @@ def mmx_instruction(d: Disassembled) -> str:
     raise ValueError(f"unexpected MMX instruction {m} {ops}")
 
 
-def legacy_instruction(d: Disassembled) -> str:
+X87_TRANS = {
+    "fsin": "Sin", "fcos": "Cos", "fsincos": "SinCos", "fptan": "Tan",
+    "fpatan": "Atan", "f2xm1": "Exp2m1", "fyl2x": "Log2", "fyl2xp1": "Log2p1",
+}
+
+
+def x87_extended_instruction(d: Disassembled) -> str | None:
     m, ops = d.mnemonic, d.operands
     if m == "fsqrt":
         return "X87Sqrt"
+    if m in X87_TRANS:
+        return f"X87Trans X87{X87_TRANS[m]}"
+    if m in ("fbstp", "fbld"):
+        return f"{'X87StoreBCD' if m == 'fbstp' else 'X87LoadBCD'} {memory(ops[0])}"
+    if m in ("fldenv", "fnstenv", "frstor", "fnsave"):
+        short = 0x66 in d.raw[:prefix_length(d.raw)]
+        full = m in ("frstor", "fnsave")
+        action = "Restore" if m in ("fldenv", "frstor") else "Save"
+        return f"X87{action}Env {flag(short)} {flag(full)} {memory(ops[0])}"
+    if m in ("fxsave", "fxsave64", "fxrstor", "fxrstor64"):
+        action = "Save" if m.startswith("fxsave") else "Restore"
+        return f"Fx{action} {flag(m.endswith('64'))} {memory(ops[0])}"
+    return None
+
+
+def legacy_instruction(d: Disassembled) -> str:
+    m, ops = d.mnemonic, d.operands
+    if x87 := x87_extended_instruction(d):
+        return x87
     if (arith := X87_ARITH.get(m[:-1])) and m[-1] in ("s", "l"):
         return f"X87ArithMem F80{arith} {flag(m[-1] == 'l')} {memory(ops[0])}"
     if arith := X87_ARITH.get(m.removesuffix("p")):
