@@ -32,12 +32,11 @@ hint opcodes Diamond Rapids names differently. UNREACHABLE names each
 with its reason, and the report flags any other unreached tier-1 iform
 and any of these the sweep reaches.
 
-Tier-2 and tier-3 forms the model leaves out are named by class in
-LEFT_OUT with the reason. The tool exits non-zero when a tier-2 or tier-3
-iform is neither covered nor left out, or is left out but covered.
+Forms in tiers 2 through 4 that the model leaves out are named by class
+in LEFT_OUT with the reason. The tool exits non-zero when an iform in
+these tiers is neither covered nor left out, or is left out but covered.
 Tier 3 also requires the seven 64-bit-invalid LOCK forms in UNREACHABLE
 to remain unreached. Tier C requires coverage of every form in its sets.
-The report tracks tier-4 coverage as it grows.
 
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
@@ -93,8 +92,6 @@ TIER3_ISA_SETS = {"AVX", "AVX2", "AVX2GATHER", "FMA", "F16C", "AVXAES", "RDWRFSG
 TIER4_ISA_SETS = {"X87", "FCMOV", "FCOMI", "SSE3X87", "PENTIUMMMX", "SSSE3MMX",
                   "SSE2MMX", "FXSAVE", "FXSAVE64"}
 STATELESS_ISA_SETS = {"SHA", "VAES", "VPCLMULQDQ", "GFNI", "AVX_GFNI", "AVX_VNNI"}
-ISA_SET_TIERS = {isa_set: tier for tier, sets in (("4", TIER4_ISA_SETS), ("C", STATELESS_ISA_SETS))
-                 for isa_set in sets}
 
 # Classes placed by name, before the ISA set is consulted; CRC32 is tier 1 in
 # its SSE4.2 forms only (TIER1_FORMS).
@@ -117,7 +114,7 @@ EXCLUDED = {
     "cache hint": "PREFETCHW PREFETCH_EXCLUSIVE PREFETCH_RESERVED",
 }
 EXCLUDED_CLASSES = {c: why for why, names in EXCLUDED.items() for c in names.split()}
-# Classes of tiers 2 and 3 the model leaves out, with the reason.
+# Classes of tiers 2 through 4 the model leaves out, with the reason.
 LEFT_OUT = {
     "system call": "SYSCALL",
 }
@@ -131,9 +128,11 @@ SEGMENT_IFORMS = {"MOV_GPRv_SEG", "MOV_MEMw_SEG", "MOV_SEG_GPR16", "MOV_SEG_MEMw
 
 def tier_of(iform: str, iclass: str, isa_set: str) -> tuple[str, str]:
     """The tier of an iform, and why it is outside tier 1 if a tier-1 set has
-    it, or why the model leaves it out if it is in tier 2 or 3."""
-    if isa_set in ISA_SET_TIERS:
-        return ISA_SET_TIERS[isa_set], ""
+    it, or why the model leaves it out if it is in tiers 2 through 4."""
+    if isa_set in STATELESS_ISA_SETS:
+        return "C", ""
+    if isa_set in TIER4_ISA_SETS:
+        return "4", LEFT_OUT_CLASSES.get(iclass, "")
     if (iclass, isa_set) in TIER1_FORMS:
         return "1", ""
     if iclass in CLASS_TIERS:
@@ -902,7 +901,7 @@ def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
     for name in sorted(UNREACHABLE.keys() - TIER3_UNREACHABLE.keys() - unreached):
         print(f"  {name}: expected unreached, but reached")
 
-    failures = {"2": 0, "3": 0}
+    failures = {"2": 0, "3": 0, "4": 0}
     for tier in failures:
         forms = [r for r in report if r.tier == tier]
         left_out = Counter(r.excluded for r in forms if r.excluded)
