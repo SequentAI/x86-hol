@@ -23,7 +23,7 @@ jobs:
 
       - uses: ./.github/actions/setup-holbuild
         with:
-          holbuild-ref: v0.15.76
+          holbuild-ref: v0.15.79
 
       - name: Build and check HOL theories
         run: |
