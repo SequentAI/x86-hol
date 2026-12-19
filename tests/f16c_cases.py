@@ -1,6 +1,6 @@
 """Inputs for native F16C conformance tests."""
 
-from cases import AvxFeature, AvxState, DATA_BASE, ExecCase, MXCSR_RESET, OF, RDI, RSP, STACK_TOP, vex
+from cases import CpuFeature, AvxState, DATA_BASE, ExecCase, MXCSR_RESET, OF, RDI, RSP, STACK_TOP, vex
 from fp_cases import packed
 
 
@@ -14,7 +14,7 @@ def f16c_cases() -> list[ExecCase]:
         xmm = [packed(64, 0xBAD, 0xBAD), 0, 0, source & ((1 << 128) - 1), *([0] * 12)]
         avx = AvxState((0xBAD, 0, 0, source >> 128, *([0] * 12)))
         cases.append(ExecCase(name, code, regs, OF, data=data, xmm=xmm, mxcsr=mxcsr,
-                              avx=avx, avx_features=AvxFeature.F16C, expected_fault=fault,
+                              avx=avx, required_features=CpuFeature.F16C, expected_fault=fault,
                               expected_xmm=None if expected is None else (0, expected)))
 
     def widen(wide: bool = False, *, memory: bool = False) -> bytes:

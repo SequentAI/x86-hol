@@ -16,10 +16,10 @@ stack state after x87 and MMX instructions. These suites use the native backend.
 import argparse
 import re
 import struct
-import subprocess
-import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 
 from avx_cases import avx_cases, gather_cases
@@ -28,16 +28,14 @@ from cases import (
     CODE_BASE,
     DATA_BASE,
     DATA_SIZE,
-    ENTRY,
     M32,
-    MXCSR_RESET,
     OUTCOME_MASK,
     RDI,
     RSP,
     STACK_BASE,
     STACK_TOP,
     STACK_WINDOW,
-    AvxFeature,
+    CpuFeature,
     AvxState,
     ExecCase,
     X87State,
@@ -48,29 +46,26 @@ from fma_cases import fma_cases
 from fp_cases import fp_cases
 from generated import check_generated
 from mmx_cases import mmx_cases
+from native_exec import (
+    PAGE,
+    NativeCapture,
+    NativeCpu,
+    NativeSetup,
+    Outcome,
+    Skipped,
+    native_case_payload,
+    native_setup,
+    pages,
+    parse_native_outcome,
+    run_native,
+)
+from stateless_cases import is_sha_alignment_probe, stateless_cases
 from x87_cases import x87_cases
 from x87_slice5 import Slice5Case, recorded_cases
 
-PAGE = 4096
-TIMEOUT = 60  # seconds for all native cases; each takes microseconds
-PROT_BITS = {"r": 1, "w": 2, "x": 4}  # PROT_READ, PROT_WRITE, PROT_EXEC
 FAULTS = {"fetch": "Fetch", "load": "Load", "store": "Store", "divide": "Divide",
           "alignment": "Alignment", "unsupported": "Unsupported", "simd": "Unsupported",
           "x87": "Unsupported"}
-
-
-@dataclass
-class Outcome:
-    fault: str | None  # a key of FAULTS
-    data: bytes  # the DATA_SIZE bytes at DATA_BASE
-    stack: bytes  # the STACK_WINDOW bytes at the top of the stack page
-    rip: int = 0
-    regs: tuple[int, ...] = ()
-    xmm: tuple[int, ...] = ()
-    flags: int = 0
-    mxcsr: int = MXCSR_RESET
-    avx: AvxState | None = None
-    x87: X87State | None = None
 
 
 # The VEX 0F38 forms whose SDM result the unicorn backend records, by
@@ -108,86 +103,6 @@ class BmiFix:
         return src >> start & ((1 << length) - 1), False
 
 
-def prot(permissions: str) -> int:
-    return sum(PROT_BITS[c] for c in permissions)
-
-
-def pages(case: ExecCase) -> tuple[bytes, bytes, bytes]:
-    code = bytearray(b"\xcc" * PAGE)
-    start = ENTRY - CODE_BASE
-    code[start:start + len(case.code)] = case.code
-    data = bytearray(PAGE)
-    data[:len(case.data)] = case.data
-    stack = bytearray(PAGE)
-    stack[STACK_TOP - STACK_BASE:STACK_TOP - STACK_BASE + 8] = case.ret_addr.to_bytes(8, "little")
-    return bytes(code), bytes(data), bytes(stack)
-
-
-def frstor_image(x87: X87State) -> bytes:
-    tags = sum(3 << (2 * r) for r in range(8) if not x87.tags & (1 << r))
-    regs = b"".join(x87.st[(x87.top + i) % 8].to_bytes(10, "little") for i in range(8))
-    return struct.pack("<7I", x87.fcw, x87.fsw, tags, 0, 0, 0, 0) + regs
-
-
-def fxsave_x87(image: bytes) -> X87State:
-    fcw, fsw, tags = struct.unpack_from("<HHB", image)
-    top = (fsw >> 11) & 7
-    registers = tuple(int.from_bytes(image[offset:offset + 10], "little")
-                      for offset in range(32, 160, 16))
-    return X87State(tuple(registers[(r - top) % 8] for r in range(8)), fcw, fsw, tags)
-
-
-def run_native(cases: list[ExecCase], cc: str) -> list[Outcome]:
-    harness = Path(__file__).resolve().parent / "native_harness.c"
-    with tempfile.TemporaryDirectory(prefix="x86-native-") as temporary:
-        binary = Path(temporary) / "native_harness"
-        subprocess.run([cc, "-O1", "-fstack-protector-strong", "-o", str(binary), str(harness)], check=True)
-        payload = bytearray()
-        default_x87 = frstor_image(X87State())
-        for case in cases:
-            code, data, stack = pages(case)
-            payload += code + data + stack
-            payload += struct.pack("<16Q", *case.regs)
-            payload += struct.pack("<QQII", case.flags, case.entry, prot(case.data_prot),
-                                   prot(case.stack_prot))
-            payload += b"".join(x.to_bytes(16, "little") for x in case.xmm)
-            features = case.avx_features | AvxFeature.AVX if case.avx else 0
-            avx = case.avx or AvxState()
-            payload += struct.pack("<II", case.mxcsr, features)
-            payload += b"".join(x.to_bytes(16, "little") for x in avx.ymmh)
-            payload += struct.pack("<QQ", avx.fs_base, avx.gs_base)
-            payload += frstor_image(case.x87) if case.x87 else default_x87
-            payload += struct.pack("<I", case.x87 is not None)
-        try:
-            output = subprocess.run([str(binary)], input=bytes(payload), stdout=subprocess.PIPE,
-                                    check=True, timeout=TIMEOUT).stdout.decode()
-        except subprocess.TimeoutExpired as error:
-            stalled = cases[(error.stdout or b"").decode().count("\n")]
-            raise SystemExit(f"{stalled.name}: no int3 or fault within {TIMEOUT} s") from None
-    outcomes = []
-    for line in output.splitlines():
-        result, separator, suffix = line.partition(" x87-state ")
-        x87 = None
-        fault_rip = 0
-        if separator:
-            rip_text, image = suffix.split()
-            x87 = fxsave_x87(bytes.fromhex(image))
-            fault_rip = int(rip_text, 16)
-        words = result.split()
-        data, stack = bytes.fromhex(words[-2]), bytes.fromhex(words[-1])
-        mxcsr = int(words[-3], 16)
-        if words[0] == "fault":
-            outcomes.append(Outcome(words[1], data, stack, rip=fault_rip, mxcsr=mxcsr, x87=x87))
-        else:
-            values = [int(w, 16) for w in words[1:-3]]
-            avx = AvxState(tuple(values[34:50]), values[50], values[51]) if len(values) > 34 else None
-            outcomes.append(Outcome(None, data, stack, values[0], tuple(values[1:17]),
-                                    tuple(values[18:34]), values[17], mxcsr, avx, x87))
-    if len(outcomes) != len(cases):
-        raise SystemExit(f"harness reported {len(outcomes)} outcomes for {len(cases)} cases")
-    return outcomes
-
-
 @dataclass(frozen=True)
 class MaskedPageProbe:
     case: ExecCase
@@ -217,10 +132,10 @@ def masked_page_probes() -> list[MaskedPageProbe]:
     state = AvxState((1,) + (0,) * 15)
     probes = []
     for name, load, store, vex, bits, features in (
-        ("vmaskmovps", 0x2c, 0x2e, 0x71, 32, AvxFeature.AVX),
-        ("vmaskmovpd", 0x2d, 0x2f, 0x71, 64, AvxFeature.AVX),
-        ("vpmaskmovd", 0x8c, 0x8e, 0x71, 32, AvxFeature.AVX2),
-        ("vpmaskmovq", 0x8c, 0x8e, 0xf1, 64, AvxFeature.AVX2),
+        ("vmaskmovps", 0x2c, 0x2e, 0x71, 32, CpuFeature.AVX),
+        ("vmaskmovpd", 0x2d, 0x2f, 0x71, 64, CpuFeature.AVX),
+        ("vpmaskmovd", 0x8c, 0x8e, 0x71, 32, CpuFeature.AVX2),
+        ("vpmaskmovq", 0x8c, 0x8e, 0xf1, 64, CpuFeature.AVX2),
     ):
         lane_mask = (1 << bits) - 1
         for enabled in (False, True):
@@ -232,7 +147,7 @@ def masked_page_probes() -> list[MaskedPageProbe]:
                                 bytes((0xc4, 0xe2, vex, opcode, 0x04, 0x24)), regs, 0,
                                 ret_addr=initial, xmm=[source, mask] + [0] * 14,
                                 expected_xmm=(0, initial & lane_mask) if access == "load" else None,
-                                avx=state, avx_features=features)
+                                avx=state, required_features=features)
                 expected = initial if access == "load" else (
                     (initial & ~lane_mask) | (source & lane_mask))
                 probes.append(MaskedPageProbe(case, access, enabled, expected))
@@ -251,9 +166,10 @@ def masked_page_probes() -> list[MaskedPageProbe]:
 
 def capture_native(cases: list[ExecCase], cc: str, *, avx: bool) -> list[Outcome]:
     if not avx:
-        return run_native(cases, cc)
+        return run_native(cases, cc).require_outcomes(cases)
     probes = masked_page_probes()
-    captured = run_native(cases + [probe.case for probe in probes], cc)
+    all_cases = cases + [probe.case for probe in probes]
+    captured = run_native(all_cases, cc).require_outcomes(all_cases)
     for probe, outcome in zip(probes, captured[len(cases):], strict=True):
         probe.check(outcome)
     return captured[:len(cases)]
@@ -796,6 +712,119 @@ def check_scalar_fma_length_bit(cases: list[ExecCase], outcomes: list[Outcome], 
     print(f"{len(variants)} scalar FMA outcomes match with either VEX.L bit")
 
 
+def stateless_requirements(case: ExecCase) -> CpuFeature:
+    setup = native_setup(case)
+    return (case.required_features
+            | (CpuFeature.AVX if setup & NativeSetup.YMM else CpuFeature(0))
+            | (CpuFeature.FSGSBASE if setup & NativeSetup.SEGMENTS else CpuFeature(0)))
+
+
+def stateless_binding(cpu: NativeCpu, case: ExecCase, line: str) -> str:
+    # The packed code page alone cannot distinguish trailing INT3 bytes from fill.
+    fields = struct.pack("<IIII", len(case.code), OUTCOME_MASK & ~case.undefined,
+                         len(case.data), case.stack_watch)
+    digest = sha256(("\n".join(cpu.record) + "\n").encode())
+    digest.update(native_case_payload(case))
+    digest.update(fields)
+    digest.update(line.encode())
+    return digest.hexdigest()
+
+
+def stateless_outcomes(cases: list[ExecCase], run: NativeCapture) -> list[Outcome | Skipped]:
+    outcomes = [parse_native_outcome(line) for line in run.lines]
+    for case, outcome in zip(cases, outcomes, strict=True):
+        missing = stateless_requirements(case) & ~run.cpu.available
+        if isinstance(outcome, Skipped):
+            if not missing or outcome.missing != missing:
+                raise SystemExit(f"{case.name}: unexpected feature skip {outcome.missing.name}")
+        elif missing:
+            raise SystemExit(f"{case.name}: expected a feature skip for {missing.name}")
+    return outcomes
+
+
+def report_stateless(cases: list[ExecCase], outcomes: list[Outcome | Skipped], *, label: str) -> None:
+    totals = Counter(case.required_features for case in cases)
+    skips = Counter(case.required_features for case, outcome in zip(cases, outcomes, strict=True)
+                    if isinstance(outcome, Skipped))
+    for feature, total in totals.items():
+        print(f"{feature.name}: {total - skips[feature]} {label}, {skips[feature]} feature skips")
+
+
+def capture_stateless(directory: Path, cases: list[ExecCase], cc: str) -> None:
+    run = run_native(cases, cc)
+    bound = [f"{stateless_binding(run.cpu, case, line)} {line}"
+             for case, line in zip(cases, run.lines, strict=True)]
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "stateless.txt").write_text("\n".join((*run.cpu.record, *bound)) + "\n")
+    outcomes = stateless_outcomes(cases, run)
+    for case, outcome in zip(cases, outcomes, strict=True):
+        if isinstance(outcome, Outcome):
+            if outcome.fault is None and outcome.rip != case.entry + len(case.code):
+                raise SystemExit(f"{case.name}: stopped at {outcome.rip:#x} before the instruction completed")
+            if not (is_sha_alignment_probe(case) and outcome.fault is None):
+                check_outcomes([case], [outcome], "native", check_all_faults=True)
+    report_stateless(cases, outcomes, label="recorded native outcomes")
+
+
+def read_stateless_capture(path: Path, cases: list[ExecCase]) -> list[Outcome | Skipped]:
+    lines = path.read_text().splitlines()
+    header_size = len(NativeCpu.PREFIXES)
+    cpu = NativeCpu.parse(lines[:header_size])
+    outputs = []
+    for case, entry in zip(cases, lines[header_size:], strict=True):
+        binding, line = entry.split(" ", maxsplit=1)
+        if binding != stateless_binding(cpu, case, line):
+            raise SystemExit(f"{path.name}: {case.name}: observation binding differs")
+        outputs.append(line)
+    return stateless_outcomes(cases, NativeCapture(cpu, tuple(outputs)))
+
+
+def stateless_render(case: ExecCase, outcome: Outcome) -> list[str]:
+    return render_avx_fp(case, outcome) if case.avx else render_fp(case, outcome)
+
+
+def load_stateless(directory: Path, cases: list[ExecCase]) -> list[Outcome]:
+    captures = {path: read_stateless_capture(path, cases) for path in sorted(directory.glob("*.txt"))}
+    outcomes = []
+    for index, case in enumerate(cases):
+        valid = [(path, items[index]) for path, items in captures.items()
+                 if not isinstance(items[index], Skipped)]
+        if not valid:
+            raise SystemExit(f"{case.name}: no native observation in {directory}")
+        first, result = valid[0]
+        expected = stateless_render(case, result)
+        for other, candidate in valid[1:]:
+            if stateless_render(case, candidate) != expected:
+                raise SystemExit(f"{case.name}: native captures {first.name} and {other.name} disagree")
+        outcomes.append(result)
+    check_outcomes(cases, outcomes, "recorded", check_all_faults=True)
+    return outcomes
+
+
+def check_stateless_live(cases: list[ExecCase], recorded: list[Outcome], cc: str) -> None:
+    outcomes = stateless_outcomes(cases, run_native(cases, cc))
+    for case, outcome, expected in zip(cases, outcomes, recorded, strict=True):
+        if not isinstance(outcome, Skipped) and stateless_render(case, outcome) != stateless_render(case, expected):
+            raise SystemExit(f"{case.name}: live native outcome differs from the committed observation")
+    report_stateless(cases, outcomes, label="live matches")
+
+
+def sync_stateless(directory: Path, cases: list[ExecCase], *, check: bool, live: bool, cc: str) -> None:
+    outcomes = load_stateless(directory / "stateless-observations", cases)
+    if live:
+        check_stateless_live(cases, outcomes, cc)
+    families = [
+        _Family("StatelessLegacy", "stateless_legacy_case", "fp_case",
+                "stateless_legacy_agrees", [case for case in cases if case.avx is None], render_fp),
+        _Family("StatelessVex", "stateless_vex_case", "avx_fp_case",
+                "stateless_vex_agrees", [case for case in cases if case.avx is not None], render_avx_fp),
+    ]
+    for has_ymm, family in zip((False, True), families, strict=True):
+        bodies = [family.render(case, outcome) for case, outcome in zip(cases, outcomes, strict=True)
+                  if (case.avx is not None) == has_ymm]
+        family.sync(directory, family.sources(bodies), "recorded native hardware", check=check)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=["native", "unicorn"], default="native")
@@ -807,9 +836,35 @@ def main() -> None:
     suites.add_argument("--f16c", action="store_true", help="generate native F16C cases")
     suites.add_argument("--fma", action="store_true", help="generate native FMA cases")
     suites.add_argument("--x87", action="store_true", help="generate native x87 and MMX cases")
+    suites.add_argument("--stateless", action="store_true", help="check CPUID-gated stateless SIMD cases")
+    oracle = parser.add_mutually_exclusive_group()
+    oracle.add_argument("--record-native", type=Path, metavar="DIR",
+                        help="capture native stateless outcomes to DIR")
+    oracle.add_argument("--recorded", action="store_true",
+                        help="generate or check stateless cases using committed outcomes without native execution")
     parser.add_argument("--check", action="store_true",
                         help="fail if a committed case or replay theory differs")
     args = parser.parse_args()
+    directory = Path(__file__).resolve().parent
+    if args.stateless or args.recorded or args.record_native:
+        process_stateless(args, parser, directory)
+        return
+    process_standard(args, parser, directory)
+
+
+def process_stateless(args: argparse.Namespace, parser: argparse.ArgumentParser, directory: Path) -> None:
+    if not args.stateless:
+        parser.error("--recorded and --record-native require --stateless")
+    if args.backend != "native" or (args.record_native and args.check):
+        parser.error("--stateless uses native hardware or --recorded, and --record-native does not check files")
+    cases = stateless_cases()
+    if args.record_native:
+        capture_stateless(args.record_native, cases, args.cc)
+    else:
+        sync_stateless(directory, cases, check=args.check, live=not args.recorded, cc=args.cc)
+
+
+def process_standard(args: argparse.Namespace, parser: argparse.ArgumentParser, directory: Path) -> None:
     if (args.fp or args.avx or args.avx_fp or args.f16c or args.fma or args.x87) and args.backend != "native":
         parser.error("--fp, --avx, --avx-fp, --f16c, --fma and --x87 require the native backend")
     directory = Path(__file__).resolve().parent

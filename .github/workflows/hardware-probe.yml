@@ -25,3 +25,14 @@ jobs:
 
       - name: Record execution of opcode 90 with F3 and REX.B
         run: python3 tests/pause_rex_probe.py
+
+      - name: Capture stateless SIMD observations
+        run: python3 tests/generate_exec.py --stateless --record-native stateless-observations
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: stateless-observations
+          path: stateless-observations
+          if-no-files-found: error
+          retention-days: 7
