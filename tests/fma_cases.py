@@ -1,7 +1,7 @@
 """Inputs for native FMA3 conformance tests."""
 
 from avx_fp_cases import packed
-from cases import AvxFeature, AvxState, CF, DATA_BASE, ExecCase, MXCSR_RESET, OF, RDI, RSP, STACK_TOP, vex
+from cases import CpuFeature, AvxState, CF, DATA_BASE, ExecCase, MXCSR_RESET, OF, RDI, RSP, STACK_TOP, vex
 
 
 __all__ = ["fma_cases"]
@@ -22,7 +22,7 @@ def _case(name: str, opcode: int, bits: int, operands: tuple[int, int, int], *,
     dst_high = dst >> 128 if width == 256 else 0xBAD
     avx = AvxState((dst_high, vvvv >> 128, rm >> 128) + (0,) * 13)
     return ExecCase(name, code, regs, CF | OF, data=data, xmm=xmm, mxcsr=mxcsr,
-                    avx=avx, avx_features=AvxFeature.FMA, expected_fault=fault)
+                    avx=avx, required_features=CpuFeature.FMA, expected_fault=fault)
 
 
 def fma_cases() -> list[ExecCase]:

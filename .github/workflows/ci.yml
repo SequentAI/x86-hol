@@ -35,7 +35,7 @@ jobs:
           test_scripts=(tests/*Script.sml)
           test_scripts=("${test_scripts[@]##*/}")
           "${measure[@]}" holbuild "${options[@]}" check \
-            x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86FpTheory \
+            x86HolTheory x86IsaTheory x86IsaCvTheory x86AesTheory x86ShaTheory x86FpTheory \
             binary64RoundProofTheory binary64Theory binary64FlagsTheory binary64ArithTheory \
             binaryFloatGridTheory binary32Theory binary32FlagsTheory binary32ArithTheory \
             binaryFloatRoundTheory binary80Theory binaryFloatRoundProofTheory \
@@ -92,3 +92,6 @@ jobs:
 
       - name: Check x87 and MMX execution and shared register state
         run: python3 tests/generate_exec.py --x87 --check
+
+      - name: Check stateless SIMD observations and native execution
+        run: python3 tests/generate_exec.py --stateless --check

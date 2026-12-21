@@ -16,7 +16,7 @@ from cases import (
     SF,
     STACK_TOP,
     ZF,
-    AvxFeature,
+    CpuFeature,
     AvxState,
     ExecCase,
     lanes32,
@@ -52,7 +52,7 @@ def avx_cases() -> list[ExecCase]:
     store_lo = xmm[2].to_bytes(16, "little")
     store_hi = ymmh[2].to_bytes(16, "little")
 
-    def case(name: str, code: str, *, features: AvxFeature = AvxFeature(0),
+    def case(name: str, code: str, *, features: CpuFeature = CpuFeature(0),
              page_tail: int = 0, invalid: bool = False, string_lengths: bool = False) -> ExecCase:
         regs = [0] * 16
         regs[RSP] = STACK_TOP
@@ -60,9 +60,9 @@ def avx_cases() -> list[ExecCase]:
         if string_lengths:
             regs[RAX], regs[RDX] = 0x100000002, 0x10000000C
         return ExecCase(name, bytes.fromhex(code), regs, CF | ZF | OF, xmm=xmm,
-                        data=data, avx=state, avx_features=features, single=not invalid)
+                        data=data, avx=state, required_features=features, single=not invalid)
 
-    avx2, aes, pclmul = AvxFeature.AVX2, AvxFeature.AES, AvxFeature.PCLMUL
+    avx2, aes, pclmul = CpuFeature.AVX2, CpuFeature.AES, CpuFeature.PCLMUL
     fs_offset = replace(state, fs_base=8)
     fs_read = replace(state, fs_base=0x1234FEDCBA98)
     return [
@@ -192,11 +192,11 @@ def avx_cases() -> list[ExecCase]:
 def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
     regs = [0] * 16
     regs[RSP], regs[RDI] = STACK_TOP, DATA_BASE
-    avx2 = AvxFeature.AVX2
+    avx2 = CpuFeature.AVX2
 
-    def case(name: str, code: str, *, features: AvxFeature = avx2) -> ExecCase:
+    def case(name: str, code: str, *, features: CpuFeature = avx2) -> ExecCase:
         return ExecCase(name, bytes.fromhex(code), regs, CF | ZF | OF | PF | AF | SF,
-                        data=data, xmm=xmm, avx=state, avx_features=features)
+                        data=data, xmm=xmm, avx=state, required_features=features)
 
     indices = [xmm[0], lanes32([7, 4, 0, 2]), *xmm[2:]]
     indices_hi = replace(state, ymmh=(state.ymmh[0], lanes32([2, 1, 6, 3]), *state.ymmh[2:]))
@@ -212,7 +212,7 @@ def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
     test_pd = [xmm[0], 1 << 31, 1 << 63, *xmm[3:]]
     mask = [xmm[0], (1 << 31) | (1 << 127), *xmm[2:]]
     mask_hi = replace(state, ymmh=(state.ymmh[0], (1 << 63) | (1 << 95), *state.ymmh[2:]))
-    avx = AvxFeature.AVX
+    avx = CpuFeature.AVX
     return [
         case("vperm2f128 selects a high half and zeros the low half", "c4e37506c218", features=avx),
         case("vperm2i128 crosses the source halves and zeros the high half", "c4e37546c293"),
@@ -297,7 +297,7 @@ def gather_cases() -> list[ExecCase]:
                 code = bytes([0xC4, 0x02, vex, op, 0x54, 0xA5, 0xFD])
                 cases.append(ExecCase(f"{name} VEX.{128 << l} with a partial mask and signed indices",
                                       code, regs, CF | ZF | OF, data=data, xmm=lo,
-                                      avx=replace(state, ymmh=hi), avx_features=AvxFeature.AVX2))
+                                      avx=replace(state, ymmh=hi), required_features=CpuFeature.AVX2))
 
     gather = cases[0]
     assert gather.avx is not None

@@ -417,7 +417,7 @@ def vex_instruction(d: Disassembled) -> str:
     if m == "ptest":
         return f"VPtest {vl} {vector_reg(ops[1])}w {vector_source(ops[0])}"
     if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
-        return f"VAesRound {m.upper()} {vector_reg(ops[2])}w {vector_reg(ops[1])}w {vector_source(ops[0])}"
+        return f"SimdExt (VAesRound {vl} {m.upper()} {vector_reg(ops[2])}w {vector_reg(ops[1])}w {vector_source(ops[0])})"
     if m in PIMMS:
         vvvv = vector_reg(ops[2]) if len(ops) == 4 else 0
         return (f"VPbinopImm {vl} {PIMMS[m]} {vector_reg(ops[-1])}w {vvvv}w "

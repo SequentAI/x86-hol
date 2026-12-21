@@ -1,5 +1,5 @@
 /* Intel XED probe for x86_coverage.py; decodes in 64-bit mode for a
-   Sapphire Rapids chip.
+   Diamond Rapids chip.
 
      xed_probe iforms   print "IFORM ICLASS ISA_SET" for every iform
      xed_probe decode   for each line of hex bytes, print "LEN IFORM", or
@@ -30,7 +30,7 @@ static unsigned parse_hex(const char **text, unsigned char *out) {
 static xed_error_enum_t decode(xed_decoded_inst_t *d, const unsigned char *bytes, unsigned n) {
   xed_decoded_inst_zero(d);
   xed_decoded_inst_set_mode(d, XED_MACHINE_MODE_LONG_64, XED_ADDRESS_WIDTH_64b);
-  xed_decoded_inst_set_input_chip(d, XED_CHIP_SAPPHIRE_RAPIDS);
+  xed_decoded_inst_set_input_chip(d, XED_CHIP_DIAMOND_RAPIDS);
   return xed_decode(d, bytes, n);
 }
 

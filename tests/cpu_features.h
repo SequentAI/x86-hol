@@ -9,6 +9,8 @@
 struct cpu_features {
   unsigned leaf1_ecx;
   unsigned leaf7_ebx;
+  unsigned leaf7_ecx;
+  unsigned leaf7_1_eax;
   uint64_t xcr0;
   unsigned long fsgsbase;
 };
@@ -49,7 +51,7 @@ static inline struct cpu_features report_cpu_features(FILE *out) {
           c7 >> 11 & 1, c7 >> 12 & 1, c7 >> 14 & 1, d7 >> 2 & 1, d7 >> 3 & 1,
           d7 >> 8 & 1, d7 >> 23 & 1, a71 >> 5 & 1, (xcr0 & 0xe6) == 0xe6);
   fprintf(out, "CPU x87 fdp_excptn_only %u zero_fcs_fds %u\n", b7 >> 6 & 1, b7 >> 13 & 1);
-  return (struct cpu_features){c, b7, xcr0, fsgsbase};
+  return (struct cpu_features){c, b7, c7, a71, xcr0, fsgsbase};
 }
 
 #endif

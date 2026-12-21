@@ -33,11 +33,24 @@ Proof
   CONV_TAC cv_eval
 QED
 
-Theorem vex_aes_and_pclmul_xmm_only:
-  execute_with ops cpu u (VPbinop V256 AESIMC d v src) len s = Fault Unsupported ∧
-  execute_with ops cpu u (VPbinopImm V256 PCLMULQDQ d v src imm) len s = Fault Unsupported
+Theorem vex_aesimc_xmm_only:
+  execute_with ops cpu u (VPbinop V256 AESIMC d v src) len s = Fault Unsupported
 Proof
-  simp[execute_with_def, vex_pbinop_xmm_def, vex_pimm_xmm_def]
+  simp[execute_with_def, vex_pbinop_xmm_def]
+QED
+
+Theorem vex_pclmul_ymm_lanes:
+  execute_with ops cpu u (VPbinopImm V256 PCLMULQDQ d v src imm) len s =
+    case read_vex_vec ops s len 32 src of
+      Fault f => Fault f
+    | Next (lo, hi) =>
+        Next (write_vex_vec ops V256 d
+                (pimm_result 128 PCLMULQDQ (read_xmm ops s v) lo imm)
+                (pimm_result 128 PCLMULQDQ (read_ymmh ops s v) hi imm) s
+              with rip := s.rip + n2w len)
+Proof
+  Cases_on `src` >>
+  simp[execute_with_def, vex_pimm_xmm_def, vex_imm_src_def, vex_high_imm_def]
 QED
 
 Theorem lea_ignores_segment:

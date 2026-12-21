@@ -4,7 +4,7 @@
 from dataclasses import replace
 
 from cases import RAX, RSP, STACK_TOP, ExecCase
-from generate_exec import run_native
+from native_exec import run_native
 
 R8 = 8
 
@@ -19,7 +19,8 @@ def main() -> None:
     cases = [ExecCase(code, bytes.fromhex(code), regs, flags=0) for code in encodings]
     print(f"Input: RAX={regs[RAX]:016x} R8={regs[R8]:016x}")
     effects = {}
-    for case, outcome in zip(cases, run_native(cases, "cc")):
+    outcomes = run_native(cases, "cc").require_outcomes(cases)
+    for case, outcome in zip(cases, outcomes, strict=True):
         if outcome.fault is not None:
             raise SystemExit(f"{case.name}: {outcome.fault}")
         if outcome.rip != case.entry + len(case.code):

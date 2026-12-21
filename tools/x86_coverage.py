@@ -7,7 +7,7 @@ the 64-bit encoding space: each opcode of the one-byte, 0F, 0F 38 and
 256 values of the next byte (ModRM for most opcodes) and seeded random
 bytes; and the VEX opcode space under a sample of VEX prefixes, bare and
 after a few legacy prefix and REX byte orders. XED
-decodes the words for a Sapphire Rapids chip, so hint encodings that
+decodes the words for a Diamond Rapids chip, so hint encodings that
 chip defines (CLDEMOTE, RDSSP) are those instructions and not NOPs.
 
 Each iform is put in a tier by its XED ISA set and instruction class:
@@ -17,24 +17,26 @@ Each iform is put in a tier by its XED ISA set and instruction class:
   2    128-bit SSE to SSE4.2, AES and PCLMULQDQ
   3    256-bit AVX, AVX2 and FMA; LOCK forms, fences, FS/GS base, SYSCALL
   4    x87, MMX, FXSAVE and FXRSTOR
+  C    SHA, VEX.256 VAES and VPCLMULQDQ, GFNI and AVX-VNNI
   out  system and I/O, AVX-512, and everything newer
 
 Words with an FS or GS segment prefix or a LOCK prefix on a non-`*_LOCK`
 iform are reported in rows of their own and do not count towards their
 iform. So are VEX words after a REX, 66, F2 or F3 byte, which the SDM
 makes #UD (XED reads some of them, such as 40 2E C4 ..., as the VEX
-instruction).
+instruction). Diamond Rapids also decodes APX REX2 prefixes. Those words
+get their own row because APX gives legacy iforms additional encodings.
 
-Tier-1 iforms the sweep can't reach are XED's forms for other modes (32-bit
-operand or 16-bit address size, opcodes 64-bit mode reassigns or makes
-invalid); UNREACHABLE names each with its reason, and the report flags any
-other unreached tier-1 iform and any of these the sweep reaches.
+Tier-1 iforms the sweep can't reach are XED's forms for other modes or
+hint opcodes Diamond Rapids names differently. UNREACHABLE names each
+with its reason, and the report flags any other unreached tier-1 iform
+and any of these the sweep reaches.
 
 Forms in tiers 2 through 4 that the model leaves out are named by class
 in LEFT_OUT with the reason. The tool exits non-zero when an iform in
 these tiers is neither covered nor left out, or is left out but covered.
 Tier 3 also requires the seven 64-bit-invalid LOCK forms in UNREACHABLE
-to remain unreached.
+to remain unreached. Tier C requires coverage of every form in its sets.
 
 Up to --samples words per tier-1 iform (an eighth of that per other iform
 and per prefix row), drawn from distinct prefix, REX and ModRM.mod
@@ -89,6 +91,7 @@ TIER2_ISA_SETS = {"SSE", "SSE2", "SSE3", "SSSE3", "SSE4", "SSE42", "AES", "PCLMU
 TIER3_ISA_SETS = {"AVX", "AVX2", "AVX2GATHER", "FMA", "F16C", "AVXAES", "RDWRFSGS"}
 TIER4_ISA_SETS = {"X87", "FCMOV", "FCOMI", "SSE3X87", "PENTIUMMMX", "SSSE3MMX",
                   "SSE2MMX", "FXSAVE", "FXSAVE64"}
+STATELESS_ISA_SETS = {"SHA", "VAES", "VPCLMULQDQ", "GFNI", "AVX_GFNI", "AVX_VNNI"}
 
 # Classes placed by name, before the ISA set is consulted; CRC32 is tier 1 in
 # its SSE4.2 forms only (TIER1_FORMS).
@@ -126,6 +129,8 @@ SEGMENT_IFORMS = {"MOV_GPRv_SEG", "MOV_MEMw_SEG", "MOV_SEG_GPR16", "MOV_SEG_MEMw
 def tier_of(iform: str, iclass: str, isa_set: str) -> tuple[str, str]:
     """The tier of an iform, and why it is outside tier 1 if a tier-1 set has
     it, or why the model leaves it out if it is in tiers 2 through 4."""
+    if isa_set in STATELESS_ISA_SETS:
+        return "C", ""
     if isa_set in TIER4_ISA_SETS:
         return "4", LEFT_OUT_CLASSES.get(iclass, "")
     if (iclass, isa_set) in TIER1_FORMS:
@@ -187,7 +192,7 @@ LOOPS = ["LOOP", "LOOPE", "LOOPNE", "JRCXZ"]
 STRING_OPS = ["MOVS", "CMPS", "STOS", "LODS", "SCAS"]
 KEYED = {"Binop", "BinopImm", "Shift", "Rotate", "MulWide", "Div", "ShiftDouble", "Adx",
          "BitCount", "ShiftX", "Bls", "Pdep", "Jcc", "Cmov", "Setcc", "Pbinop", "PbinopImm",
-         "PshiftImm", "MmxPacked", "MmxPackedImm", "MmxShift", "AesRound", "VAesRound", "Pcmpd",
+         "PshiftImm", "MmxPacked", "MmxPackedImm", "MmxShift", "AesRound", "Sha", "Gfni", "Pcmpd",
          "Pshufw", "Pshift", "Pshiftdq", "Movx", "Bt", "BtImm", "BitScan", "Cmpxchg2",
          "FlagOp", "Loop", "VGather", "X87StoreStack", "X87Control", "X87Free",
          "X87Cmov", "X87Sign", "X87LoadConst", "X87Remainder", "X87Trans", "FxSave", "FxRestore"}
@@ -258,7 +263,7 @@ HOL_FORMS: dict[str, set[str]] = {
     "BitScan T": {"BSR"}, "Xlat": {"XLAT"},
     "PauseRexB": {"PAUSE"},
     "Nop": {"NOP", "PAUSE", "ENDBR64", "ENDBR32", "PREFETCHNTA", "PREFETCHT0", "PREFETCHT1",
-            "PREFETCHT2", "LFENCE", "MFENCE", "SFENCE"},
+            "PREFETCHT2", "PREFETCHRST2", "PREFETCHIT0", "PREFETCHIT1", "LFENCE", "MFENCE", "SFENCE"},
     "VecLoad": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "LDDQU", "MOVNTDQA"},
     "VecStore": {"MOVUPS", "MOVUPD", "MOVAPS", "MOVAPD", "MOVDQU", "MOVDQA", "MOVNTPS", "MOVNTPD",
                  "MOVNTDQ"},
@@ -411,7 +416,18 @@ for _sz in ("S8", "S32", "S64"):
     HOL_FORMS[f"VMovmsk {_sz}"] = vex_classes(HOL_FORMS[f"Movmsk {_sz}"])
     HOL_FORMS[f"Movmsk {_sz}"] |= HOL_FORMS[f"VMovmsk {_sz}"]
 for _op in ("AESENC", "AESENCLAST", "AESDEC", "AESDECLAST"):
-    HOL_FORMS[f"VAesRound {_op}"] = {f"V{_op}"}
+    for _vl in ("V128", "V256"):
+        HOL_FORMS[f"VAesRound {_vl} {_op}"] = {f"V{_op}"}
+for _op in ("SHA1NEXTE", "SHA1MSG1", "SHA1MSG2", "SHA1RNDS4", "SHA256MSG1",
+            "SHA256MSG2", "SHA256RNDS2"):
+    HOL_FORMS[f"Sha {_op}"] = {_op}
+for _op in ("GF2P8MULB", "GF2P8AFFINEQB", "GF2P8AFFINEINVQB"):
+    HOL_FORMS[f"Gfni {_op}"] = {_op}
+    for _vl in ("V128", "V256"):
+        HOL_FORMS[f"VGfni {_vl} {_op}"] = {f"V{_op}"}
+for _op in ("VPDPBUSD", "VPDPBUSDS", "VPDPWSSD", "VPDPWSSDS"):
+    for _vl in ("V128", "V256"):
+        HOL_FORMS[f"Vnni {_vl} {_op}"] = {_op}
 for _widths, _fp in (("DD", "DPS"), ("DQ", "DPD"), ("QD", "QPS"), ("QQ", "QPD")):
     for _length in (128, 256):
         HOL_FORMS[f"VGather Gather{_widths}{_length}"] = {f"VGATHER{_fp}", f"VPGATHER{_widths}"}
@@ -471,6 +487,7 @@ HOL_KEY_WORDS = {
         (2, "X87ArithMem X87ArithInt X87StoreInt CvtPi2Xmm ScalarSD CvtSD2SI CvtSS2SI "
             "CvtPD2DQ ReadSegBase WriteSegBase VFpCmp VFpRound VFpDot VFpConvertScalar VCvtSI2Fp VMovmsk"),
         (3, "X87Arith X87CompareMem X87CompareInt X87StoreFloat X87SaveEnv X87RestoreEnv CvtXmm2Pi "
+            "VAesRound VGfni Vnni "
             "VPbinop VPbinopImm VPshiftImm VBlendv VPcmpstr VPermil VPermilImm "
             "VBroadcast VShiftVar VTest VMaskLoad VMaskStore VFpArith VFpMinMax VFpApprox VFpConvert"),
         (4, "X87Compare StringOp VFpHorizontal VCvtFp2SI VFmaScalar"),
@@ -482,6 +499,9 @@ HOL_KEY_WORDS = {
 
 def hol_key(instruction: str) -> str:
     words = instruction.split()
+    if words[0] == "SimdExt":
+        words = words[1:]
+        words[0] = words[0].removeprefix("(")
     if words[0] == "Loop" and words[1] in ("T", "F"):  # the address size, then the kind
         return " ".join(words[:3])
     count = HOL_KEY_WORDS.get(words[0])
@@ -520,7 +540,7 @@ PREFIX_SETS += [[0x67], [0x66, 0x67], [0xF3, 0x67], [0x48, 0x66], [0x44, 0xF2], 
                 [0x48, 0x67], [0xF0], [0x64], [0x65]]
 REXES = [None, *range(0x40, 0x50)]
 # A word's row: the prefixes that keep it from counting towards its iform.
-ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment"}
+ROWS = {0xF0: "LOCK", 0x64: "FS/GS segment", 0x65: "FS/GS segment", 0xD5: "REX2 (APX)"}
 BEFORE_VEX = "REX, 66, F2 or F3 before VEX"
 # Prefix orders swept before VEX words: segment and 67 prefixes are allowed
 # there, REX, 66, F2, F3 and LOCK make the word #UD.
@@ -815,7 +835,7 @@ TIER3_UNREACHABLE = {
     for digit, op in enumerate(("ADD", "OR", "ADC", "SBB", "AND", "SUB", "XOR"))
 }
 
-# The tier-1 and tier-3 iforms XED defines only outside 64-bit mode, and why.
+# Tier-1 and tier-3 iforms absent from the 64-bit Diamond Rapids sweep.
 UNREACHABLE = {
     **TIER3_UNREACHABLE,
     **{f"{op}_{form}_IMMb_82r{digit}": "82 is invalid in 64-bit mode"
@@ -830,6 +850,9 @@ UNREACHABLE = {
     "POPFD": "32-bit operand size, which 64-bit mode lacks for POPF",
     "MOVSX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
     "MOVZX_GPRv_MEMw": "form outside 64-bit mode (GPR16/32/64 forms there)",
+    "NOP_MEMv_0F18r4": "Diamond Rapids reports PREFETCHRST2",
+    "NOP_MEMv_0F18r6": "Diamond Rapids reports PREFETCHIT1",
+    "NOP_MEMv_0F18r7": "Diamond Rapids reports PREFETCHIT0",
 }
 
 
@@ -852,6 +875,20 @@ class IformReport:
         if self.state == "covered":
             return ""
         return f"{self.state}, {self.decoded}/{self.in_scope}, NOT EXPECTED"
+
+
+def print_stateless_gate(report: list[IformReport]) -> int:
+    forms = [form for form in report if form.tier == "C"]
+    totals = Counter(form.isa_set for form in forms)
+    covered = Counter(form.isa_set for form in forms if form.state == "covered")
+    for name in sorted(STATELESS_ISA_SETS):
+        print(f"{name}: {covered[name]}/{totals[name]} iforms")
+    failures = len(STATELESS_ISA_SETS - totals.keys())
+    for form in forms:
+        if reason := form.coverage_gap():
+            print(f"  {form.iform}: {reason}")
+            failures += 1
+    return failures
 
 
 def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
@@ -885,6 +922,7 @@ def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
             if r.iform not in allowed_unreached and (reason := r.coverage_gap()):
                 print(f"  {r.iform}: {reason}")
                 failures[tier] += 1
+    failures["C"] = print_stateless_gate(report)
     return failures
 
 
@@ -981,7 +1019,7 @@ def main() -> None:
     print(f"{xed}: {reached} of {len(iforms)} iforms reached, "
           f"{len(words)} words decoded by HOL4 and llvm-objdump")
     tiers = {tier: Counter(r.state for r in report if r.tier == tier)
-             for tier in ("1", "2", "3", "4", "out")}
+             for tier in ("1", "2", "3", "4", "C", "out")}
     print(f"{'tier':6} {'iforms':>7}" + "".join(f" {s:>9}" for s in STATES))
     for tier, t in tiers.items():
         print(f"{tier:6} {sum(t.values()):7}" + "".join(f" {t[s]:9}" for s in STATES))
