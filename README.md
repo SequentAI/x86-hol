@@ -223,6 +223,30 @@ Use `--stateless --recorded --check` to check the generated HOL sources
 without running on x86-64 Linux. To capture observations for the sets a
 runner supports, use `--stateless --record-native DIR`.
 
+### Rattle reference replay
+
+CI also compares the committed execution observations with the executable
+[Rattle x86 model](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/x86-model)
+at revision `3237c1496bb7566637d2bacf51c67d8c984d4e56`. The HOL replay
+theories check the same observations. Both the measured-chip and manual
+profiles run with fixed responses to unspecified choices and the tests'
+defined-field masks.
+
+With Elan installed, check out the pinned Rattle dependency and run from
+the x86-hol root:
+
+```sh
+git clone https://github.com/anthropics/rattle.git ../rattle
+git -C ../rattle checkout --detach 3237c1496bb7566637d2bacf51c67d8c984d4e56
+(cd ../rattle/x86-model/x86-user/lean && lake build X86User)
+python3 tests/rattle_replay.py ../rattle/x86-model/x86-user/lean
+```
+
+The replay checks the 16 documented differences at unmasked SIMD and x87
+exception boundaries against their exact recorded fields. A changed or
+missing expected difference or any unexpected difference fails the check.
+The CI job caches the pinned Lean library builds.
+
 ## Coverage
 
 `tools/x86_coverage.py` measures the decoder against [Intel XED](https://github.com/intelxed/xed),

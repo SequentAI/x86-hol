@@ -1,10 +1,12 @@
 """Native-only AVX cases. Every register starts with distinct lower and upper halves."""
 from dataclasses import replace
+from random import Random
 
 from cases import (
     AF,
     CF,
     DATA_BASE,
+    MASK64,
     OF,
     PF,
     RAX,
@@ -186,7 +188,29 @@ def avx_cases() -> list[ExecCase]:
         replace(case("DS before FS on MOV", "3e648a07"), avx=fs_offset, expected_reg=(RAX, 8)),
         replace(case("66-prefixed RDFSBASE writes EAX", "66f30faec090"),
                 avx=fs_read, single=False, expected_reg=(RAX, 0xFEDCBA98)),
-    ] + segment_cases() + lane_cases(xmm, state, data)
+    ] + segment_cases() + lane_cases(xmm, state, data) + _arithmetic_cases()
+
+
+def _arithmetic_cases() -> list[ExecCase]:
+    rng = Random(25522)
+    edges = (0, 1, (1 << 63) - 1, 1 << 63, MASK64)
+    cases = []
+    for index in range(32):
+        regs = [rng.getrandbits(64) for _ in range(16)]
+        regs[RSP] = STACK_TOP
+        if index < len(edges):
+            regs[RAX] = edges[index]
+        xmm = [rng.getrandbits(128) for _ in range(16)]
+        state = AvxState(tuple(rng.getrandbits(128) for _ in range(16)))
+        data = bytes(rng.getrandbits(8) for _ in range(64))
+        flags = rng.getrandbits(12) & (CF | PF | AF | ZF | SF | OF)
+        cases.append(ExecCase(
+            f"addq register arithmetic with full vector state {index}",
+            bytes.fromhex("4801d8"), regs, flags, data=data,
+            ret_addr=0x100200, stack_watch=8, xmm=xmm, avx=state,
+            expected_reg=(RAX, (regs[RAX] + regs[RBX]) & MASK64),
+        ))
+    return cases
 
 
 def lane_cases(xmm: list[int], state: AvxState, data: bytes) -> list[ExecCase]:
