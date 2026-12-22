@@ -24,7 +24,7 @@ jobs:
 
       - uses: ./.github/actions/setup-holbuild
         with:
-          holbuild-ref: v0.15.94
+          holbuild-ref: v0.15.96
 
       - name: Configure HOL cache
         id: cache-key
