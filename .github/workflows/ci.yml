@@ -20,10 +20,33 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-polyml
+        id: polyml
 
       - uses: ./.github/actions/setup-holbuild
         with:
           holbuild-ref: v0.15.92
+
+      - name: Configure HOL cache
+        id: cache-key
+        env:
+          POLYML_REV: ${{ steps.polyml.outputs.polyml-rev }}
+        run: |
+          echo "HOLBUILD_CACHE=$HOME/.cache/holbuild" >> "$GITHUB_ENV"
+          echo "prefix=holbuild-results-v1-${{ runner.os }}-${{ runner.arch }}-${ImageOS:-ubuntu24}-$POLYML_REV" >> "$GITHUB_OUTPUT"
+
+      # holbuild validates the individual theory and toolchain cache keys.
+      - name: Restore HOL cache
+        id: cache-hol
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/holbuild/actions
+            ~/.cache/holbuild/blobs
+            ~/.cache/holbuild/analysis
+            ~/.cache/holbuild/hol-toolchains
+          key: ${{ steps.cache-key.outputs.prefix }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.cache-key.outputs.prefix }}-
 
       - name: Build and check HOL theories
         run: |
@@ -41,6 +64,24 @@ jobs:
             binaryFloatRoundTheory binary80Theory binaryFloatRoundProofTheory \
             binary16Theory binary16FlagsTheory binary16ConvertTheory x86X87ArithTheory x86X87ImageTheory \
             "${test_scripts[@]/Script.sml/Theory}"
+
+      - name: Prune HOL cache
+        id: prune-cache
+        if: steps.cache-hol.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || steps.cache-hol.outputs.cache-matched-key == '')
+        continue-on-error: true
+        run: holbuild gc --cache-only --retention-days 1
+
+      - name: Save HOL cache
+        if: steps.prune-cache.outcome == 'success'
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cache/holbuild/actions
+            ~/.cache/holbuild/blobs
+            ~/.cache/holbuild/analysis
+            ~/.cache/holbuild/hol-toolchains
+          key: ${{ steps.cache-hol.outputs.cache-primary-key }}
 
       - name: Install LLVM tools for the coverage gate
         run: |
