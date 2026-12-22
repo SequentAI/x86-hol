@@ -136,3 +136,66 @@ jobs:
 
       - name: Check stateless SIMD observations and native execution
         run: python3 tests/generate_exec.py --stateless --check
+
+  rattle-replay:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    env:
+      RATTLE_REV: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+      LEAN_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v6
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_REV }}
+          path: .rattle-reference
+          sparse-checkout: x86-model
+          persist-credentials: false
+
+      - name: Install pinned Lean toolchain
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location \
+            https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz \
+            --output elan.tar.gz
+          echo "42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63  elan.tar.gz" | sha256sum --check
+          tar -xzf elan.tar.gz
+          ./elan-init -y --default-toolchain none --no-modify-path
+          "$HOME/.elan/bin/elan" toolchain install "$(cat "$GITHUB_WORKSPACE/.rattle-reference/x86-model/lean-toolchain")"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Configure Rattle cache
+        id: rattle-cache-key
+        run: |
+          toolchain=$(sha256sum .rattle-reference/x86-model/lean-toolchain | cut -d ' ' -f 1)
+          echo "key=rattle-lean-v1-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-ubuntu24}-$RATTLE_REV-$toolchain" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Rattle Lean build
+        id: cache-rattle
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            .rattle-reference/x86-model/x86/lean/.lake/build
+            .rattle-reference/x86-model/x86-user/lean/.lake/build
+          key: ${{ steps.rattle-cache-key.outputs.key }}
+
+      - name: Build the reference model
+        working-directory: .rattle-reference/x86-model/x86-user/lean
+        run: lake build X86User
+
+      - name: Save Rattle Lean build
+        if: steps.cache-rattle.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .rattle-reference/x86-model/x86/lean/.lake/build
+            .rattle-reference/x86-model/x86-user/lean/.lake/build
+          key: ${{ steps.rattle-cache-key.outputs.key }}
+
+      - name: Replay committed cases against Rattle
+        run: python3 tests/rattle_replay.py .rattle-reference/x86-model/x86-user/lean
