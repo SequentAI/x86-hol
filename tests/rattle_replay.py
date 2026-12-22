@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-from rattle_convert import Case, cases
+from rattle_convert import Case, cases, replay_ids
 
 # The HOL fault type collapses these invalid encodings to Unsupported.
 DECODE_REJECTIONS = {
@@ -210,10 +210,14 @@ def compare(case: Case, actual: Actual) -> list[Difference]:
     return diffs
 
 
-def validate_corpus(fixtures: list[Case]) -> None:
+def validate_corpus(fixtures: list[Case], required: set[str]) -> None:
     labels = {case.id: case.label for case in fixtures}
     if len(labels) != len(fixtures):
         raise ValueError("duplicate fixture identifier")
+    missing = required - labels.keys()
+    extra = labels.keys() - required
+    if missing or extra:
+        raise ValueError(f"fixture membership differs from HOL replay: missing {sorted(missing)}, extra {sorted(extra)}")
     expected = DECODE_REJECTIONS | {
         case_id: known.label for case_id, known in EXPECTED_DIFFERENCES.items()
     }
@@ -228,9 +232,13 @@ def check_observation(case: Case, actual: Actual, profile: str) -> str:
     diffs = compare(case, actual)
     known = EXPECTED_DIFFERENCES.get(case.id)
     if known is not None:
-        if actual.status == known.status and tuple(diffs) == known.fields:
+        changed = {diff.field for diff in set(diffs) ^ set(known.fields)}
+        if actual.status != known.status:
+            changed.add("status")
+        if not changed:
             return "Expected FP difference"
-        raise ValueError(f"{case.id} ({profile}): expected FP difference changed ({known.reason})")
+        fields = ", ".join(sorted(changed))
+        raise ValueError(f"{case.id} ({profile}): expected FP difference changed in {fields} ({known.reason})")
     if diffs:
         fields = ", ".join(diff.field for diff in diffs)
         raise ValueError(f"{case.id} ({profile}): unexpected difference in {fields}")
@@ -243,8 +251,9 @@ class Request:
     manual: bool
 
 
-def replay(rattle: Path, fixtures: list[Case]) -> None:
-    validate_corpus(fixtures)
+def replay(rattle: Path, tests: Path) -> None:
+    fixtures = list(cases(tests))
+    validate_corpus(fixtures, replay_ids(tests))
     counts: Counter[tuple[str, str]] = Counter()
     lean = Path(__file__).with_name("rattle") / "Replay.lean"
     with subprocess.Popen(
@@ -278,7 +287,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rattle", type=Path, help="Rattle x86-model/x86-user/lean package")
     args = parser.parse_args()
-    replay(args.rattle, list(cases(Path(__file__).resolve().parent)))
+    replay(args.rattle, Path(__file__).resolve().parent)
 
 
 if __name__ == "__main__":

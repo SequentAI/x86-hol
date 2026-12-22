@@ -17,6 +17,9 @@ DEFINITION = re.compile(
     re.DOTALL,
 )
 WORD = re.compile(r"(0x[\da-fA-F]+|[0-9]+)w")
+REPLAY_RANGE = re.compile(
+    r'x86CaseReplayLib\.check\s+\(DB\.fetch "\w+"\)\s+"(\w+)"\s+(\d+)\s+(\d+)'
+)
 
 
 def number(term: str) -> int:
@@ -263,3 +266,13 @@ def cases(tests: Path) -> Iterator[Case]:
                     raise ValueError(f"unparsed case definition in {path}")
                 for definition in definitions:
                     yield case_from_definition(family, slice_name, *definition.groups(), profiles)
+
+
+def replay_ids(tests: Path) -> set[str]:
+    """The fixture identifiers required by the HOL replay theories."""
+    return {
+        f"{stem}_{index}"
+        for path in tests.glob("x86*Test*Script.sml")
+        for stem, first, count in REPLAY_RANGE.findall(path.read_text())
+        for index in range(int(first), int(first) + int(count))
+    }
