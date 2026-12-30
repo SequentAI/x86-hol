@@ -559,12 +559,12 @@ def x87_extended_instruction(d: Disassembled) -> str | None:
     return None
 
 
-def legacy_x87_instruction(d: Disassembled) -> str | None:
+def legacy_instruction(d: Disassembled) -> str:
     m, ops = d.mnemonic, d.operands
     if x87 := x87_extended_instruction(d):
-        return x87
+        return f"X87Instr ({x87})"
     if (arith := X87_ARITH.get(m[:-1])) and m[-1] in ("s", "l"):
-        return f"X87ArithMem F80{arith} {flag(m[-1] == 'l')} {memory(ops[0])}"
+        return f"X87Instr (X87ArithMem F80{arith} {flag(m[-1] == 'l')} {memory(ops[0])})"
     if arith := X87_ARITH.get(m.removesuffix("p")):
         src, dst = ops
         if dst == "%st":
@@ -574,116 +574,102 @@ def legacy_x87_instruction(d: Disassembled) -> str | None:
             form = "X87ToStackPop" if m.endswith("p") else "X87ToStack"
             operand = dst
             arith = X87_ATT_REVERSE.get(arith, arith)
-        return f"X87Arith F80{arith} {form} {operand.removeprefix('%st(').removesuffix(')')}w"
+        return f"X87Instr (X87Arith F80{arith} {form} {operand.removeprefix('%st(').removesuffix(')')}w)"
     if m in X87_MEMORY:
-        return f"{X87_MEMORY[m]} {memory(ops[0])}"
+        return f"X87Instr ({X87_MEMORY[m]} {memory(ops[0])})"
     if m in X87_STACK:
         operand = ops[0].removeprefix("%st(").removesuffix(")") if ops else "1"
-        return f"{X87_STACK[m]} {operand}w"
+        return f"X87Instr ({X87_STACK[m]} {operand}w)"
     if m in X87_CONTROL:
-        return f"X87Control {X87_CONTROL[m]}"
+        return f"X87Instr (X87Control {X87_CONTROL[m]})"
     if m == "fnstsw":
-        return f"X87StoreSW {rm(ops[0])}"
+        return f"X87Instr (X87StoreSW {rm(ops[0])})"
     if m == "emms":
-        return "Emms"
+        return "X87Instr (Emms)"
     if m in ("cvtpi2ps", "cvtpi2pd") or any(o.startswith("%mm") for o in ops):
-        return mmx_instruction(d)
-    return None
-
-
-def legacy_sse_instruction(d: Disassembled) -> str | None:
-    m, ops = d.mnemonic, d.operands
-    if m in VECTOR_MOVES and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
-        return f"VecMov {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
-    if m in VECTOR_MOVES and ops[1].startswith("%xmm"):
-        return f"VecLoad {flag(m in ALIGNED_MOVES)} {vector_reg(ops[1])}w {memory(ops[0])}"
-    if m in VECTOR_MOVES:
-        return f"VecStore {flag(m in ALIGNED_MOVES)} {memory(ops[1])} {vector_reg(ops[0])}w"
-    if m in ("movss", "movsd") and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
-        return f"Pbinop {m.upper()} {vector_reg(ops[1])}w (RmReg {vector_reg(ops[0])}w)"
-    if m in ("movss", "movsd") and ops[1].startswith("%xmm"):
-        return f"MovdXmm {'S32' if m == 'movss' else 'S64'} {vector_reg(ops[1])}w (RmMem {memory(ops[0])})"
-    if m in ("movss", "movsd"):
-        return f"Pextr {'S32' if m == 'movss' else 'S64'} (RmMem {memory(ops[1])}) {vector_reg(ops[0])}w 0x0w"
-    if m in ("movlps", "movlpd", "movhps", "movhpd"):
-        lane = 1 if m[3] == "h" else 0
-        if ops[1].startswith("%xmm"):
-            return f"Pinsr S64 {vector_reg(ops[1])}w (RmMem {memory(ops[0])}) 0x{lane}w"
-        return f"Pextr S64 (RmMem {memory(ops[1])}) {vector_reg(ops[0])}w 0x{lane}w"
-    if m in ("movd", "movq") and any(o.startswith("%xmm") for o in ops):
-        size = "S32" if m == "movd" else "S64"
-        n = prefix_length(d.raw)
-        f3_load = 0xF3 in d.raw[:n] and d.raw[n + 1] == 0x7E  # F3 0F 7E: MOVQ xmm, xmm/m64
-        if ops[0].startswith("%xmm") and ops[1].startswith("%xmm") or f3_load:
-            return f"Pbinop MOVQ {vector_reg(ops[1])}w {vector_source(ops[0])}"
-        if ops[1].startswith("%xmm"):
-            return f"MovdXmm {size} {vector_reg(ops[1])}w {rm(ops[0])}"
-        return f"Pextr {size} {rm(ops[1])} {vector_reg(ops[0])}w 0x0w"
-    if m in BLENDV:
-        if ops[0] != "%xmm0":
-            raise ValueError(f"unexpected {m} mask {ops[0]}")
-        return f"Pblendvb {BLENDV[m]} {vector_reg(ops[2])}w {vector_source(ops[1])}"
-    if m.rstrip("q") in ("pcmpestri", "pcmpestrm", "pcmpistri", "pcmpistrm"):
-        lsz = "NONE" if "pcmpi" in m else "(SOME S64)" if m.endswith("q") else "(SOME S32)"
-        index = "T" if m.rstrip("q").endswith("i") else "F"
-        return f"Pcmpstr {lsz} {index} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
-    if m in ("ldmxcsr", "stmxcsr"):
-        return f"{m.capitalize()} {memory(ops[0])}"
-    if m[:-1] in ("comis", "ucomis") and m[-1] in ("s", "d"):
-        return f"Comis {flag(m.endswith('d'))} {flag(m.startswith('c'))} {vector_reg(ops[1])}w {vector_source(ops[0])}"
-    fp_arithmetic = sse_arithmetic_instruction(m, ops)
-    if fp_arithmetic is not None:
-        return fp_arithmetic
-    if m[-2:] in FP_FORMATS:
-        fmt = m[-2:].upper()
-        if m[:-2] in ("min", "max"):
-            return f"FpBinary {fmt} Fp{m[:-2].capitalize()} {vector_reg(ops[1])}w {vector_source(ops[0])}"
-        if m.startswith("cmp"):
-            if len(ops) == 3:
-                imm, src, dst = number(ops[0]), ops[1], ops[2]
-            else:
-                imm, src, dst = CMP_PREDICATES.index(m[3:-2]), ops[0], ops[1]
-            return f"FpBinary {fmt} (FpCmp 0x{imm:x}w) {vector_reg(dst)}w {vector_source(src)}"
-    if m == "extractps":
-        return f"Pextr S32 {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
-    if m in PBINOPS and len(ops) == 2 and ops[0].startswith("$"):
-        return f"PshiftImm {PBINOPS[m]} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
-    if m in PBINOPS:
-        return f"Pbinop {PBINOPS[m]} {vector_reg(ops[1])}w {vector_source(ops[0])}"
-    if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
-        return f"AesRound {m.upper()} {vector_reg(ops[1])}w {vector_source(ops[0])}"
-    if m == "ptest":
-        return f"Ptest {vector_reg(ops[1])}w {vector_source(ops[0])}"
-    if m in PIMMS:
-        return f"PbinopImm {PIMMS[m]} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
-    if m[:-1] in ("pinsr", "pextr") and m[-1] in LANE_SIZES:
-        size = LANE_SIZES[m[-1]]
-        if m.startswith("pinsr"):
-            return f"Pinsr {size} {vector_reg(ops[2])}w {rm(ops[1])} 0x{number(ops[0]):x}w"
-        return f"Pextr {size} {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
-    if m in ("pmovmskb", "movmskps", "movmskpd"):
-        size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
-        return f"Movmsk {size} {reg(ops[1])} {vector_reg(ops[0])}w"
-    if m == "maskmovdqu":
-        return f"Maskmov {flag(d.addr32)} {implicit_segment(d)} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
-    return None
-
-
-def legacy_instruction(d: Disassembled) -> str:
-    m, ops = d.mnemonic, d.operands
-    if x87 := legacy_x87_instruction(d):
-        return f"X87Instr ({x87})"
+        return f"X87Instr ({mmx_instruction(d)})"
     # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
     # read as PREFETCHRST2 and PREFETCHIT0.
     if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0",
                                     "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2",
                                     "lfence", "mfence", "sfence"):
         return "Nop"
-    if sse := legacy_sse_instruction(d):
-        return f"SseInstr ({sse})"
+    if m in VECTOR_MOVES and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
+        return f"SseInstr (VecMov {vector_reg(ops[1])}w {vector_reg(ops[0])}w)"
+    if m in VECTOR_MOVES and ops[1].startswith("%xmm"):
+        return f"SseInstr (VecLoad {flag(m in ALIGNED_MOVES)} {vector_reg(ops[1])}w {memory(ops[0])})"
+    if m in VECTOR_MOVES:
+        return f"SseInstr (VecStore {flag(m in ALIGNED_MOVES)} {memory(ops[1])} {vector_reg(ops[0])}w)"
+    if m in ("movss", "movsd") and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
+        return f"SseInstr (Pbinop {m.upper()} {vector_reg(ops[1])}w (RmReg {vector_reg(ops[0])}w))"
+    if m in ("movss", "movsd") and ops[1].startswith("%xmm"):
+        return f"SseInstr (MovdXmm {'S32' if m == 'movss' else 'S64'} {vector_reg(ops[1])}w (RmMem {memory(ops[0])}))"
+    if m in ("movss", "movsd"):
+        return f"SseInstr (Pextr {'S32' if m == 'movss' else 'S64'} (RmMem {memory(ops[1])}) {vector_reg(ops[0])}w 0x0w)"
+    if m in ("movlps", "movlpd", "movhps", "movhpd"):
+        lane = 1 if m[3] == "h" else 0
+        if ops[1].startswith("%xmm"):
+            return f"SseInstr (Pinsr S64 {vector_reg(ops[1])}w (RmMem {memory(ops[0])}) 0x{lane}w)"
+        return f"SseInstr (Pextr S64 (RmMem {memory(ops[1])}) {vector_reg(ops[0])}w 0x{lane}w)"
     if m in ("movntil", "movntiq"):
         number_, size = register(ops[0])
         return f"Mov {size} (RmMem {memory(ops[1])}) (RmReg {number_}w)"
+    if m in ("movd", "movq") and any(o.startswith("%xmm") for o in ops):
+        size = "S32" if m == "movd" else "S64"
+        n = prefix_length(d.raw)
+        f3_load = 0xF3 in d.raw[:n] and d.raw[n + 1] == 0x7E  # F3 0F 7E: MOVQ xmm, xmm/m64
+        if ops[0].startswith("%xmm") and ops[1].startswith("%xmm") or f3_load:
+            return f"SseInstr (Pbinop MOVQ {vector_reg(ops[1])}w {vector_source(ops[0])})"
+        if ops[1].startswith("%xmm"):
+            return f"SseInstr (MovdXmm {size} {vector_reg(ops[1])}w {rm(ops[0])})"
+        return f"SseInstr (Pextr {size} {rm(ops[1])} {vector_reg(ops[0])}w 0x0w)"
+    if m in BLENDV:
+        if ops[0] != "%xmm0":
+            raise ValueError(f"unexpected {m} mask {ops[0]}")
+        return f"SseInstr (Pblendvb {BLENDV[m]} {vector_reg(ops[2])}w {vector_source(ops[1])})"
+    if m.rstrip("q") in ("pcmpestri", "pcmpestrm", "pcmpistri", "pcmpistrm"):
+        lsz = "NONE" if "pcmpi" in m else "(SOME S64)" if m.endswith("q") else "(SOME S32)"
+        index = "T" if m.rstrip("q").endswith("i") else "F"
+        return f"SseInstr (Pcmpstr {lsz} {index} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w)"
+    if m in ("ldmxcsr", "stmxcsr"):
+        return f"SseInstr ({m.capitalize()} {memory(ops[0])})"
+    if m[:-1] in ("comis", "ucomis") and m[-1] in ("s", "d"):
+        return f"SseInstr (Comis {flag(m.endswith('d'))} {flag(m.startswith('c'))} {vector_reg(ops[1])}w {vector_source(ops[0])})"
+    fp_arithmetic = sse_arithmetic_instruction(m, ops)
+    if fp_arithmetic is not None:
+        return f"SseInstr ({fp_arithmetic})"
+    if m[-2:] in FP_FORMATS:
+        fmt = m[-2:].upper()
+        if m[:-2] in ("min", "max"):
+            return f"SseInstr (FpBinary {fmt} Fp{m[:-2].capitalize()} {vector_reg(ops[1])}w {vector_source(ops[0])})"
+        if m.startswith("cmp"):
+            if len(ops) == 3:
+                imm, src, dst = number(ops[0]), ops[1], ops[2]
+            else:
+                imm, src, dst = CMP_PREDICATES.index(m[3:-2]), ops[0], ops[1]
+            return f"SseInstr (FpBinary {fmt} (FpCmp 0x{imm:x}w) {vector_reg(dst)}w {vector_source(src)})"
+    if m == "extractps":
+        return f"SseInstr (Pextr S32 {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w)"
+    if m in PBINOPS and len(ops) == 2 and ops[0].startswith("$"):
+        return f"SseInstr (PshiftImm {PBINOPS[m]} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w)"
+    if m in PBINOPS:
+        return f"SseInstr (Pbinop {PBINOPS[m]} {vector_reg(ops[1])}w {vector_source(ops[0])})"
+    if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
+        return f"SseInstr (AesRound {m.upper()} {vector_reg(ops[1])}w {vector_source(ops[0])})"
+    if m == "ptest":
+        return f"SseInstr (Ptest {vector_reg(ops[1])}w {vector_source(ops[0])})"
+    if m in PIMMS:
+        return f"SseInstr (PbinopImm {PIMMS[m]} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w)"
+    if m[:-1] in ("pinsr", "pextr") and m[-1] in LANE_SIZES:
+        size = LANE_SIZES[m[-1]]
+        if m.startswith("pinsr"):
+            return f"SseInstr (Pinsr {size} {vector_reg(ops[2])}w {rm(ops[1])} 0x{number(ops[0]):x}w)"
+        return f"SseInstr (Pextr {size} {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w)"
+    if m in ("pmovmskb", "movmskps", "movmskpd"):
+        size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
+        return f"SseInstr (Movmsk {size} {reg(ops[1])} {vector_reg(ops[0])}w)"
+    if m == "maskmovdqu":
+        return f"SseInstr (Maskmov {flag(d.addr32)} {implicit_segment(d)} {vector_reg(ops[1])}w {vector_reg(ops[0])}w)"
     return integer_instruction(d)
 
 
