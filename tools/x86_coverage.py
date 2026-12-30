@@ -739,9 +739,16 @@ val _ = Globals.linewidth := 1000000;
 val words = map (fn s => numSyntax.mk_numeral (Arbnum.fromString s))
   (String.tokens Char.isSpace (TextIO.inputAll (TextIO.openIn "WORDS")));
 val out = TextIO.openOut "RESULT";
+fun instruction_leaf i =
+  case strip_comb i of
+    (c, [payload]) =>
+      if List.exists (same_const c) [``X87Instr``, ``SseInstr``, ``AvxInstr``]
+      then payload else i
+  | _ => i;
 fun show t =
   case strip_comb t of
-    (_, [i, n]) => Int.toString (numSyntax.int_of_term n) ^ " " ^ term_to_string i
+    (_, [i, n]) =>
+      Int.toString (numSyntax.int_of_term n) ^ " " ^ term_to_string (instruction_leaf i)
   | (c, _) => fst (dest_const c);
 fun chunks [] = ()
   | chunks ws =

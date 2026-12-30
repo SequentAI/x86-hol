@@ -348,19 +348,19 @@ val vector_flags_tac =
 
 (* The vector instructions other than PTEST leave the flags as they were. *)
 Theorem vector_flags_unchanged:
-  (execute_with ops cpu u (VecLoad aligned x a) len s = Next t ∨
-   execute_with ops cpu u (VecStore aligned a x) len s = Next t ∨
-   execute_with ops cpu u (VecMov d x) len s = Next t ∨
-   execute_with ops cpu u (Pbinop op d src) len s = Next t ∨
-   execute_with ops cpu u (PbinopImm iop d src imm) len s = Next t ∨
-   execute_with ops cpu u (PshiftImm op x imm) len s = Next t ∨
-   execute_with ops cpu u (Pblendvb bsz d src) len s = Next t ∨
-   execute_with ops cpu u (AesRound aop d src) len s = Next t ∨
-   execute_with ops cpu u (Pinsr sz x src imm) len s = Next t ∨
-   execute_with ops cpu u (Pextr sz dst x imm) len s = Next t ∨
-   execute_with ops cpu u (MovdXmm sz x src) len s = Next t ∨
-   execute_with ops cpu u (Movmsk msz r x) len s = Next t ∨
-   execute_with ops cpu u (Maskmov a32 seg x m) len s = Next t) ⇒ t.flags = s.flags
+  (execute_with ops cpu u (SseInstr (VecLoad aligned x a)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (VecStore aligned a x)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (VecMov d x)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (Pbinop op d src)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (PbinopImm iop d src imm)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (PshiftImm op x imm)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (Pblendvb bsz d src)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (AesRound aop d src)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (Pinsr sz x src imm)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (Pextr sz dst x imm)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (MovdXmm sz x src)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (Movmsk msz r x)) len s = Next t ∨
+   execute_with ops cpu u (SseInstr (Maskmov a32 seg x m)) len s = Next t) ⇒ t.flags = s.flags
 Proof
   (* One step per instruction, so each gets its own tactic time budget. *)
   rpt strip_tac
@@ -426,6 +426,14 @@ Proof
   simp[x87_remainder_write_def, LET_THM, x87_cc_def]
 QED
 
+val cases_on_x87 =
+  TRY (rename1 `X87Instr family_instr` >> Cases_on `family_instr`);
+
+val cases_on_instruction =
+  Cases_on `i` >> cases_on_x87 >>
+  TRY (rename1 `SseInstr family_instr` >> Cases_on `family_instr`) >>
+  TRY (rename1 `AvxInstr family_instr` >> Cases_on `family_instr`);
+
 Theorem execute_undefined_flags:
   (case i of
      Binop op sz d r => op = ADD ∨ op = ADC ∨ op = SUB ∨ op = SBB ∨ op = CMP ∨ u.AF = u'.AF
@@ -452,34 +460,34 @@ Theorem execute_undefined_flags:
    | Bzhi sz d a n => u.AF = u'.AF ∧ u.PF = u'.PF
    | Bls op sz d a => u.AF = u'.AF ∧ u.PF = u'.PF
    | Bextr sz d a c => u.AF = u'.AF ∧ u.SF = u'.SF ∧ u.PF = u'.PF
-   | X87Arith _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87ArithMem _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Sqrt => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87ArithInt _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Cmov _ _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Sign _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87LoadFloat _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87StoreFloat _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87LoadInt _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87StoreInt _ _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87LoadConst _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Round => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Scale => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Extract => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Remainder _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Trans _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87LoadBCD _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87StoreBCD _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Load80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Store80 _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87LoadStack _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87StoreStack _ _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Exchange _ => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Free _ _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87LoadCW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87StoreCW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87StoreSW _ => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
-   | X87Control ctl =>
+   | X87Instr (X87Arith _ _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87ArithMem _ _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr X87Sqrt => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87ArithInt _ _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Cmov _ _) => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Sign _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87LoadFloat _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87StoreFloat _ _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87LoadInt _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87StoreInt _ _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87LoadConst _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr X87Round => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr X87Scale => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr X87Extract => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Remainder _) => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Trans _) => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87LoadBCD _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87StoreBCD _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Load80 _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Store80 _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87LoadStack _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87StoreStack _ _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Exchange _) => u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Free _ _) => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87LoadCW _) => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87StoreCW _) => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87StoreSW _) => u.CF = u'.CF ∧ u.OF = u'.OF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF
+   | X87Instr (X87Control ctl) =>
        (ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop ∨
         ctl = X87IncTop ∨ ctl = X87DecTop ⇒
         u.CF = u'.CF ∧ u.PF = u'.PF ∧ u.ZF = u'.ZF) ∧
@@ -487,7 +495,7 @@ Theorem execute_undefined_flags:
    | _ => T) ⇒
   execute_with ops cpu u i len s = execute_with ops cpu u' i len s
 Proof
-  Cases_on `i` >> simp[]
+  cases_on_instruction >> simp[]
   >~ [`Binop`] >- (disch_then (assume_tac o MATCH_MP binop_agrees) >> simp[execute_with_def])
   >~ [`BinopImm`] >- (disch_then (assume_tac o MATCH_MP binop_agrees) >> simp[execute_with_def])
   >~ [`Neg`] >- (assume_tac (Q.INST [`op` |-> `SUB`] binop_agrees) >> gvs[execute_with_def])
@@ -617,7 +625,7 @@ Proof
 QED
 
 Theorem ptest_flags_defined:
-  execute_with ops cpu u (Ptest d src) len s = Next t ⇒
+  execute_with ops cpu u (SseInstr (Ptest d src)) len s = Next t ⇒
   ∃v. read_aligned_xmm ops s len src = Next v ∧
       t.flags = <| CF := (¬read_xmm ops s d && v = 0w);
                    PF := F; AF := F; ZF := (read_xmm ops s d && v = 0w);
@@ -654,34 +662,34 @@ QED
 Definition x87_uses_cc_stream_def:
   x87_uses_cc_stream i ⇔
     case i of
-      X87Arith _ _ _ => T
-    | X87ArithMem _ _ _ => T
-    | X87Sqrt => T
-    | X87ArithInt _ _ _ => T
-    | X87Cmov _ _ => T
-    | X87Sign _ => T
-    | X87LoadFloat _ _ => T
-    | X87StoreFloat _ _ _ => T
-    | X87LoadInt _ _ => T
-    | X87StoreInt _ _ _ => T
-    | X87LoadConst _ => T
-    | X87Round => T
-    | X87Scale => T
-    | X87Extract => T
-    | X87Remainder _ => T
-    | X87Trans _ => T
-    | X87LoadBCD _ => T
-    | X87StoreBCD _ => T
-    | X87Load80 _ => T
-    | X87Store80 _ => T
-    | X87LoadStack _ => T
-    | X87StoreStack _ _ => T
-    | X87Exchange _ => T
-    | X87Free _ _ => T
-    | X87LoadCW _ => T
-    | X87StoreCW _ => T
-    | X87StoreSW _ => T
-    | X87Control ctl =>
+      X87Instr (X87Arith _ _ _) => T
+    | X87Instr (X87ArithMem _ _ _) => T
+    | X87Instr X87Sqrt => T
+    | X87Instr (X87ArithInt _ _ _) => T
+    | X87Instr (X87Cmov _ _) => T
+    | X87Instr (X87Sign _) => T
+    | X87Instr (X87LoadFloat _ _) => T
+    | X87Instr (X87StoreFloat _ _ _) => T
+    | X87Instr (X87LoadInt _ _) => T
+    | X87Instr (X87StoreInt _ _ _) => T
+    | X87Instr (X87LoadConst _) => T
+    | X87Instr X87Round => T
+    | X87Instr X87Scale => T
+    | X87Instr X87Extract => T
+    | X87Instr (X87Remainder _) => T
+    | X87Instr (X87Trans _) => T
+    | X87Instr (X87LoadBCD _) => T
+    | X87Instr (X87StoreBCD _) => T
+    | X87Instr (X87Load80 _) => T
+    | X87Instr (X87Store80 _) => T
+    | X87Instr (X87LoadStack _) => T
+    | X87Instr (X87StoreStack _ _) => T
+    | X87Instr (X87Exchange _) => T
+    | X87Instr (X87Free _ _) => T
+    | X87Instr (X87LoadCW _) => T
+    | X87Instr (X87StoreCW _) => T
+    | X87Instr (X87StoreSW _) => T
+    | X87Instr (X87Control ctl) =>
         ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop ∨
         ctl = X87IncTop ∨ ctl = X87DecTop
     | _ => F
@@ -689,18 +697,18 @@ End
 
 Theorem execute_x87_undefined_conditions:
   (case i of
-     X87Free _ _ => T
-   | X87LoadCW _ => T
-   | X87StoreCW _ => T
-   | X87StoreSW _ => T
-   | X87Control ctl => ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop
+     X87Instr (X87Free _ _) => T
+   | X87Instr (X87LoadCW _) => T
+   | X87Instr (X87StoreCW _) => T
+   | X87Instr (X87StoreSW _) => T
+   | X87Instr (X87Control ctl) => ctl = X87Clear ∨ ctl = X87Wait ∨ ctl = X87Nop
    | _ => F) ∧ execute_with ops cpu u i len s = Next t ⇒
   (word_bit 8 t.x87.fsw ⇔ u.CF) ∧
   (word_bit 9 t.x87.fsw ⇔ u.OF) ∧
   (word_bit 10 t.x87.fsw ⇔ u.PF) ∧
   (word_bit 14 t.x87.fsw ⇔ u.ZF) ∧ t.flags = s.flags
 Proof
-  Cases_on `i` >> simp[execute_with_def]
+  Cases_on `i` >> cases_on_x87 >> simp[execute_with_def]
   >~ [`x87_control u ctl`]
   >- (Cases_on `ctl` >> rw[x87_control_def] >>
       simp[x86_machine_accfupds, x87_undefined_conditions])
@@ -726,24 +734,24 @@ QED
 
 Theorem execute_x87_stack_conditions:
   (case i of
-     X87Load80 _ => T
-   | X87Store80 _ => T
-   | X87LoadStack _ => T
-   | X87StoreStack _ _ => T
-   | X87Exchange _ => T
-   | X87Control ctl => ctl = X87IncTop ∨ ctl = X87DecTop
+     X87Instr (X87Load80 _) => T
+   | X87Instr (X87Store80 _) => T
+   | X87Instr (X87LoadStack _) => T
+   | X87Instr (X87StoreStack _ _) => T
+   | X87Instr (X87Exchange _) => T
+   | X87Instr (X87Control ctl) => ctl = X87IncTop ∨ ctl = X87DecTop
    | _ => F) ∧ execute_with ops cpu u i len s = Next t ⇒
   (word_bit 8 t.x87.fsw ⇔ u.CF) ∧
   (word_bit 9 t.x87.fsw ⇔
    case i of
-     X87Load80 _ => ¬x87_empty s.x87 (s.x87.top - 1w)
-   | X87LoadStack r =>
+     X87Instr (X87Load80 _) => ¬x87_empty s.x87 (s.x87.top - 1w)
+   | X87Instr (X87LoadStack r) =>
        ¬x87_empty s.x87 (s.x87.top + r) ∧ ¬x87_empty s.x87 (s.x87.top - 1w)
    | _ => F) ∧
   (word_bit 10 t.x87.fsw ⇔ u.PF) ∧
   (word_bit 14 t.x87.fsw ⇔ u.ZF) ∧ t.flags = s.flags
 Proof
-  Cases_on `i` >> simp[execute_with_def]
+  Cases_on `i` >> cases_on_x87 >> simp[execute_with_def]
   >~ [`x87_control u ctl`]
   >- (Cases_on `ctl` >> rw[x87_control_def] >>
       simp[x86_machine_accfupds, x87_undefined_conditions]) >>
@@ -766,15 +774,15 @@ QED
 
 Theorem execute_x87_arithmetic_conditions:
   (case i of
-     X87Arith _ _ _ => T
-   | X87ArithMem _ _ _ => T
-   | X87Sqrt => T
+     X87Instr (X87Arith _ _ _) => T
+   | X87Instr (X87ArithMem _ _ _) => T
+   | X87Instr X87Sqrt => T
    | _ => F) ∧ execute_with ops cpu u i len s = Next t ⇒
   (word_bit 8 t.x87.fsw ⇔ u.CF) ∧
   (word_bit 10 t.x87.fsw ⇔ u.PF) ∧
   (word_bit 14 t.x87.fsw ⇔ u.ZF) ∧ t.flags = s.flags
 Proof
-  Cases_on `i` >> simp[execute_with_def, LET_THM] >>
+  Cases_on `i` >> cases_on_x87 >> simp[execute_with_def, LET_THM] >>
   rpt (BasicProvers.PURE_CASE_TAC >> simp[]) >>
   strip_tac >> drule x87_arith_condition_bits >> simp[]
 QED
@@ -787,7 +795,7 @@ Theorem execute_ignores_undefined_cf:
                     shift_count ops s S16 cnt ≤ 16) ⇒
   execute_with ops cpu (u with CF := x) i len s = execute_with ops cpu u i len s
 Proof
-  Cases_on `i` >> simp[x87_uses_cc_stream_def]
+  cases_on_instruction >> simp[x87_uses_cc_stream_def]
   >~ [`Shift`]
   >- (rw[] >> simp[execute_with_def, shift_ignores_undefined_cf])
   >~ [`ShiftDouble`]

@@ -275,23 +275,24 @@ def vex_scalar_move(d: Disassembled, m: str) -> str | None:
     if m in ("movss", "movsd") and len(ops) == 2:
         size = "S32" if m == "movss" else "S64"
         if is_memory(ops[0]):
-            return f"VMovdXmm {size} {vector_reg(ops[1])}w {vector_source(ops[0])}"
-        return f"Pextr {size} {vector_source(ops[1])} {vector_reg(ops[0])}w 0x0w"
+            return f"AvxInstr (VMovdXmm {size} {vector_reg(ops[1])}w {vector_source(ops[0])})"
+        return f"SseInstr (Pextr {size} {vector_source(ops[1])} {vector_reg(ops[0])}w 0x0w)"
     if m in ("movlps", "movlpd", "movhps", "movhpd"):
         lane = 1 if m[3] == "h" else 0
         if len(ops) == 3:
-            return f"VPinsr S64 {vector_reg(ops[2])}w {vector_reg(ops[1])}w {vector_source(ops[0])} 0x{lane}w"
-        return f"Pextr S64 {vector_source(ops[1])} {vector_reg(ops[0])}w 0x{lane}w"
+            return (f"AvxInstr (VPinsr S64 {vector_reg(ops[2])}w {vector_reg(ops[1])}w "
+                    f"{vector_source(ops[0])} 0x{lane}w)")
+        return f"SseInstr (Pextr S64 {vector_source(ops[1])} {vector_reg(ops[0])}w 0x{lane}w)"
     if m not in ("movd", "movq"):
         return None
     size = "S32" if m == "movd" else "S64"
     if not ops[1].startswith("%xmm"):
-        return f"Pextr {size} {rm(ops[1])} {vector_reg(ops[0])}w 0x0w"
+        return f"SseInstr (Pextr {size} {rm(ops[1])} {vector_reg(ops[0])}w 0x0w)"
     vex_start = prefix_length(d.raw)
     vex_last = vex_start + (1 if d.raw[vex_start] == 0xC5 else 2)
     if ops[0].startswith("%xmm") or d.raw[vex_last] & 3 == 2:
-        return f"VPbinop V128 MOVQ {vector_reg(ops[1])}w 0w {vector_source(ops[0])}"
-    return f"VMovdXmm {size} {vector_reg(ops[1])}w {rm(ops[0])}"
+        return f"AvxInstr (VPbinop V128 MOVQ {vector_reg(ops[1])}w 0w {vector_source(ops[0])})"
+    return f"AvxInstr (VMovdXmm {size} {vector_reg(ops[1])}w {rm(ops[0])})"
 
 
 def vex_moves(d: Disassembled, m: str, vl: str) -> str | None:
@@ -299,27 +300,27 @@ def vex_moves(d: Disassembled, m: str, vl: str) -> str | None:
     if m in VECTOR_MOVES:
         aligned = flag(m in ALIGNED_MOVES)
         if is_memory(ops[0]):
-            return f"VVecLoad {vl} {aligned} {vector_reg(ops[1])}w {memory(ops[0])}"
+            return f"AvxInstr (VVecLoad {vl} {aligned} {vector_reg(ops[1])}w {memory(ops[0])})"
         if is_memory(ops[1]):
-            return f"VVecStore {vl} {aligned} {memory(ops[1])} {vector_reg(ops[0])}w"
-        return f"VVecMov {vl} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
+            return f"AvxInstr (VVecStore {vl} {aligned} {memory(ops[1])} {vector_reg(ops[0])}w)"
+        return f"AvxInstr (VVecMov {vl} {vector_reg(ops[1])}w {vector_reg(ops[0])}w)"
     if m[:-1] in ("pinsr", "pextr") and m[-1] in LANE_SIZES:
         size = LANE_SIZES[m[-1]]
         if m.startswith("pinsr"):
-            return (f"VPinsr {size} {vector_reg(ops[3])}w {vector_reg(ops[2])}w "
-                    f"{rm(ops[1])} 0x{number(ops[0]):x}w")
-        return f"Pextr {size} {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
+            return (f"AvxInstr (VPinsr {size} {vector_reg(ops[3])}w {vector_reg(ops[2])}w "
+                    f"{rm(ops[1])} 0x{number(ops[0]):x}w)")
+        return f"SseInstr (Pextr {size} {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w)"
     if m == "extractps":
-        return f"Pextr S32 {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w"
+        return f"SseInstr (Pextr S32 {rm(ops[2])} {vector_reg(ops[1])}w 0x{number(ops[0]):x}w)"
     if m in ("pmovmskb", "movmskps", "movmskpd"):
         size = {"pmovmskb": "S8", "movmskps": "S32", "movmskpd": "S64"}[m]
-        ctor = "VMovmsk" if vl == "V256" else "Movmsk"
-        return f"{ctor} {size} {reg(ops[1])} {vector_reg(ops[0])}w"
+        args = f"{size} {reg(ops[1])} {vector_reg(ops[0])}w"
+        return f"AvxInstr (VMovmsk {args})" if vl == "V256" else f"SseInstr (Movmsk {args})"
     if m == "maskmovdqu":
         offset = memory(f"{A32}(%edi)" if d.addr32 else "(%rdi)")
         segment = implicit_segment_register(d)
         address = f"(Segment {segment} {offset})" if segment else offset
-        return f"VMaskmovdqu {address} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
+        return f"AvxInstr (VMaskmovdqu {address} {vector_reg(ops[1])}w {vector_reg(ops[0])}w)"
     return vex_scalar_move(d, m)
 
 
@@ -399,12 +400,8 @@ def vex_f16c(m: str, ops: list[str], vl: str) -> str | None:
     return None
 
 
-def vex_instruction(d: Disassembled) -> str:
-    m, ops = d.mnemonic.removeprefix("v"), d.operands
-    if m in ("zeroupper", "zeroall"):
-        return d.mnemonic.capitalize()
-    vl = "V256" if any(op.startswith("%ymm") for op in ops) else "V128"
-    if special := vex_f16c(m, ops, vl) or vex_moves(d, m, vl) or vex_lanes(m, ops, vl):
+def avx_instruction(m: str, ops: list[str], vl: str) -> str:
+    if special := vex_f16c(m, ops, vl) or vex_lanes(m, ops, vl):
         return special
     if m in BLENDV:
         mask, src, vvvv, dest = ops
@@ -416,8 +413,6 @@ def vex_instruction(d: Disassembled) -> str:
         return f"VPcmpstr {lsz} {index} {vector_reg(ops[2])}w {vector_source(ops[1])} 0x{number(ops[0]):x}w"
     if m == "ptest":
         return f"VPtest {vl} {vector_reg(ops[1])}w {vector_source(ops[0])}"
-    if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
-        return f"SimdExt (VAesRound {vl} {m.upper()} {vector_reg(ops[2])}w {vector_reg(ops[1])}w {vector_source(ops[0])})"
     if m in PIMMS:
         vvvv = vector_reg(ops[2]) if len(ops) == 4 else 0
         return (f"VPbinopImm {vl} {PIMMS[m]} {vector_reg(ops[-1])}w {vvvv}w "
@@ -429,7 +424,19 @@ def vex_instruction(d: Disassembled) -> str:
         vvvv = vector_reg(ops[1]) if len(ops) == 3 else 0
         selector = PBINOPS[m] if m in PBINOPS else m.upper()
         return f"VPbinop {vl} {selector} {vector_reg(ops[-1])}w {vvvv}w {vector_source(ops[0])}"
-    raise ValueError(f"unexpected VEX vector instruction {d.mnemonic} {ops}")
+    raise ValueError(f"unexpected VEX vector instruction v{m} {ops}")
+
+
+def vex_instruction(d: Disassembled) -> str:
+    m, ops = d.mnemonic.removeprefix("v"), d.operands
+    if m in ("zeroupper", "zeroall"):
+        return f"AvxInstr {d.mnemonic.capitalize()}"
+    vl = "V256" if any(op.startswith("%ymm") for op in ops) else "V128"
+    if moves := vex_moves(d, m, vl):
+        return moves
+    if m in ("aesenc", "aesenclast", "aesdec", "aesdeclast"):
+        return f"SimdExt (VAesRound {vl} {m.upper()} {vector_reg(ops[2])}w {vector_reg(ops[1])}w {vector_source(ops[0])})"
+    return f"AvxInstr ({avx_instruction(m, ops, vl)})"
 
 
 def instruction(d: Disassembled) -> str:
@@ -439,9 +446,9 @@ def instruction(d: Disassembled) -> str:
         d = replace(d, addr32=True, operands=[mark(o) if is_memory(o.removeprefix("*")) else o
                                               for o in d.operands])
     if d.mnemonic == "fld1":
-        return "X87LoadConst X87One"
+        return "X87Instr (X87LoadConst X87One)"
     if d.mnemonic in GATHER_SHAPES:
-        return vex_gather(d, GATHER_SHAPES[d.mnemonic])
+        return f"AvxInstr ({vex_gather(d, GATHER_SHAPES[d.mnemonic])})"
     if d.mnemonic.startswith("v"):
         return vex_instruction(d)
     return legacy_instruction(d)
@@ -552,7 +559,7 @@ def x87_extended_instruction(d: Disassembled) -> str | None:
     return None
 
 
-def legacy_instruction(d: Disassembled) -> str:
+def legacy_x87_instruction(d: Disassembled) -> str | None:
     m, ops = d.mnemonic, d.operands
     if x87 := x87_extended_instruction(d):
         return x87
@@ -581,12 +588,11 @@ def legacy_instruction(d: Disassembled) -> str:
         return "Emms"
     if m in ("cvtpi2ps", "cvtpi2pd") or any(o.startswith("%mm") for o in ops):
         return mmx_instruction(d)
-    # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
-    # read as PREFETCHRST2 and PREFETCHIT0.
-    if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0",
-                                    "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2",
-                                    "lfence", "mfence", "sfence"):
-        return "Nop"
+    return None
+
+
+def legacy_sse_instruction(d: Disassembled) -> str | None:
+    m, ops = d.mnemonic, d.operands
     if m in VECTOR_MOVES and ops[0].startswith("%xmm") and ops[1].startswith("%xmm"):
         return f"VecMov {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
     if m in VECTOR_MOVES and ops[1].startswith("%xmm"):
@@ -604,9 +610,6 @@ def legacy_instruction(d: Disassembled) -> str:
         if ops[1].startswith("%xmm"):
             return f"Pinsr S64 {vector_reg(ops[1])}w (RmMem {memory(ops[0])}) 0x{lane}w"
         return f"Pextr S64 (RmMem {memory(ops[1])}) {vector_reg(ops[0])}w 0x{lane}w"
-    if m in ("movntil", "movntiq"):
-        number_, size = register(ops[0])
-        return f"Mov {size} (RmMem {memory(ops[1])}) (RmReg {number_}w)"
     if m in ("movd", "movq") and any(o.startswith("%xmm") for o in ops):
         size = "S32" if m == "movd" else "S64"
         n = prefix_length(d.raw)
@@ -663,6 +666,24 @@ def legacy_instruction(d: Disassembled) -> str:
         return f"Movmsk {size} {reg(ops[1])} {vector_reg(ops[0])}w"
     if m == "maskmovdqu":
         return f"Maskmov {flag(d.addr32)} {implicit_segment(d)} {vector_reg(ops[1])}w {vector_reg(ops[0])}w"
+    return None
+
+
+def legacy_instruction(d: Disassembled) -> str:
+    m, ops = d.mnemonic, d.operands
+    if x87 := legacy_x87_instruction(d):
+        return f"X87Instr ({x87})"
+    # 0F 18 /4 and /7 with a memory operand are hint NOPs that newer CPUs
+    # read as PREFETCHRST2 and PREFETCHIT0.
+    if m.startswith("nop") or m in ("pause", "endbr64", "endbr32", "prefetchrst2", "prefetchit0",
+                                    "prefetchnta", "prefetcht0", "prefetcht1", "prefetcht2",
+                                    "lfence", "mfence", "sfence"):
+        return "Nop"
+    if sse := legacy_sse_instruction(d):
+        return f"SseInstr ({sse})"
+    if m in ("movntil", "movntiq"):
+        number_, size = register(ops[0])
+        return f"Mov {size} (RmMem {memory(ops[1])}) (RmReg {number_}w)"
     return integer_instruction(d)
 
 

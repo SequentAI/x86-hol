@@ -516,33 +516,33 @@ Proof
 QED
 
 Triviality abstract_execute_fp:
-  (∀a. execute_with functional_storage cpu u (Ldmxcsr a) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (Ldmxcsr a) len s)) ∧
-  (∀a. execute_with functional_storage cpu u (Stmxcsr a) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (Stmxcsr a) len s)) ∧
-  (∀fmt op d src. execute_with functional_storage cpu u (FpBinary fmt op d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (FpBinary fmt op d src) len s)) ∧
+  (∀a. execute_with functional_storage cpu u (SseInstr (Ldmxcsr a)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (Ldmxcsr a)) len s)) ∧
+  (∀a. execute_with functional_storage cpu u (SseInstr (Stmxcsr a)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (Stmxcsr a)) len s)) ∧
+  (∀fmt op d src. execute_with functional_storage cpu u (SseInstr (FpBinary fmt op d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (FpBinary fmt op d src)) len s)) ∧
   (∀wide signalling d src.
-       execute_with functional_storage cpu u (Comis wide signalling d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (Comis wide signalling d src) len s)) ∧
-  (∀op d src. execute_with functional_storage cpu u (ScalarSD op d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (ScalarSD op d src) len s)) ∧
-  (∀sz d src. execute_with functional_storage cpu u (CvtSI2SD sz d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (CvtSI2SD sz d src) len s)) ∧
-  (∀truncate sz d src. execute_with functional_storage cpu u (CvtSD2SI truncate sz d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (CvtSD2SI truncate sz d src) len s)) ∧
-  (∀truncate d src. execute_with functional_storage cpu u (CvtPD2DQ truncate d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (CvtPD2DQ truncate d src) len s)) ∧
-  (∀d src. execute_with functional_storage cpu u (CvtDQ2PD d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (CvtDQ2PD d src) len s)) ∧
-  (∀fmt op d src. execute_with functional_storage cpu u (FpArithmetic fmt op d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (FpArithmetic fmt op d src) len s)) ∧
-  (∀op d src. execute_with functional_storage cpu u (FpConvert op d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (FpConvert op d src) len s)) ∧
-  (∀sz d src. execute_with functional_storage cpu u (CvtSI2SS sz d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (CvtSI2SS sz d src) len s)) ∧
-  (∀truncate sz d src. execute_with functional_storage cpu u (CvtSS2SI truncate sz d src) len (abstract_state s) =
-       abstract_result (execute_with finite_storage cpu u (CvtSS2SI truncate sz d src) len s))
+       execute_with functional_storage cpu u (SseInstr (Comis wide signalling d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (Comis wide signalling d src)) len s)) ∧
+  (∀op d src. execute_with functional_storage cpu u (SseInstr (ScalarSD op d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (ScalarSD op d src)) len s)) ∧
+  (∀sz d src. execute_with functional_storage cpu u (SseInstr (CvtSI2SD sz d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (CvtSI2SD sz d src)) len s)) ∧
+  (∀truncate sz d src. execute_with functional_storage cpu u (SseInstr (CvtSD2SI truncate sz d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (CvtSD2SI truncate sz d src)) len s)) ∧
+  (∀truncate d src. execute_with functional_storage cpu u (SseInstr (CvtPD2DQ truncate d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (CvtPD2DQ truncate d src)) len s)) ∧
+  (∀d src. execute_with functional_storage cpu u (SseInstr (CvtDQ2PD d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (CvtDQ2PD d src)) len s)) ∧
+  (∀fmt op d src. execute_with functional_storage cpu u (SseInstr (FpArithmetic fmt op d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (FpArithmetic fmt op d src)) len s)) ∧
+  (∀op d src. execute_with functional_storage cpu u (SseInstr (FpConvert op d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (FpConvert op d src)) len s)) ∧
+  (∀sz d src. execute_with functional_storage cpu u (SseInstr (CvtSI2SS sz d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (CvtSI2SS sz d src)) len s)) ∧
+  (∀truncate sz d src. execute_with functional_storage cpu u (SseInstr (CvtSS2SI truncate sz d src)) len (abstract_state s) =
+       abstract_result (execute_with finite_storage cpu u (SseInstr (CvtSS2SI truncate sz d src)) len s))
 Proof
   simp[execute_with_def, abstract_execute_fp_arithmetic, abstract_load, abstract_store, abstract_address_of,
        abstract_reads, abstract_read_vec, abstract_read_operand, abstract_read_aligned_xmm,
@@ -854,6 +854,9 @@ Triviality abstract_execute:
     abstract_result (execute_with finite_storage cpu u i len s)
 Proof
   Cases_on `i` >>
+  TRY (rename1 `X87Instr x` >> Cases_on `x`) >>
+  TRY (rename1 `SseInstr x` >> Cases_on `x`) >>
+  TRY (rename1 `AvxInstr x` >> Cases_on `x`) >>
   TRY (rename1 `execute_with _ _ _ (Xchg _ dst src) _ _ = _` >>
        Cases_on `dst` >> Cases_on `src`) >>
   (* Focus each constructor so holbuild times its tactics separately. *)
@@ -1304,6 +1307,18 @@ Definition cv_execute_simd_ext_def:
   cv_execute_simd_ext cpu ext len s = execute_simd_ext finite_storage (abstract_cpu cpu) ext len s
 End
 
+Definition cv_execute_x87_mmx_def:
+  cv_execute_x87_mmx c u i len s = execute_x87_mmx finite_storage (abstract_cpu c) u i len s
+End
+
+Definition cv_execute_sse_def:
+  cv_execute_sse c u i len s = execute_sse finite_storage (abstract_cpu c) u i len s
+End
+
+Definition cv_execute_avx_def:
+  cv_execute_avx c u i len s = execute_avx finite_storage (abstract_cpu c) u i len s
+End
+
 Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
@@ -1384,7 +1399,8 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_write_vfp_def, cv_execute_vfp_def, cv_execute_vfp_convert_def,
                cv_execute_vcvtph2ps_def, cv_write_vcvtps2ph_def, cv_execute_vcvtps2ph_def,
                cv_execute_vfma_def, cv_execute_simd_ext_def,
-               cv_fp_approx_result_def, cv_execute_def, step_cv_def];
+               cv_fp_approx_result_def, cv_execute_x87_mmx_def, cv_execute_sse_def,
+               cv_execute_avx_def, cv_execute_def, step_cv_def];
 
 Triviality finite_storage_apply:
   finite_storage.get_reg f r = lookup_word 0w f r ∧
@@ -1696,4 +1712,6 @@ QED
 val () = translate_specialised
   (SIMP_RULE bool_ss [x87_set_save_context_constructor, x87_set_last_pointers_constructor]
      x87_record_last_def);
-val () = app translate_specialised [x87_record_result_def, execute_with_def, step_with_def];
+val () = app translate_specialised
+  [x87_record_result_def, execute_x87_mmx_def, execute_sse_def, execute_avx_def,
+   execute_with_dispatch_def, step_with_def];
