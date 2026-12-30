@@ -34,13 +34,13 @@ Proof
 QED
 
 Theorem vex_aesimc_xmm_only:
-  execute_with ops cpu u (VPbinop V256 AESIMC d v src) len s = Fault Unsupported
+  execute_with ops cpu u (AvxInstr (VPbinop V256 AESIMC d v src)) len s = Fault Unsupported
 Proof
   simp[execute_with_def, vex_pbinop_xmm_def]
 QED
 
 Theorem vex_pclmul_ymm_lanes:
-  execute_with ops cpu u (VPbinopImm V256 PCLMULQDQ d v src imm) len s =
+  execute_with ops cpu u (AvxInstr (VPbinopImm V256 PCLMULQDQ d v src imm)) len s =
     case read_vex_vec ops s len 32 src of
       Fault f => Fault f
     | Next (lo, hi) =>

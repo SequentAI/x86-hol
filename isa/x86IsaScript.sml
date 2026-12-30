@@ -418,75 +418,8 @@ Datatype:
 End
 
 Datatype:
-  x86_instr =
-    MovImm size rm word64               (* B0+r ib, B8+r iw/id/io, C6 /0 ib, C7 /0 iz *)
-  | Mov size rm rm                      (* 88..8B /r; A0..A3 moffs64 *)
-  | Binop binop size rm rm              (* 00..3B /r: ADD .. CMP; 84, 85 /r: TEST *)
-  | BinopImm binop size rm word64       (* 04..3D: AL/rAX, imm; 80, 81, 83 /digit;
-                                           A8, A9; F6, F7 /0: TEST *)
-  | Movx bool size size word4 rm        (* 0F B6, B7, BE, BF /r: MOVZX, MOVSX (signed);
-                                           63 /r: MOVSXD: destination and source sizes *)
-  | Cbw size                            (* 98: CBW, CWDE, CDQE *)
-  | Cwd size                            (* 99: CWD, CDQ, CQO *)
-  | Lea size word4 address              (* 8D /r *)
-  | Not size rm                         (* F6, F7 /2 *)
-  | Neg size rm                         (* F6, F7 /3 *)
-  | Inc size rm                         (* FE, FF /0 *)
-  | Dec size rm                         (* FE, FF /1 *)
-  | Shift shift size rm (word8 option)  (* C0, C1 /4 /5 /7 ib; D0, D1 (SOME 1w);
-                                           D2, D3 (by CL: NONE) *)
-  | Rotate rotate size rm (word8 option) (* C0, C1, D0..D3 /0..3 *)
-  | Imul size word4 rm (word64 option)  (* 0F AF /r; 69 /r iz, 6B /r ib (SOME imm) *)
-  | MulWide bool size rm                (* F6, F7 /4 /5: MUL, IMUL (signed) into rDX:rAX *)
-  | Div bool size rm                    (* F6, F7 /6 /7: DIV, IDIV (signed) *)
-  | ShiftDouble bool size rm word4 (word8 option)
-                                        (* 0F A4 ib, A5 (CL): SHLD (T); 0F AC, AD: SHRD *)
-  | Bswap size word4                    (* 0F C8+r *)
-  | Xchg size rm rm                     (* 86, 87 /r; 90+r *)
-  | PauseRexB size                       (* F3 REX.B 90 *)
-  | Xadd size rm rm                     (* 0F C0, C1 /r *)
-  | Cmpxchg size rm rm                  (* 0F B0, B1 /r *)
-  | Cmpxchg2 bool address               (* 0F C7 /1: CMPXCHG8B; REX.W: CMPXCHG16B (T) *)
-  | Bt bt size rm word4                 (* 0F A3, AB, B3, BB /r: bit offset in a register *)
-  | BtImm bt size rm word8              (* 0F BA /4..7 ib *)
-  | BitScan bool size word4 rm          (* 0F BC, BD /r: BSF, BSR (reverse) *)
-  | BitCount bitcount size word4 rm     (* F3 0F BC, BD, B8 /r: TZCNT, LZCNT, POPCNT *)
-  | Adx bool size word4 rm              (* 66, F3 0F 38 F6 /r: ADCX, ADOX (T) *)
-  | Movbe size rm rm                    (* 0F 38 F0, F1 /r, one operand in memory *)
-  | Crc32 size word4 rm                 (* F2 0F 38 F0, F1 /r: the source size *)
-  | Cmov word4 size word4 rm            (* 0F 40..4F /r *)
-  | Setcc word4 rm                      (* 0F 90..9F /r *)
-  | Mulx size word4 word4 rm            (* VEX.LZ.F2.0F38 F6 /r: high, low, source *)
-  | Rorx size word4 rm word8            (* VEX.LZ.F2.0F3A F0 /r ib *)
-  | ShiftX shift size word4 rm word4    (* VEX.LZ.66, F3, F2.0F38 F7 /r: SHLX, SARX, SHRX
-                                           (count in vvvv) *)
-  | Andn size word4 word4 rm            (* VEX.LZ.0F38 F2 /r: d, inverted vvvv, r/m *)
-  | Bzhi size word4 rm word4            (* VEX.LZ.0F38 F5 /r: index in vvvv *)
-  | Bls bls size word4 rm               (* VEX.LZ.0F38 F3 /1 /3 /2: destination in vvvv *)
-  | Pdep pdep size word4 word4 rm       (* VEX.LZ.F2, F3.0F38 F5 /r: PDEP, PEXT d, vvvv, mask *)
-  | Bextr size word4 rm word4           (* VEX.LZ.0F38 F7 /r: control in vvvv *)
-  | Push size rm                        (* 50+r; FF /6 *)
-  | PushImm size word64                 (* 6A ib, 68 iz *)
-  | Pop size rm                         (* 58+r; 8F /0 *)
-  | Pushf size                          (* 9C *)
-  | Popf size                           (* 9D *)
-  | Lahf                                (* 9F *)
-  | Sahf                                (* 9E *)
-  | FlagOp flagop                       (* F8, F9, F5, FC, FD *)
-  | Leave size                          (* C9 *)
-  | Enter size word16 word8             (* C8 iw ib *)
-  | Call word64                         (* E8 cd *)
-  | CallInd rm                          (* FF /2 *)
-  | Jcc word4 word64                    (* 70..7F cb; 0F 80..8F cd *)
-  | Jmp word64                          (* EB cb; E9 cd *)
-  | JmpInd rm                           (* FF /4 *)
-  | Loop bool loop word64               (* E0..E3 cb; 67 E3: JECXZ *)
-  | Ret word16                          (* C3; C2 iw *)
-  | Xlat bool (segment option)          (* D7 *)
-  | StringOp strop size rep bool (segment option)  (* A4..A7, AA..AF *)
-  | Nop                                 (* 90, F3 90, the hint NOPs 0F 0D, 0F 18..1F /r and
-                                           the prefetches 0F 18 /0..3 *)
-  | X87Arith f80_binop x87_arith_form word3
+  x87_mmx_instr =
+    X87Arith f80_binop x87_arith_form word3
   | X87ArithMem f80_binop bool address
   | X87Sqrt
   | X87ArithInt f80_binop size address
@@ -532,7 +465,11 @@ Datatype:
   | CvtPi2Xmm bool word4 rm
   | CvtXmm2Pi bool bool word3 rm
   | Emms
-  | Ldmxcsr address
+End
+
+Datatype:
+  sse_instr =
+    Ldmxcsr address
   | Stmxcsr address
   | FpBinary fp_format fp_op word4 rm
   | Comis bool bool word4 rm
@@ -605,12 +542,13 @@ Datatype:
                                            the lanes *)
   | Maskmov bool (segment option) word4 word4  (* 66 0F F7 /r: MASKMOVDQU xmm, xmm to [RDI] ([EDI]
                                            with a 32-bit address size, T) *)
-  | ReadSegBase segment bool word4      (* F3 0F AE /0,/1, REX.W selects 64 bits *)
-  | WriteSegBase segment bool word4     (* F3 0F AE /2,/3, REX.W selects 64 bits *)
-  | VPbinop vl pbinop word4 word4 rm
+End
+
+Datatype:
+  avx_instr =
+    VPbinop vl pbinop word4 word4 rm
   | VPbinopImm vl pimm word4 word4 rm word8
   | VPshiftImm vl packed_shift word4 word4 word8
-  | SimdExt simd_ext
   | VBlendv vl size word4 word4 rm word4
   | VPtest vl word4 rm
   | VMovmsk size word4 word4
@@ -653,6 +591,83 @@ Datatype:
   | VGather gather_shape word4 vsib_address word4
   | Vzeroupper
   | Vzeroall
+End
+
+Datatype:
+  x86_instr =
+    MovImm size rm word64               (* B0+r ib, B8+r iw/id/io, C6 /0 ib, C7 /0 iz *)
+  | Mov size rm rm                      (* 88..8B /r; A0..A3 moffs64 *)
+  | Binop binop size rm rm              (* 00..3B /r: ADD .. CMP; 84, 85 /r: TEST *)
+  | BinopImm binop size rm word64       (* 04..3D: AL/rAX, imm; 80, 81, 83 /digit;
+                                           A8, A9; F6, F7 /0: TEST *)
+  | Movx bool size size word4 rm        (* 0F B6, B7, BE, BF /r: MOVZX, MOVSX (signed);
+                                           63 /r: MOVSXD: destination and source sizes *)
+  | Cbw size                            (* 98: CBW, CWDE, CDQE *)
+  | Cwd size                            (* 99: CWD, CDQ, CQO *)
+  | Lea size word4 address              (* 8D /r *)
+  | Not size rm                         (* F6, F7 /2 *)
+  | Neg size rm                         (* F6, F7 /3 *)
+  | Inc size rm                         (* FE, FF /0 *)
+  | Dec size rm                         (* FE, FF /1 *)
+  | Shift shift size rm (word8 option)  (* C0, C1 /4 /5 /7 ib; D0, D1 (SOME 1w);
+                                           D2, D3 (by CL: NONE) *)
+  | Rotate rotate size rm (word8 option) (* C0, C1, D0..D3 /0..3 *)
+  | Imul size word4 rm (word64 option)  (* 0F AF /r; 69 /r iz, 6B /r ib (SOME imm) *)
+  | MulWide bool size rm                (* F6, F7 /4 /5: MUL, IMUL (signed) into rDX:rAX *)
+  | Div bool size rm                    (* F6, F7 /6 /7: DIV, IDIV (signed) *)
+  | ShiftDouble bool size rm word4 (word8 option)
+                                        (* 0F A4 ib, A5 (CL): SHLD (T); 0F AC, AD: SHRD *)
+  | Bswap size word4                    (* 0F C8+r *)
+  | Xchg size rm rm                     (* 86, 87 /r; 90+r *)
+  | PauseRexB size                       (* F3 REX.B 90 *)
+  | Xadd size rm rm                     (* 0F C0, C1 /r *)
+  | Cmpxchg size rm rm                  (* 0F B0, B1 /r *)
+  | Cmpxchg2 bool address               (* 0F C7 /1: CMPXCHG8B; REX.W: CMPXCHG16B (T) *)
+  | Bt bt size rm word4                 (* 0F A3, AB, B3, BB /r: bit offset in a register *)
+  | BtImm bt size rm word8              (* 0F BA /4..7 ib *)
+  | BitScan bool size word4 rm          (* 0F BC, BD /r: BSF, BSR (reverse) *)
+  | BitCount bitcount size word4 rm     (* F3 0F BC, BD, B8 /r: TZCNT, LZCNT, POPCNT *)
+  | Adx bool size word4 rm              (* 66, F3 0F 38 F6 /r: ADCX, ADOX (T) *)
+  | Movbe size rm rm                    (* 0F 38 F0, F1 /r, one operand in memory *)
+  | Crc32 size word4 rm                 (* F2 0F 38 F0, F1 /r: the source size *)
+  | Cmov word4 size word4 rm            (* 0F 40..4F /r *)
+  | Setcc word4 rm                      (* 0F 90..9F /r *)
+  | Mulx size word4 word4 rm            (* VEX.LZ.F2.0F38 F6 /r: high, low, source *)
+  | Rorx size word4 rm word8            (* VEX.LZ.F2.0F3A F0 /r ib *)
+  | ShiftX shift size word4 rm word4    (* VEX.LZ.66, F3, F2.0F38 F7 /r: SHLX, SARX, SHRX
+                                           (count in vvvv) *)
+  | Andn size word4 word4 rm            (* VEX.LZ.0F38 F2 /r: d, inverted vvvv, r/m *)
+  | Bzhi size word4 rm word4            (* VEX.LZ.0F38 F5 /r: index in vvvv *)
+  | Bls bls size word4 rm               (* VEX.LZ.0F38 F3 /1 /3 /2: destination in vvvv *)
+  | Pdep pdep size word4 word4 rm       (* VEX.LZ.F2, F3.0F38 F5 /r: PDEP, PEXT d, vvvv, mask *)
+  | Bextr size word4 rm word4           (* VEX.LZ.0F38 F7 /r: control in vvvv *)
+  | Push size rm                        (* 50+r; FF /6 *)
+  | PushImm size word64                 (* 6A ib, 68 iz *)
+  | Pop size rm                         (* 58+r; 8F /0 *)
+  | Pushf size                          (* 9C *)
+  | Popf size                           (* 9D *)
+  | Lahf                                (* 9F *)
+  | Sahf                                (* 9E *)
+  | FlagOp flagop                       (* F8, F9, F5, FC, FD *)
+  | Leave size                          (* C9 *)
+  | Enter size word16 word8             (* C8 iw ib *)
+  | Call word64                         (* E8 cd *)
+  | CallInd rm                          (* FF /2 *)
+  | Jcc word4 word64                    (* 70..7F cb; 0F 80..8F cd *)
+  | Jmp word64                          (* EB cb; E9 cd *)
+  | JmpInd rm                           (* FF /4 *)
+  | Loop bool loop word64               (* E0..E3 cb; 67 E3: JECXZ *)
+  | Ret word16                          (* C3; C2 iw *)
+  | Xlat bool (segment option)          (* D7 *)
+  | StringOp strop size rep bool (segment option)  (* A4..A7, AA..AF *)
+  | Nop                                 (* 90, F3 90, the hint NOPs 0F 0D, 0F 18..1F /r and
+                                           the prefetches 0F 18 /0..3 *)
+  | ReadSegBase segment bool word4      (* F3 0F AE /0,/1, REX.W selects 64 bits *)
+  | WriteSegBase segment bool word4     (* F3 0F AE /2,/3, REX.W selects 64 bits *)
+  | SimdExt simd_ext
+  | X87Instr x87_mmx_instr
+  | SseInstr sse_instr
+  | AvxInstr avx_instr
 End
 
 (* Divide: the divide error (#DE) of DIV and IDIV. Alignment: the general
@@ -1028,7 +1043,7 @@ Definition decode_mmx_packed_def:
       NONE => Rejected
     | SOME packed =>
         case decode_modrm bits rest of
-          Decoded (d, src) n => Decoded (MmxPacked packed (w2w d) (mmx_operand src)) (bytes + n)
+          Decoded (d, src) n => Decoded (X87Instr (MmxPacked packed (w2w d) (mmx_operand src))) (bytes + n)
         | other => unmatched other
 End
 
@@ -1061,7 +1076,7 @@ Definition decode_sse_def:
     in
       if IS_SOME (pbinop_opcode p b) then
         (case decode_modrm bits rest of
-           Decoded (d, src) n => Decoded (Pbinop (THE (pbinop_opcode p b)) d src) (2 + n)
+           Decoded (d, src) n => Decoded (SseInstr (Pbinop (THE (pbinop_opcode p b)) d src)) (2 + n)
          | other => unmatched other)
       else if p = 0w ∧ IS_SOME (mmx_packed_opcode b) then
         decode_mmx_packed bits 2 (mmx_packed_opcode b) rest
@@ -1071,73 +1086,75 @@ Definition decode_sse_def:
              (* CVTPI2PS/PD from memory skips the #MF check and preserves x87.
                 The other forms check #MF, zero TOP and mark all tags valid.
                 The XMM-to-MMX forms set the destination's high bits to 0xFFFF. *)
-             Decoded (if b = 0x2Aw then CvtPi2Xmm (p = 0x66w) d (mmx_operand src)
-                      else CvtXmm2Pi (p = 0x66w) (b = 0x2Cw) (w2w d) src) (2 + n)
+             Decoded (if b = 0x2Aw then (X87Instr (CvtPi2Xmm (p = 0x66w) d (mmx_operand src)))
+                      else (X87Instr (CvtXmm2Pi (p = 0x66w) (b = 0x2Cw) (w2w d) src))) (2 + n)
          | other => unmatched other)
       else if p = 0xF2w ∧ (IS_SOME sd ∨ b = 0x2Aw ∨ b = 0x2Cw ∨ b = 0x2Dw) then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
-             Decoded (case sd of SOME op => ScalarSD op d src
-                       | NONE => if b = 0x2Aw then CvtSI2SD sz d src
-                                 else CvtSD2SI (b = 0x2Cw) sz d src) (2 + n)
+             Decoded (case sd of SOME op => (SseInstr (ScalarSD op d src))
+                       | NONE => if b = 0x2Aw then (SseInstr (CvtSI2SD sz d src))
+                                 else (SseInstr (CvtSD2SI (b = 0x2Cw) sz d src))) (2 + n)
          | other => unmatched other)
       else if IS_SOME sd then
         (case decode_modrm bits rest of
-           Decoded (d, src) n => Decoded (FpArithmetic fp (FpArith (THE sd)) d src) (2 + n)
+           Decoded (d, src) n => Decoded (SseInstr (FpArithmetic fp (FpArith (THE sd)) d src)) (2 + n)
          | other => unmatched other)
       else if (p = 0w ∨ p = 0xF3w) ∧ (b = 0x52w ∨ b = 0x53w) then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
-             Decoded (FpApprox (if b = 0x52w then Rsqrt else Rcp) (p = 0xF3w) d src) (2 + n)
+             Decoded (SseInstr (FpApprox (if b = 0x52w then Rsqrt else Rcp) (p = 0xF3w) d src)) (2 + n)
          | other => unmatched other)
       else if (p = 0x66w ∨ p = 0xF2w) ∧ (b = 0x7Cw ∨ b = 0x7Dw ∨ b = 0xD0w) then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
-             Decoded (FpArithmetic (if p = 0x66w then PD else PS)
-                        (if b = 0xD0w then FpAddSub else FpHorizontal (b = 0x7Dw)) d src) (2 + n)
+             Decoded (SseInstr (FpArithmetic (if p = 0x66w then PD else PS)
+                        (if b = 0xD0w then FpAddSub else FpHorizontal (b = 0x7Dw)) d src)) (2 + n)
          | other => unmatched other)
       else if p = 0xF3w ∧ (b = 0x2Aw ∨ b = 0x2Cw ∨ b = 0x2Dw) then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
-             Decoded (if b = 0x2Aw then CvtSI2SS sz d src else CvtSS2SI (b = 0x2Cw) sz d src) (2 + n)
+             Decoded (if b = 0x2Aw then (SseInstr (CvtSI2SS sz d src)) else (SseInstr (CvtSS2SI (b = 0x2Cw) sz d src))) (2 + n)
          | other => unmatched other)
       else if b = 0x5Aw ∨ b = 0x5Bw ∧ p ≠ 0xF2w then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
-             Decoded (FpConvert
+             Decoded (SseInstr (FpConvert
                (if b = 0x5Aw then
                   case fp of PS => CvtPS2PD | PD => CvtPD2PS | SS => CvtSS2SD | SD => CvtSD2SS
-                else if p = 0w then CvtDQ2PS else CvtPS2DQ (p = 0xF3w)) d src) (2 + n)
+                else if p = 0w then CvtDQ2PS else CvtPS2DQ (p = 0xF3w)) d src)) (2 + n)
          | other => unmatched other)
       else if b = 0xE6w ∧ p ≠ 0w then
         (case decode_modrm bits rest of
            Decoded (d, src) n =>
-             Decoded (if p = 0xF3w then CvtDQ2PD d src else CvtPD2DQ (p = 0x66w) d src) (2 + n)
+             Decoded (if p = 0xF3w then (SseInstr (CvtDQ2PD d src)) else (SseInstr (CvtPD2DQ (p = 0x66w) d src))) (2 + n)
          | other => unmatched other)
       else if b = 0xC2w then
         (case modrm_imm bits 1 rest of
-           Decoded (d, src, imm) n => Decoded (FpBinary fp (FpCmp (w2w imm)) d src) (2 + n)
+           Decoded (d, src, imm) n => Decoded (SseInstr (FpBinary fp (FpCmp (w2w imm)) d src)) (2 + n)
          | other => unmatched other)
       else if b = 0x5Dw ∨ b = 0x5Fw then
         (case decode_modrm bits rest of
-           Decoded (d, src) n => Decoded (FpBinary fp (if b = 0x5Dw then FpMin else FpMax) d src) (2 + n)
+           Decoded (d, src) n => Decoded (SseInstr (FpBinary fp (if b = 0x5Dw then FpMin else FpMax) d src)) (2 + n)
          | other => unmatched other)
       else if ps ∧ (b = 0x2Ew ∨ b = 0x2Fw) then
         (case decode_modrm bits rest of
-           Decoded (d, src) n => Decoded (Comis (p = 0x66w) (word_bit 0 b) d src) (2 + n)
+           Decoded (d, src) n => Decoded (SseInstr (Comis (p = 0x66w) (word_bit 0 b) d src)) (2 + n)
          | other => unmatched other)
       (* PSHUFW checks #MF, zeroes TOP, marks all tags valid and writes
          the MMX destination with high bits 0xFFFF. *)
       else if b = 0x70w then
         (case modrm_imm bits 1 rest of
            Decoded (d, src, imm) n =>
-             Decoded (if p = 0w then MmxPackedImm PSHUFW (w2w d) (mmx_operand src) (w2w imm)
-                      else PbinopImm (pshuf_opcode p) d src (w2w imm)) (2 + n)
+             Decoded (if p = 0w then (X87Instr (MmxPackedImm PSHUFW (w2w d) (mmx_operand src) (w2w imm)))
+                      else (SseInstr (PbinopImm (pshuf_opcode p) d src (w2w imm)))) (2 + n)
          | other => unmatched other)
       else if IS_SOME mov then
         (case mov of
            SOME (save, aligned, mem_only) =>
-             (case decode_vec_move VecLoad VecStore VecMov bits save aligned mem_only rest of
+             (case decode_vec_move (λaligned r a. SseInstr (VecLoad aligned r a))
+               (λaligned a r. SseInstr (VecStore aligned a r))
+               (λd s. SseInstr (VecMov d s)) bits save aligned mem_only rest of
                 Decoded i n => Decoded i (2 + n)
               | other => unmatched other)
          | NONE => Rejected)
@@ -1145,28 +1162,28 @@ Definition decode_sse_def:
         (let ssz = if p = 0xF3w then S32 else S64; op = if p = 0xF3w then MOVSS else MOVSD in
            case decode_modrm bits rest of
              Decoded (x, RmMem a) n =>
-               Decoded (if b = 0x10w then MovdXmm ssz x (RmMem a) else Pextr ssz (RmMem a) x 0w) (2 + n)
+               Decoded (if b = 0x10w then (SseInstr (MovdXmm ssz x (RmMem a))) else (SseInstr (Pextr ssz (RmMem a) x 0w))) (2 + n)
            | Decoded (x, RmReg y) n =>
-               Decoded (if b = 0x10w then Pbinop op x (RmReg y) else Pbinop op y (RmReg x)) (2 + n)
+               Decoded (if b = 0x10w then (SseInstr (Pbinop op x (RmReg y))) else (SseInstr (Pbinop op y (RmReg x)))) (2 + n)
            | other => unmatched other)
       else if ps ∧ (b = 0x12w ∨ b = 0x13w ∨ b = 0x16w ∨ b = 0x17w) then
         (let hi = word_bit 2 b in
            case decode_modrm bits rest of
              Decoded (x, RmMem a) n =>
-               Decoded (if word_bit 0 b then Pextr S64 (RmMem a) x (if hi then 1w else 0w)
-                        else Pinsr S64 x (RmMem a) (if hi then 1w else 0w)) (2 + n)
+               Decoded (if word_bit 0 b then (SseInstr (Pextr S64 (RmMem a) x (if hi then 1w else 0w)))
+                        else (SseInstr (Pinsr S64 x (RmMem a) (if hi then 1w else 0w)))) (2 + n)
            | Decoded (x, RmReg y) n =>
                if p = 0x66w ∨ word_bit 0 b then Rejected
-               else Decoded (Pbinop (if hi then MOVLHPS else MOVHLPS) x (RmReg y)) (2 + n)
+               else Decoded (SseInstr (Pbinop (if hi then MOVLHPS else MOVHLPS) x (RmReg y))) (2 + n)
            | other => unmatched other)
       else if ps ∧ b = 0xC6w then
         (case modrm_imm bits 1 rest of
            Decoded (d, src, imm) n =>
-             Decoded (PbinopImm (if p = 0w then SHUFPS else SHUFPD) d src (w2w imm)) (2 + n)
+             Decoded (SseInstr (PbinopImm (if p = 0w then SHUFPS else SHUFPD) d src (w2w imm))) (2 + n)
          | other => unmatched other)
       else if ps ∧ b = 0x50w then
         (case decode_reg_modrm bits rest of
-           Decoded (r, RmReg x) n => Decoded (Movmsk (if p = 0w then S32 else S64) r x) (2 + n)
+           Decoded (r, RmReg x) n => Decoded (SseInstr (Movmsk (if p = 0w then S32 else S64) r x)) (2 + n)
          | other => unmatched other)
       (* MMX immediate shifts take the same transition as PSHUFW. *)
       else if ps ∧ (b = 0x71w ∨ b = 0x72w ∨ b = 0x73w) then
@@ -1179,42 +1196,42 @@ Definition decode_sse_def:
                   else
                     (case DROP n rest of
                        imm::_ =>
-                         Decoded (if p = 0w then MmxShift (packed_shift_op op) (w2w x) imm
-                                  else PshiftImm (packed_shift_op op) x imm) (3 + n)
+                         Decoded (if p = 0w then (X87Instr (MmxShift (packed_shift_op op) (w2w x) imm))
+                                  else (SseInstr (PshiftImm (packed_shift_op op) x imm))) (3 + n)
                      | [] => Truncated))
          | other => unmatched other)
       else if p = 0x66w ∧ b = 0x6Ew then
         (case decode_modrm bits rest of
-           Decoded (x, src) n => Decoded (MovdXmm sz x src) (2 + n)
+           Decoded (x, src) n => Decoded (SseInstr (MovdXmm sz x src)) (2 + n)
          | other => unmatched other)
       else if p = 0x66w ∧ b = 0x7Ew then
         (case decode_modrm bits rest of
-           Decoded (x, dst) n => Decoded (Pextr sz dst x 0w) (2 + n)
+           Decoded (x, dst) n => Decoded (SseInstr (Pextr sz dst x 0w)) (2 + n)
          | other => unmatched other)
       else if p = 0x66w ∧ b = 0xD6w then
         (case decode_modrm bits rest of
-           Decoded (x, RmReg y) n => Decoded (Pbinop MOVQ y (RmReg x)) (2 + n)
-         | Decoded (x, dst) n => Decoded (Pextr S64 dst x 0w) (2 + n)
+           Decoded (x, RmReg y) n => Decoded (SseInstr (Pbinop MOVQ y (RmReg x))) (2 + n)
+         | Decoded (x, dst) n => Decoded (SseInstr (Pextr S64 dst x 0w)) (2 + n)
          | other => unmatched other)
       (* Both moves check #MF, zero TOP and mark all tags valid.
          MOVDQ2Q writes the MMX destination with high bits 0xFFFF. *)
       else if (p = 0xF2w ∨ p = 0xF3w) ∧ b = 0xD6w then
         (case decode_reg_modrm bits rest of
            Decoded (d, RmReg r) n =>
-             Decoded (if p = 0xF2w then Movdq2q (w2w d) r else Movq2dq d (w2w r)) (2 + n)
+             Decoded (if p = 0xF2w then (X87Instr (Movdq2q (w2w d) r)) else (X87Instr (Movq2dq d (w2w r)))) (2 + n)
          | other => unmatched other)
       (* MOVNTQ checks #MF, zeroes TOP and marks all tags valid.
          Its destination is memory. *)
       else if p = 0w ∧ b = 0xE7w then
         (case decode_modrm bits rest of
-           Decoded (r, RmMem a) n => Decoded (MmxStoreQ (RmMem a) (w2w r)) (2 + n)
+           Decoded (r, RmMem a) n => Decoded (X87Instr (MmxStoreQ (RmMem a) (w2w r))) (2 + n)
          | other => unmatched other)
       (* MMX PINSRW checks #MF, zeroes TOP, marks all tags valid and
          writes the MMX destination with high bits 0xFFFF. *)
       else if ps ∧ b = 0xC4w then
         (case modrm_imm bits 1 rest of
-           Decoded (x, src, imm) n => Decoded (if p = 0w then MmxInsert (w2w x) src (w2w imm)
-                      else Pinsr S16 x src (w2w imm)) (2 + n)
+           Decoded (x, src, imm) n => Decoded (if p = 0w then (X87Instr (MmxInsert (w2w x) src (w2w imm)))
+                      else (SseInstr (Pinsr S16 x src (w2w imm)))) (2 + n)
          | other => unmatched other)
       (* MMX PEXTRW, PMOVMSKB and MASKMOVQ check #MF, zero TOP and
          mark all tags valid. Their destinations are GPRs or memory. *)
@@ -1222,14 +1239,14 @@ Definition decode_sse_def:
         (case decode_reg_modrm bits rest of
            Decoded (r, RmReg x) n =>
              if b = 0xD7w then
-               Decoded (if p = 0w then MmxMovmsk r (w2w x) else Movmsk S8 r x) (2 + n)
+               Decoded (if p = 0w then (X87Instr (MmxMovmsk r (w2w x))) else (SseInstr (Movmsk S8 r x))) (2 + n)
              else if b = 0xF7w then
-               Decoded (if p = 0w then MmxMaskmov pf.addr32 pf.seg (w2w r) (w2w x)
-                        else Maskmov pf.addr32 pf.seg r x) (2 + n)
+               Decoded (if p = 0w then (X87Instr (MmxMaskmov pf.addr32 pf.seg (w2w r) (w2w x)))
+                        else (SseInstr (Maskmov pf.addr32 pf.seg r x))) (2 + n)
              else
                (case DROP n rest of
-                  imm::_ => Decoded (if p = 0w then MmxExtract r (w2w x) imm
-                                     else Pextr S16 (RmReg r) x imm) (3 + n)
+                  imm::_ => Decoded (if p = 0w then (X87Instr (MmxExtract r (w2w x) imm))
+                                     else (SseInstr (Pextr S16 (RmReg r) x imm))) (3 + n)
                 | [] => Truncated)
          | other => unmatched other)
       else if p = 0w ∧ b = 0xC3w then
@@ -1259,7 +1276,7 @@ Definition decode_sse_def:
              else case modrm_imm bits 1 rest' of
                     Decoded (x, rm, imm) n =>
                       Decoded (if op = 0xCCw then SimdExt (Sha SHA1RNDS4 x rm (w2w imm))
-                               else MmxPackedImm PALIGNR (w2w x) (mmx_operand rm) (w2w imm)) (3 + n)
+                               else (X87Instr (MmxPackedImm PALIGNR (w2w x) (mmx_operand rm) (w2w imm)))) (3 + n)
                   | other => unmatched other)
       else if p = 0x66w ∧ b = 0x38w then
         (case rest of
@@ -1269,17 +1286,17 @@ Definition decode_sse_def:
                 IS_SOME (aes_opcode op) ∨ op = 0xCFw then
                (case decode_modrm bits rest' of
                   Decoded (d, src) n =>
-                    Decoded (if IS_SOME (pbinop_0f38 op) then Pbinop (THE (pbinop_0f38 op)) d src
-                             else if op = 0x10w then Pblendvb S8 d src
-                             else if op = 0x14w then Pblendvb S32 d src
-                             else if op = 0x15w then Pblendvb S64 d src
-                             else if op = 0x17w then Ptest d src
+                    Decoded (if IS_SOME (pbinop_0f38 op) then (SseInstr (Pbinop (THE (pbinop_0f38 op)) d src))
+                             else if op = 0x10w then (SseInstr (Pblendvb S8 d src))
+                             else if op = 0x14w then (SseInstr (Pblendvb S32 d src))
+                             else if op = 0x15w then (SseInstr (Pblendvb S64 d src))
+                             else if op = 0x17w then (SseInstr (Ptest d src))
                              else if op = 0xCFw then SimdExt (Gfni GF2P8MULB d src 0w)
-                             else AesRound (THE (aes_opcode op)) d src) (3 + n)
+                             else (SseInstr (AesRound (THE (aes_opcode op)) d src))) (3 + n)
                 | other => unmatched other)
              else if op = 0x2Aw then
                (case decode_modrm bits rest' of
-                  Decoded (x, RmMem a) n => Decoded (VecLoad T x a) (3 + n)
+                  Decoded (x, RmMem a) n => Decoded (SseInstr (VecLoad T x a)) (3 + n)
                 | Decoded _ _ => Rejected
                 | other => unmatched other)
              else Rejected)
@@ -1293,30 +1310,30 @@ Definition decode_sse_def:
                  (case modrm_imm bits 1 rest' of
                     Decoded (d, src, imm) n =>
                       Decoded (if word_bit 6 op then
-                                 FpArithmetic (if word_bit 0 op then PD else PS) (FpDot (w2w imm)) d src
-                               else FpArithmetic
+                                 (SseInstr (FpArithmetic (if word_bit 0 op then PD else PS) (FpDot (w2w imm)) d src))
+                               else (SseInstr (FpArithmetic
                                       (if word_bit 1 op then
                                          if word_bit 0 op then SD else SS
                                        else if word_bit 0 op then PD else PS)
-                                      (FpRound (w2w imm)) d src) (3 + n)
+                                      (FpRound (w2w imm)) d src))) (3 + n)
                   | other => unmatched other)
                else if 0x60w ≤₊ op ∧ op ≤₊ 0x63w then
                  (case modrm_imm bits 1 rest' of
                     Decoded (x, rm, imm) n =>
-                      Decoded (Pcmpstr (if op ≤₊ 0x61w then SOME sz else NONE) (word_bit 0 op)
-                                       x rm (w2w imm)) (3 + n)
+                      Decoded (SseInstr (Pcmpstr (if op ≤₊ 0x61w then SOME sz else NONE) (word_bit 0 op)
+                                       x rm (w2w imm))) (3 + n)
                   | other => unmatched other)
                else if IS_SOME (pimm_0f3a op) ∨ IS_SOME lane_sz ∨ IS_SOME (gfni_affine_opcode op) then
                  (case modrm_imm bits 1 rest' of
                     Decoded (x, rm, imm) n =>
                       Decoded (case pimm_0f3a op of
-                                 SOME iop => PbinopImm iop x rm (w2w imm)
+                                 SOME iop => (SseInstr (PbinopImm iop x rm (w2w imm)))
                                | NONE =>
                                    case gfni_affine_opcode op of
                                      SOME gf => SimdExt (Gfni gf x rm (w2w imm))
                                    | NONE =>
-                                       if op <₊ 0x20w then Pextr (THE lane_sz) rm x (w2w imm)
-                                       else Pinsr (THE lane_sz) x rm (w2w imm)) (3 + n)
+                                       if op <₊ 0x20w then (SseInstr (Pextr (THE lane_sz) rm x (w2w imm)))
+                                       else (SseInstr (Pinsr (THE lane_sz) x rm (w2w imm)))) (3 + n)
                   | other => unmatched other)
                else Rejected)
       else Rejected
@@ -1360,10 +1377,10 @@ Definition decode_mmx_move_def:
         Decoded (r, src) n =>
           let mm = w2w r in
             Decoded
-              (if b = 0x6Ew then MmxLoad sz mm src
-               else if b = 0x7Ew then MmxStore sz src mm
-               else if b = 0x6Fw then MmxLoadQ mm (mmx_operand src)
-               else MmxStoreQ (mmx_operand src) mm) (2 + n)
+              (if b = 0x6Ew then (X87Instr (MmxLoad sz mm src))
+               else if b = 0x7Ew then (X87Instr (MmxStore sz src mm))
+               else if b = 0x6Fw then (X87Instr (MmxLoadQ mm (mmx_operand src)))
+               else (X87Instr (MmxStoreQ (mmx_operand src) mm))) (2 + n)
       | other => unmatched other
 End
 
@@ -1399,7 +1416,7 @@ Definition decode_0f_def:
               (b = 0x6Ew ∨ b = 0x6Fw ∨ b = 0x7Ew ∨ b = 0x7Fw) then
         decode_mmx_move pf b rest
       (* EMMS checks pending #MF, clears TOP and empties all tags. *)
-      else if b = 0x77w ∧ ¬pf.opsize ∧ pf.rep = 0w then Decoded Emms 2
+      else if b = 0x77w ∧ ¬pf.opsize ∧ pf.rep = 0w then Decoded (X87Instr Emms) 2
       else if b = 0xAEw ∧ pf.rep = 0xF3w then
         (case rest of
            [] => Truncated
@@ -1423,9 +1440,9 @@ Definition decode_0f_def:
              else case decode_modrm bits rest of
                     Decoded (_, RmMem a) n =>
                       let wide = word_bit 3 rex in
-                        Decoded (if d = 0w then FxSave wide a
-                                 else if d = 1w then FxRestore wide a
-                                 else if d = 2w then Ldmxcsr a else Stmxcsr a) (2 + n)
+                        Decoded (if d = 0w then (X87Instr (FxSave wide a))
+                                 else if d = 1w then (X87Instr (FxRestore wide a))
+                                 else if d = 2w then (SseInstr (Ldmxcsr a)) else (SseInstr (Stmxcsr a))) (2 + n)
                   | other => unmatched other)
       else if b && 0xF0w = 0x40w then
         (case modrm_imm bits 0 rest of
@@ -1650,11 +1667,12 @@ Definition decode_vex_broadcast_def:
   decode_vex_broadcast vex bits op rest =
     let vl = vex_vl vex in
       if vex.w ∨ vex.vvvv ≠ 0w then Rejected
-      else if op = 0x78w then vex_rm (VBroadcast vl BroadcastB) bits rest
-      else if op = 0x79w then vex_rm (VBroadcast vl BroadcastW) bits rest
-      else if op = 0x18w ∨ op = 0x58w then vex_rm (VBroadcast vl BroadcastD) bits rest
-      else if op = 0x59w ∨ op = 0x19w ∧ vex.l then vex_rm (VBroadcast vl BroadcastQ) bits rest
-      else if (op = 0x1Aw ∨ op = 0x5Aw) ∧ vex.l then vex_mem VBroadcast128 bits rest
+      else if op = 0x78w then vex_rm (λd src. AvxInstr (VBroadcast vl BroadcastB d src)) bits rest
+      else if op = 0x79w then vex_rm (λd src. AvxInstr (VBroadcast vl BroadcastW d src)) bits rest
+      else if op = 0x18w ∨ op = 0x58w then vex_rm (λd src. AvxInstr (VBroadcast vl BroadcastD d src)) bits rest
+      else if op = 0x59w ∨ op = 0x19w ∧ vex.l then vex_rm (λd src. AvxInstr (VBroadcast vl BroadcastQ d src)) bits rest
+      else if (op = 0x1Aw ∨ op = 0x5Aw) ∧ vex.l then
+        vex_mem (λd a. AvxInstr (VBroadcast128 d a)) bits rest
       else Rejected
 End
 
@@ -1662,20 +1680,20 @@ Definition decode_vex_lanes_0f38_def:
   decode_vex_lanes_0f38 vex bits op rest =
     let vl = vex_vl vex; v = vex.vvvv; w = vex.w in
       if (op = 0x16w ∨ op = 0x36w) ∧ vex.l ∧ ¬w then
-        vex_rm (λd src. VPerm32 d v src) bits rest
+        vex_rm (λd src. AvxInstr (VPerm32 d v src)) bits rest
       else if (op = 0x0Cw ∨ op = 0x0Dw) ∧ ¬w then
-        vex_rm (λd src. VPermil vl (if word_bit 0 op then PermilQ else PermilD) d v src) bits rest
+        vex_rm (λd src. AvxInstr (VPermil vl (if word_bit 0 op then PermilQ else PermilD) d v src)) bits rest
       else if (op = 0x0Ew ∨ op = 0x0Fw) ∧ ¬w ∧ v = 0w then
-        vex_rm (VTest vl (if word_bit 0 op then TestQ else TestD)) bits rest
+        vex_rm (λd src. AvxInstr (VTest vl (if word_bit 0 op then TestQ else TestD) d src)) bits rest
       else if op = 0x45w ∨ op = 0x47w ∨ op = 0x46w ∧ ¬w then
         let sh = if op = 0x46w then SarvD
                  else if op = 0x47w then (if w then ShlvQ else ShlvD)
                  else if w then ShrvQ else ShrvD in
-          vex_rm (λd src. VShiftVar vl sh d v src) bits rest
+          vex_rm (λd src. AvxInstr (VShiftVar vl sh d v src)) bits rest
       else if (op = 0x8Cw ∨ op = 0x8Ew) ∨ (op && 0xFCw = 0x2Cw ∧ ¬w) then
         let width = if w ∨ word_bit 0 op then MaskQ else MaskD in
-          vex_mem (λr a. if word_bit 1 op then VMaskStore vl width a v r
-                         else VMaskLoad vl width r v a) bits rest
+          vex_mem (λr a. if word_bit 1 op then (AvxInstr (VMaskStore vl width a v r))
+                         else (AvxInstr (VMaskLoad vl width r v a))) bits rest
       else decode_vex_broadcast vex bits op rest
 End
 
@@ -1683,16 +1701,16 @@ Definition decode_vex_lanes_0f3a_def:
   decode_vex_lanes_0f3a vex bits op rest =
     let vl = vex_vl vex; v = vex.vvvv in
       if vex.w then
-        (if vex.l ∧ v = 0w ∧ (op = 0w ∨ op = 1w) then vex_imm VPerm64 bits rest
+        (if vex.l ∧ v = 0w ∧ (op = 0w ∨ op = 1w) then vex_imm (λd src imm8. AvxInstr (VPerm64 d src imm8)) bits rest
          else Rejected)
-      else if op = 2w then vex_imm (λd src. VPblendd vl d v src) bits rest
+      else if op = 2w then vex_imm (λd src imm8. AvxInstr (VPblendd vl d v src imm8)) bits rest
       else if (op = 4w ∨ op = 5w) ∧ v = 0w then
-        vex_imm (VPermilImm vl (if word_bit 0 op then PermilQ else PermilD)) bits rest
+        vex_imm (λd src imm8. AvxInstr (VPermilImm vl (if word_bit 0 op then PermilQ else PermilD) d src imm8)) bits rest
       else if ¬vex.l then Rejected
-      else if op = 0x06w ∨ op = 0x46w then vex_imm (λd src. VPerm2 d v src) bits rest
-      else if op = 0x18w ∨ op = 0x38w then vex_imm (λd src. VInsert128 d v src) bits rest
+      else if op = 0x06w ∨ op = 0x46w then vex_imm (λd src imm8. AvxInstr (VPerm2 d v src imm8)) bits rest
+      else if op = 0x18w ∨ op = 0x38w then vex_imm (λd src imm8. AvxInstr (VInsert128 d v src imm8)) bits rest
       else if (op = 0x19w ∨ op = 0x39w) ∧ v = 0w then
-        vex_imm (λr dst imm. VExtract128 dst r imm) bits rest
+        vex_imm (λr dst imm. AvxInstr (VExtract128 dst r imm)) bits rest
       else Rejected
 End
 
@@ -1718,14 +1736,14 @@ Definition decode_vex_packed_def:
       case bin of
         SOME bop =>
           if vex.l ∧ vex_pbinop_xmm bop ∨ vex_pbinop_unary bop ∧ v ≠ 0w then Rejected
-          else vex_rm (λd src. VPbinop vl bop d v src) bits rest
+          else vex_rm (λd src. AvxInstr (VPbinop vl bop d v src)) bits rest
       | NONE =>
           case imm of
             SOME iop =>
               if vex.l ∧ vex_pimm_xmm iop ∨
                  (iop = PSHUFD ∨ iop = PSHUFLW ∨ iop = PSHUFHW ∨ iop = AESKEYGENASSIST) ∧ v ≠ 0w
               then Rejected
-              else vex_imm (λd src imm8. VPbinopImm vl iop d v src imm8) bits rest
+              else vex_imm (λd src imm8. AvxInstr (VPbinopImm vl iop d v src imm8)) bits rest
           | NONE =>
               if vex.mmap = 1w ∧ p = 0x66w ∧ (op = 0x71w ∨ op = 0x72w ∨ op = 0x73w) then
                 (case decode_reg_modrm bits rest of
@@ -1733,12 +1751,12 @@ Definition decode_vex_packed_def:
                      (case pshift_digit op (w2w group) of
                         SOME sh =>
                           (case DROP n rest of
-                             imm8::_ => Decoded (VPshiftImm vl sh v src imm8) (n + 1)
+                             imm8::_ => Decoded (AvxInstr (VPshiftImm vl sh v src imm8)) (n + 1)
                            | [] => Truncated)
                       | NONE => Rejected)
                  | other => unmatched other)
               else if vex.mmap = 2w ∧ p = 0x66w then
-                (if op = 0x17w ∧ v = 0w then vex_rm (VPtest vl) bits rest
+                (if op = 0x17w ∧ v = 0w then vex_rm (λd src. AvxInstr (VPtest vl d src)) bits rest
                  else if op = 0xCFw ∧ ¬vex.w then
                    vex_rm (λd src. SimdExt (VGfni vl GF2P8MULB d v src 0w)) bits rest
                  else case (if vex.w then NONE else vnni_opcode op) of
@@ -1754,8 +1772,8 @@ Definition decode_vex_packed_def:
                    | NONE => Rejected
                  else if op = 0x4Aw ∨ op = 0x4Bw ∨ op = 0x4Cw then
                    vex_imm (λd src imm8.
-                              VBlendv vl (if op = 0x4Aw then S32 else if op = 0x4Bw then S64 else S8)
-                                d v src ((7 >< 4) imm8)) bits rest
+                              AvxInstr (VBlendv vl (if op = 0x4Aw then S32 else if op = 0x4Bw then S64 else S8)
+                                d v src ((7 >< 4) imm8))) bits rest
                  else Rejected)
               else Rejected
 End
@@ -1771,17 +1789,17 @@ Definition decode_vex_scalar_move_def:
         Decoded (x, RmMem a) n =>
           if p = 0xF2w ∨ p = 0xF3w then
             (if v ≠ 0w then Rejected else
-               Decoded (if direction then Pextr sz (RmMem a) x 0w
-                        else VMovdXmm sz x (RmMem a)) n)
+               Decoded (if direction then (SseInstr (Pextr sz (RmMem a) x 0w))
+                        else (AvxInstr (VMovdXmm sz x (RmMem a)))) n)
           else if direction then
-            (if v ≠ 0w then Rejected else Decoded (Pextr S64 (RmMem a) x half) n)
-          else Decoded (VPinsr S64 x v (RmMem a) half) n
+            (if v ≠ 0w then Rejected else Decoded (SseInstr (Pextr S64 (RmMem a) x half)) n)
+          else Decoded (AvxInstr (VPinsr S64 x v (RmMem a) half)) n
       | Decoded (x, RmReg y) n =>
           if p = 0xF2w ∨ p = 0xF3w then
-            Decoded (if direction then VPbinop V128 scalar y v (RmReg x)
-                     else VPbinop V128 scalar x v (RmReg y)) n
+            Decoded (if direction then (AvxInstr (VPbinop V128 scalar y v (RmReg x)))
+                     else (AvxInstr (VPbinop V128 scalar x v (RmReg y)))) n
           else if p = 0x66w ∨ direction then Rejected
-          else Decoded (VPbinop V128 (if high then MOVLHPS else MOVHLPS) x v (RmReg y)) n
+          else Decoded (AvxInstr (VPbinop V128 (if high then MOVLHPS else MOVHLPS) x v (RmReg y))) n
       | other => unmatched other
 End
 
@@ -1793,7 +1811,9 @@ Definition decode_vex_moves_0f_def:
       case vec_move_opcode p op of
         SOME (save, aligned, mem_only) =>
           if v ≠ 0w then Rejected
-          else decode_vec_move (VVecLoad vl) (VVecStore vl) (VVecMov vl) bits save aligned mem_only rest
+          else decode_vec_move (λaligned r a. AvxInstr (VVecLoad vl aligned r a))
+                (λaligned a r. AvxInstr (VVecStore vl aligned a r))
+                (λd s. AvxInstr (VVecMov vl d s)) bits save aligned mem_only rest
       | NONE =>
           if (p = 0xF2w ∨ p = 0xF3w) ∧ (op = 0x10w ∨ op = 0x11w) ∨
              ps ∧ ¬vex.l ∧ (op = 0x12w ∨ op = 0x13w ∨ op = 0x16w ∨ op = 0x17w) then
@@ -1802,23 +1822,23 @@ Definition decode_vex_moves_0f_def:
             (case decode_reg_modrm bits rest of
                Decoded (r, RmReg x) n =>
                  let width = if op = 0xD7w then S8 else if p = 0w then S32 else S64 in
-                   Decoded (if vex.l then VMovmsk width r x else Movmsk width r x) n
+                   Decoded (if vex.l then (AvxInstr (VMovmsk width r x)) else (SseInstr (Movmsk width r x))) n
              | other => unmatched other)
           else if p ≠ 0x66w ∨ vex.l then Rejected
-          else if op = 0xC4w then vex_imm (λd src imm8. VPinsr S16 d v src imm8) bits rest
+          else if op = 0xC4w then vex_imm (λd src imm8. AvxInstr (VPinsr S16 d v src imm8)) bits rest
           else if v ≠ 0w then Rejected
-          else if op = 0x6Ew then vex_rm (VMovdXmm sz) bits rest
-          else if op = 0x7Ew then vex_rm (λx dst. Pextr sz dst x 0w) bits rest
+          else if op = 0x6Ew then vex_rm (λd src. AvxInstr (VMovdXmm sz d src)) bits rest
+          else if op = 0x7Ew then vex_rm (λx dst. SseInstr (Pextr sz dst x 0w)) bits rest
           else if op = 0xD6w then
             (case decode_modrm bits rest of
-               Decoded (x, RmReg y) n => Decoded (VPbinop V128 MOVQ y 0w (RmReg x)) n
-             | Decoded (x, RmMem a) n => Decoded (Pextr S64 (RmMem a) x 0w) n
+               Decoded (x, RmReg y) n => Decoded (AvxInstr (VPbinop V128 MOVQ y 0w (RmReg x))) n
+             | Decoded (x, RmMem a) n => Decoded (SseInstr (Pextr S64 (RmMem a) x 0w)) n
              | other => unmatched other)
           else if op = 0xC5w then
             (case decode_reg_modrm bits rest of
                Decoded (r, RmReg x) n =>
                  (case DROP n rest of
-                    imm8::_ => Decoded (Pextr S16 (RmReg r) x imm8) (n + 1)
+                    imm8::_ => Decoded (SseInstr (Pextr S16 (RmReg r) x imm8)) (n + 1)
                   | [] => Truncated)
              | other => unmatched other)
           else Rejected
@@ -1829,16 +1849,18 @@ Definition decode_vex_moves_def:
     if vex.mmap = 1w then decode_vex_moves_0f vex bits (vex_pp vex.pp) op rest
     else if vex.pp ≠ 1w then Rejected
     else if vex.mmap = 2w ∧ op = 0x2Aw ∧ vex.vvvv = 0w then
-      decode_vec_move (VVecLoad (vex_vl vex)) (VVecStore (vex_vl vex)) (VVecMov (vex_vl vex)) bits F T T rest
+      decode_vec_move (λaligned r a. AvxInstr (VVecLoad (vex_vl vex) aligned r a))
+                (λaligned a r. AvxInstr (VVecStore (vex_vl vex) aligned a r))
+                (λd s. AvxInstr (VVecMov (vex_vl vex) d s)) bits F T T rest
     else if vex.mmap = 3w ∧ ¬vex.l then
       (let v = vex.vvvv; sz = if vex.w then S64 else S32 in
          if 0x60w ≤₊ op ∧ op ≤₊ 0x63w ∧ v = 0w then
-           vex_imm (VPcmpstr (if word_bit 1 op then VImplicit
-                             else if vex.w then VExplicit64 else VExplicit32) (word_bit 0 op)) bits rest
+           vex_imm (λd src imm8. AvxInstr (VPcmpstr (if word_bit 1 op then VImplicit
+                             else if vex.w then VExplicit64 else VExplicit32) (word_bit 0 op) d src imm8)) bits rest
          else case lane_move_opcode sz op of
                 SOME s =>
-                  if op = 0x20w ∨ op = 0x22w then vex_imm (λd src imm8. VPinsr s d v src imm8) bits rest
-                  else if v = 0w then vex_imm (λx dst imm8. Pextr s dst x imm8) bits rest
+                  if op = 0x20w ∨ op = 0x22w then vex_imm (λd src imm8. AvxInstr (VPinsr s d v src imm8)) bits rest
+                  else if v = 0w then vex_imm (λx dst imm8. SseInstr (Pextr s dst x imm8)) bits rest
                   else Rejected
               | NONE => Rejected)
     else Rejected
@@ -1859,7 +1881,7 @@ Definition decode_vex_mxcsr_def:
       if digit ≠ 2w ∧ digit ≠ 3w then Rejected
       else case decode_modrm bits (m::rest) of
              Decoded (_, RmMem a) n =>
-               Decoded (if digit = 2w then Ldmxcsr a else Stmxcsr a) n
+               Decoded (if digit = 2w then (SseInstr (Ldmxcsr a)) else (SseInstr (Stmxcsr a))) n
            | other => unmatched other
 End
 
@@ -1873,37 +1895,37 @@ Definition decode_vex_fp_0f_def:
       case arith of
         SOME a =>
           if a = SqrtSD ∧ ¬scalar ∧ v ≠ 0w then Rejected
-          else vex_rm (λd src. VFpArith fmt a d v src) bits rest
+          else vex_rm (λd src. AvxInstr (VFpArith fmt a d v src)) bits rest
       | NONE =>
           if op = 0x5Dw ∨ op = 0x5Fw then
-            vex_rm (λd src. VFpMinMax fmt (if op = 0x5Dw then VMin else VMax) d v src) bits rest
+            vex_rm (λd src. AvxInstr (VFpMinMax fmt (if op = 0x5Dw then VMin else VMax) d v src)) bits rest
           else if op = 0xC2w then
-            vex_imm (λd src imm8. VFpCmp fmt d v src imm8) bits rest
+            vex_imm (λd src imm8. AvxInstr (VFpCmp fmt d v src imm8)) bits rest
           else if ¬scalar ∧ (op = 0x2Ew ∨ op = 0x2Fw) ∧ v = 0w then
-            vex_rm (Comis (p = 0x66w) (word_bit 0 op)) bits rest
+            vex_rm (λd src. SseInstr (Comis (p = 0x66w) (word_bit 0 op) d src)) bits rest
           else if (p = 0w ∨ p = 0xF3w) ∧ (op = 0x52w ∨ op = 0x53w) then
             if ¬scalar ∧ v ≠ 0w then Rejected
             else
               let afmt = if scalar then VApproxSs else if vex.l then VApproxPs256 else VApproxPs128 in
-                vex_rm (λd src. VFpApprox afmt (if op = 0x52w then Rsqrt else Rcp) d v src) bits rest
+                vex_rm (λd src. AvxInstr (VFpApprox afmt (if op = 0x52w then Rsqrt else Rcp) d v src)) bits rest
           else if (p = 0x66w ∨ p = 0xF2w) ∧ (op = 0x7Cw ∨ op = 0x7Dw ∨ op = 0xD0w) then
             let h = if op = 0x7Cw then VHadd else if op = 0x7Dw then VHsub else VAddSub in
-              vex_rm (λd src. VFpHorizontal vl (p = 0x66w) h d v src) bits rest
+              vex_rm (λd src. AvxInstr (VFpHorizontal vl (p = 0x66w) h d v src)) bits rest
           else if scalar ∧ op = 0x2Aw then
-            vex_rm (λd src. VCvtSI2Fp (p = 0xF2w) vex.w d v src) bits rest
+            vex_rm (λd src. AvxInstr (VCvtSI2Fp (p = 0xF2w) vex.w d v src)) bits rest
           else if scalar ∧ (op = 0x2Cw ∨ op = 0x2Dw) ∧ v = 0w then
-            vex_rm (VCvtFp2SI (p = 0xF2w) vex.w (op = 0x2Cw)) bits rest
+            vex_rm (λd src. AvxInstr (VCvtFp2SI (p = 0xF2w) vex.w (op = 0x2Cw) d src)) bits rest
           else if scalar ∧ op = 0x5Aw then
-            vex_rm (λd src. VFpConvertScalar (p = 0xF3w) d v src) bits rest
+            vex_rm (λd src. AvxInstr (VFpConvertScalar (p = 0xF3w) d v src)) bits rest
           else if v ≠ 0w then Rejected
           else if op = 0x5Aw then
-            vex_rm (VFpConvert vl (if p = 0w then VCvtPS2PD else VCvtPD2PS)) bits rest
+            vex_rm (λd src. AvxInstr (VFpConvert vl (if p = 0w then VCvtPS2PD else VCvtPD2PS) d src)) bits rest
           else if op = 0x5Bw ∧ p ≠ 0xF2w then
-            vex_rm (VFpConvert vl (if p = 0w then VCvtDQ2PS
-                                  else if p = 0x66w then VCvtPS2DQ else VCvtTPS2DQ)) bits rest
+            vex_rm (λd src. AvxInstr (VFpConvert vl (if p = 0w then VCvtDQ2PS
+                                  else if p = 0x66w then VCvtPS2DQ else VCvtTPS2DQ) d src)) bits rest
           else if op = 0xE6w ∧ p ≠ 0w then
-            vex_rm (VFpConvert vl (if p = 0xF3w then VCvtDQ2PD
-                                  else if p = 0x66w then VCvtTPD2DQ else VCvtPD2DQ)) bits rest
+            vex_rm (λd src. AvxInstr (VFpConvert vl (if p = 0xF3w then VCvtDQ2PD
+                                  else if p = 0x66w then VCvtTPD2DQ else VCvtPD2DQ) d src)) bits rest
           else if op = 0xAEw ∧ p = 0w ∧ ¬vex.l then decode_vex_mxcsr bits rest
           else Rejected
 End
@@ -1918,12 +1940,12 @@ Definition decode_vex_fma_def:
           let arith = if kind = 4w then FmaScalarAdd
                       else if kind = 5w then FmaScalarSub
                       else if kind = 6w then FmaScalarNegAdd else FmaScalarNegSub
-          in vex_rm (λd src. VFmaScalar vex.w arith form d vex.vvvv src) bits rest
+          in vex_rm (λd src. AvxInstr (VFmaScalar vex.w arith form d vex.vvvv src)) bits rest
         else
           let arith = if kind = 3w then (if word_bit 0 op then FmaSubAdd else FmaAddSub)
                       else if kind = 4w then FmaAdd else if kind = 5w then FmaSub
                       else if kind = 6w then FmaNegAdd else FmaNegSub
-          in vex_rm (λd src. VFmaPacked (vex_vl vex) vex.w arith form d vex.vvvv src) bits rest
+          in vex_rm (λd src. AvxInstr (VFmaPacked (vex_vl vex) vex.w arith form d vex.vvvv src)) bits rest
 End
 
 Definition decode_vex_fp_def:
@@ -1931,21 +1953,21 @@ Definition decode_vex_fp_def:
     if vex.mmap = 1w then decode_vex_fp_0f vex bits op rest
     else if vex.pp ≠ 1w then Rejected
     else if vex.mmap = 2w ∧ op = 0x13w ∧ ¬vex.w ∧ vex.vvvv = 0w then
-      vex_rm (VCvtPH2PS (vex_vl vex)) bits rest
+      vex_rm (λd src. AvxInstr (VCvtPH2PS (vex_vl vex) d src)) bits rest
     else if vex.mmap = 2w then decode_vex_fma vex bits op rest
     else if vex.mmap ≠ 3w then Rejected
     else if op = 0x1Dw ∧ ¬vex.w ∧ vex.vvvv = 0w then
-      vex_imm (VCvtPS2PH (vex_vl vex)) bits rest
+      vex_imm (λd src imm8. AvxInstr (VCvtPS2PH (vex_vl vex) d src imm8)) bits rest
     else if 0x08w ≤₊ op ∧ op ≤₊ 0x0Bw then
       let scalar = word_bit 1 op; wide = word_bit 0 op;
           fmt = vex_fp_format (vex_vl vex)
                   (if scalar then (if wide then 0xF2w else 0xF3w)
                    else if wide then 0x66w else 0w)
       in if ¬scalar ∧ vex.vvvv ≠ 0w then Rejected
-         else vex_imm (λd src imm8. VFpRound fmt d vex.vvvv src imm8) bits rest
+         else vex_imm (λd src imm8. AvxInstr (VFpRound fmt d vex.vvvv src imm8)) bits rest
     else if op = 0x40w ∨ op = 0x41w ∧ ¬vex.l then
       let fmt = if op = 0x41w then VDotPd128 else if vex.l then VDotPs256 else VDotPs128 in
-        vex_imm (λd src imm8. VFpDot fmt d vex.vvvv src imm8) bits rest
+        vex_imm (λd src imm8. AvxInstr (VFpDot fmt d vex.vvvv src imm8)) bits rest
     else Rejected
 End
 
@@ -1953,16 +1975,16 @@ Definition decode_vex_op_def:
   decode_vex_op pf vex op rest =
     let bits = (vex.r, vex.x, vex.b, pf.addr32, pf.seg) in
       if vex.mmap = 1w ∧ op = 0x77w ∧ vex.pp = 0w ∧ vex.vvvv = 0w then
-        Decoded (if vex.l then Vzeroall else Vzeroupper) 0
+        Decoded (if vex.l then (AvxInstr Vzeroall) else (AvxInstr Vzeroupper)) 0
       else if vex.mmap = 1w ∧ op = 0xF7w ∧ vex.pp = 1w ∧ ¬vex.l ∧ vex.vvvv = 0w then
         (case decode_reg_modrm bits rest of
            Decoded (x, RmReg m) n =>
-             Decoded (VMaskmovdqu (memory_address pf.addr32 pf.seg (Mem (SOME 7w) NONE 0w 0w)) x m) n
+             Decoded (AvxInstr (VMaskmovdqu (memory_address pf.addr32 pf.seg (Mem (SOME 7w) NONE 0w 0w)) x m)) n
          | other => unmatched other)
       else if vex.mmap = 2w ∧ vex.pp = 1w ∧ (7 >< 2) op = (0x24w:word6) then
         (case decode_vsib bits vex.vvvv rest of
            Decoded (dst, addr) n =>
-             Decoded (VGather (vex_gather_shape vex.l (word_bit 0 op) vex.w) dst addr vex.vvvv) n
+             Decoded (AvxInstr (VGather (vex_gather_shape vex.l (word_bit 0 op) vex.w) dst addr vex.vvvv)) n
          | other => unmatched other)
       else
         case decode_vex_packed vex bits op rest of
@@ -2007,66 +2029,66 @@ Definition decode_x87_reg_def:
   decode_x87_reg op (m:word8) =
     let d = (5 >< 3) m : word3; r = (2 >< 0) m : word3 in
       if (op = 0xD8w ∨ op = 0xDCw) ∧ (d = 2w ∨ d = 3w) ∨ op = 0xDEw ∧ d = 2w then
-        SOME (X87Compare F F (if d = 3w ∨ op = 0xDEw then 1 else 0) r)
-      else if op = 0xDEw ∧ m = 0xD9w then SOME (X87Compare F F 2 1w)
-      else if op = 0xDAw ∧ m = 0xE9w then SOME (X87Compare T F 2 1w)
+        SOME (X87Instr (X87Compare F F (if d = 3w ∨ op = 0xDEw then 1 else 0) r))
+      else if op = 0xDEw ∧ m = 0xD9w then SOME (X87Instr (X87Compare F F 2 1w))
+      else if op = 0xDAw ∧ m = 0xE9w then SOME (X87Instr (X87Compare T F 2 1w))
       else if (op = 0xDBw ∨ op = 0xDFw) ∧ (d = 5w ∨ d = 6w) then
-        SOME (X87Compare (d = 5w) T (if op = 0xDFw then 1 else 0) r)
+        SOME (X87Instr (X87Compare (d = 5w) T (if op = 0xDFw then 1 else 0) r))
       else if (op = 0xDAw ∨ op = 0xDBw) ∧ d <₊ 4w then
         let cc = if d = 3w then 10w else 2w + 2w * w2w d in
-          SOME (X87Cmov (cc + if op = 0xDBw then 1w else 0w) r)
+          SOME (X87Instr (X87Cmov (cc + if op = 0xDBw then 1w else 0w) r))
       else if op = 0xD8w ∨ op = 0xDCw ∨ op = 0xDEw then
         let dst = (op ≠ 0xD8w);
             form = if ¬dst then X87ToTop else if op = 0xDCw then X87ToStack else X87ToStackPop
-        in OPTION_MAP (λarith. X87Arith arith form r) (decode_x87_arith dst d)
+        in OPTION_MAP (λarith. X87Instr (X87Arith arith form r)) (decode_x87_arith dst d)
       else if op = 0xD9w then
-        if m = 0xFAw then SOME X87Sqrt
-        else if d = 0w then SOME (X87LoadStack r)
-        else if d = 1w then SOME (X87Exchange r)
-        else if m = 0xD0w then SOME (X87Control X87Nop)
-        else if d = 3w then SOME (X87StoreStack X87CopyPopNoCheck r)
-        else if m = 0xF6w then SOME (X87Control X87DecTop)
-        else if m = 0xF7w then SOME (X87Control X87IncTop)
-        else if m = 0xE0w then SOME (X87Sign T)
-        else if m = 0xE1w then SOME (X87Sign F)
-        else if m = 0xE4w then SOME X87Test
-        else if m = 0xE5w then SOME X87Examine
-        else if m = 0xE8w then SOME (X87LoadConst X87One)
-        else if m = 0xE9w then SOME (X87LoadConst X87L2T)
-        else if m = 0xEAw then SOME (X87LoadConst X87L2E)
-        else if m = 0xEBw then SOME (X87LoadConst X87Pi)
-        else if m = 0xECw then SOME (X87LoadConst X87Lg2)
-        else if m = 0xEDw then SOME (X87LoadConst X87Ln2)
-        else if m = 0xEEw then SOME (X87LoadConst X87Zero)
-        else if m = 0xF0w then SOME (X87Trans X87Exp2m1)
-        else if m = 0xF1w then SOME (X87Trans X87Log2)
-        else if m = 0xF2w then SOME (X87Trans X87Tan)
-        else if m = 0xF3w then SOME (X87Trans X87Atan)
-        else if m = 0xF4w then SOME X87Extract
-        else if m = 0xF5w then SOME (X87Remainder T)
-        else if m = 0xF8w then SOME (X87Remainder F)
-        else if m = 0xF9w then SOME (X87Trans X87Log2p1)
-        else if m = 0xFBw then SOME (X87Trans X87SinCos)
-        else if m = 0xFCw then SOME X87Round
-        else if m = 0xFDw then SOME X87Scale
-        else if m = 0xFEw then SOME (X87Trans X87Sin)
-        else if m = 0xFFw then SOME (X87Trans X87Cos)
+        if m = 0xFAw then SOME (X87Instr X87Sqrt)
+        else if d = 0w then SOME (X87Instr (X87LoadStack r))
+        else if d = 1w then SOME (X87Instr (X87Exchange r))
+        else if m = 0xD0w then SOME (X87Instr (X87Control X87Nop))
+        else if d = 3w then SOME (X87Instr (X87StoreStack X87CopyPopNoCheck r))
+        else if m = 0xF6w then SOME (X87Instr (X87Control X87DecTop))
+        else if m = 0xF7w then SOME (X87Instr (X87Control X87IncTop))
+        else if m = 0xE0w then SOME (X87Instr (X87Sign T))
+        else if m = 0xE1w then SOME (X87Instr (X87Sign F))
+        else if m = 0xE4w then SOME (X87Instr X87Test)
+        else if m = 0xE5w then SOME (X87Instr X87Examine)
+        else if m = 0xE8w then SOME (X87Instr (X87LoadConst X87One))
+        else if m = 0xE9w then SOME (X87Instr (X87LoadConst X87L2T))
+        else if m = 0xEAw then SOME (X87Instr (X87LoadConst X87L2E))
+        else if m = 0xEBw then SOME (X87Instr (X87LoadConst X87Pi))
+        else if m = 0xECw then SOME (X87Instr (X87LoadConst X87Lg2))
+        else if m = 0xEDw then SOME (X87Instr (X87LoadConst X87Ln2))
+        else if m = 0xEEw then SOME (X87Instr (X87LoadConst X87Zero))
+        else if m = 0xF0w then SOME (X87Instr (X87Trans X87Exp2m1))
+        else if m = 0xF1w then SOME (X87Instr (X87Trans X87Log2))
+        else if m = 0xF2w then SOME (X87Instr (X87Trans X87Tan))
+        else if m = 0xF3w then SOME (X87Instr (X87Trans X87Atan))
+        else if m = 0xF4w then SOME (X87Instr X87Extract)
+        else if m = 0xF5w then SOME (X87Instr (X87Remainder T))
+        else if m = 0xF8w then SOME (X87Instr (X87Remainder F))
+        else if m = 0xF9w then SOME (X87Instr (X87Trans X87Log2p1))
+        else if m = 0xFBw then SOME (X87Instr (X87Trans X87SinCos))
+        else if m = 0xFCw then SOME (X87Instr X87Round)
+        else if m = 0xFDw then SOME (X87Instr X87Scale)
+        else if m = 0xFEw then SOME (X87Instr (X87Trans X87Sin))
+        else if m = 0xFFw then SOME (X87Instr (X87Trans X87Cos))
         else NONE
       else if op = 0xDBw then
-        if m = 0xE0w then SOME (X87Control X87EnableInterrupts)
-        else if m = 0xE1w then SOME (X87Control X87DisableInterrupts)
-        else if m = 0xE2w then SOME (X87Control X87Clear)
-        else if m = 0xE3w then SOME (X87Control X87Init)
-        else if m = 0xE4w then SOME (X87Control X87SetProtectedMode)
+        if m = 0xE0w then SOME (X87Instr (X87Control X87EnableInterrupts))
+        else if m = 0xE1w then SOME (X87Instr (X87Control X87DisableInterrupts))
+        else if m = 0xE2w then SOME (X87Instr (X87Control X87Clear))
+        else if m = 0xE3w then SOME (X87Instr (X87Control X87Init))
+        else if m = 0xE4w then SOME (X87Instr (X87Control X87SetProtectedMode))
         else NONE
       else if op = 0xDDw ∨ op = 0xDFw then
-        if d = 0w then SOME (X87Free (op = 0xDFw) r)
-        else if d = 1w then SOME (X87Exchange r)
-        else if d = 2w ∧ op = 0xDDw then SOME (X87StoreStack X87Copy r)
-        else if d = 2w ∨ d = 3w then SOME (X87StoreStack X87CopyPop r)
+        if d = 0w then SOME (X87Instr (X87Free (op = 0xDFw) r))
+        else if d = 1w then SOME (X87Instr (X87Exchange r))
+        else if d = 2w ∧ op = 0xDDw then SOME (X87Instr (X87StoreStack X87Copy r))
+        else if d = 2w ∨ d = 3w then SOME (X87Instr (X87StoreStack X87CopyPop r))
         else if op = 0xDDw ∧ (d = 4w ∨ d = 5w) then
-          SOME (X87Compare T F (if d = 5w then 1 else 0) r)
-        else if op = 0xDFw ∧ m = 0xE0w then SOME (X87StoreSW (RmReg 0w))
+          SOME (X87Instr (X87Compare T F (if d = 5w then 1 else 0) r))
+        else if op = 0xDFw ∧ m = 0xE0w then SOME (X87Instr (X87StoreSW (RmReg 0w)))
         else NONE
       else NONE
 End
@@ -2074,32 +2096,32 @@ End
 Definition decode_x87_mem_def:
   decode_x87_mem short op (d:word3) a =
     if op = 0xD8w ∨ op = 0xDCw then
-      if d = 2w ∨ d = 3w then SOME (X87CompareMem (op = 0xDCw) (d = 3w) a)
-      else OPTION_MAP (λarith. X87ArithMem arith (op = 0xDCw) a) (decode_x87_arith F d)
+      if d = 2w ∨ d = 3w then SOME (X87Instr (X87CompareMem (op = 0xDCw) (d = 3w) a))
+      else OPTION_MAP (λarith. X87Instr (X87ArithMem arith (op = 0xDCw) a)) (decode_x87_arith F d)
     else if op = 0xDAw ∨ op = 0xDEw then
       let sz = if op = 0xDAw then S32 else S16 in
-        if d = 2w ∨ d = 3w then SOME (X87CompareInt sz (d = 3w) a)
-        else OPTION_MAP (λarith. X87ArithInt arith sz a) (decode_x87_arith F d)
+        if d = 2w ∨ d = 3w then SOME (X87Instr (X87CompareInt sz (d = 3w) a))
+        else OPTION_MAP (λarith. X87Instr (X87ArithInt arith sz a)) (decode_x87_arith F d)
     else if op = 0xD9w ∨ op = 0xDDw then
       let dbl = (op = 0xDDw) in
-        if d = 0w then SOME (X87LoadFloat dbl a)
-        else if dbl ∧ d = 1w then SOME (X87StoreInt X87IntTruncate S64 a)
-        else if d = 2w ∨ d = 3w then SOME (X87StoreFloat dbl (d = 3w) a)
-        else if d = 4w then SOME (X87RestoreEnv short dbl a)
-        else if ¬dbl ∧ d = 5w then SOME (X87LoadCW a)
-        else if d = 6w then SOME (X87SaveEnv short dbl a)
-        else if d = 7w then SOME (if dbl then X87StoreSW (RmMem a) else X87StoreCW a)
+        if d = 0w then SOME (X87Instr (X87LoadFloat dbl a))
+        else if dbl ∧ d = 1w then SOME (X87Instr (X87StoreInt X87IntTruncate S64 a))
+        else if d = 2w ∨ d = 3w then SOME (X87Instr (X87StoreFloat dbl (d = 3w) a))
+        else if d = 4w then SOME (X87Instr (X87RestoreEnv short dbl a))
+        else if ¬dbl ∧ d = 5w then SOME (X87Instr (X87LoadCW a))
+        else if d = 6w then SOME (X87Instr (X87SaveEnv short dbl a))
+        else if d = 7w then SOME (if dbl then (X87Instr (X87StoreSW (RmMem a))) else (X87Instr (X87StoreCW a)))
         else NONE
     else if op = 0xDBw ∨ op = 0xDFw then
       let sz = if op = 0xDBw then S32 else S16 in
-        if d = 0w then SOME (X87LoadInt sz a)
-        else if d = 1w then SOME (X87StoreInt X87IntTruncate sz a)
-        else if d = 2w then SOME (X87StoreInt X87IntStore sz a)
-        else if d = 3w then SOME (X87StoreInt X87IntPop sz a)
-        else if op = 0xDFw ∧ d = 4w then SOME (X87LoadBCD a)
-        else if d = 5w then SOME (if op = 0xDBw then X87Load80 a else X87LoadInt S64 a)
-        else if op = 0xDFw ∧ d = 6w then SOME (X87StoreBCD a)
-        else if d = 7w then SOME (if op = 0xDBw then X87Store80 a else X87StoreInt X87IntPop S64 a)
+        if d = 0w then SOME (X87Instr (X87LoadInt sz a))
+        else if d = 1w then SOME (X87Instr (X87StoreInt X87IntTruncate sz a))
+        else if d = 2w then SOME (X87Instr (X87StoreInt X87IntStore sz a))
+        else if d = 3w then SOME (X87Instr (X87StoreInt X87IntPop sz a))
+        else if op = 0xDFw ∧ d = 4w then SOME (X87Instr (X87LoadBCD a))
+        else if d = 5w then SOME (if op = 0xDBw then (X87Instr (X87Load80 a)) else (X87Instr (X87LoadInt S64 a)))
+        else if op = 0xDFw ∧ d = 6w then SOME (X87Instr (X87StoreBCD a))
+        else if d = 7w then SOME (if op = 0xDBw then (X87Instr (X87Store80 a)) else (X87Instr (X87StoreInt X87IntPop S64 a)))
         else NONE
     else NONE
 End
@@ -2192,7 +2214,7 @@ Definition decode_one_def:
          else Decoded (Xchg sz (RmReg rb) (RmReg 0w)) 1)
       else if op = 0x98w then Decoded (Cbw sz) 1
       else if op = 0x99w then Decoded (Cwd sz) 1
-      else if op = 0x9Bw then Decoded (X87Control X87Wait) 1
+      else if op = 0x9Bw then Decoded (X87Instr (X87Control X87Wait)) 1
       else if op = 0x9Cw then Decoded (Pushf ssz) 1
       else if op = 0x9Dw then Decoded (Popf ssz) 1
       else if op = 0x9Ew then Decoded Sahf 1
@@ -6001,7 +6023,811 @@ Definition execute_simd_ext_def:
                with rip := s.rip + n2w len))
 End
 
-Definition execute_with_def:
+Definition execute_x87_mmx_def:
+  execute_x87_mmx ops (cpu:x86_cpu) (u:eflags) (X87Arith op form i) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; r = x.top + i;
+           (dst, src) = if form = X87ToTop then (x.top, r) else (r, x.top)
+       in if x87_pending x then Fault Unsupported else
+         let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                     (word_bit 4 x.fcw) F (x87_read_phys ops x dst) (x87_read_phys ops x src)
+         in x87_arith_write ops u dst (form = X87ToStackPop)
+              (x87_empty x dst ∨ x87_empty x src) calc len s) ∧
+  execute_x87_mmx ops cpu u (X87ArithMem op double a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case x87_arith_load ops double (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME (operand, denormal) =>
+             let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                          (word_bit 4 x.fcw) denormal (x87_read_phys ops x x.top) operand
+             in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
+  execute_x87_mmx ops cpu u X87Sqrt len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         let calc = f80_sqrt (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                      (x87_read_phys ops x x.top)
+         in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
+  execute_x87_mmx ops cpu u (X87ArithInt op sz a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case load ops (size_bytes sz) (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME w =>
+             let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
+                          (word_bit 4 x.fcw) F (x87_read_phys ops x x.top) (x87_load_integer sz w)
+             in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
+  execute_x87_mmx ops cpu u (X87Compare quiet int_flags pops i) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + i;
+           empty = (x87_empty x x.top ∨ x87_empty x src);
+           a = x87_read_phys ops x x.top;
+           b = x87_read_phys ops x src
+       in if x87_pending x then Fault Unsupported
+          else x87_compare_result int_flags pops empty (f80_compare quiet F a b) len s) ∧
+  execute_x87_mmx ops cpu u (X87CompareMem dbl pop a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case x87_arith_load ops dbl (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME (w, denormal) =>
+             x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
+               (f80_compare F denormal (x87_read_phys ops x x.top) w) len s) ∧
+  execute_x87_mmx ops cpu u (X87CompareInt sz pop a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+         case load ops (size_bytes sz) (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME w =>
+             x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
+               (f80_compare F F (x87_read_phys ops x x.top) (x87_load_integer sz w)) len s) ∧
+  execute_x87_mmx ops cpu u X87Test len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+           x87_compare_result F 0 (x87_empty x x.top)
+             (f80_compare F F (x87_read_phys ops x x.top) 0w) len s) ∧
+  execute_x87_mmx ops cpu u X87Examine len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; v = x87_read_phys ops x x.top in
+         if x87_pending x then Fault Unsupported else
+           Next (s with <| x87 := x87_cc (x87_examine (x87_empty x x.top) v) (f80_sign v) x;
+                           rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (X87Cmov cc i) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + i;
+           empty = (x87_empty x x.top ∨ x87_empty x src)
+       in if x87_pending x ∨ empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+          else
+            let y = if empty then x87_stack_status u T F x else x87_cc u u.OF x;
+                z = if empty ∨ condition cc s.flags then
+                      x87_write_phys ops x.top
+                        (if empty then x87_indefinite else x87_read_phys ops x src) y
+                    else y
+            in Next (s with <| x87 := z; rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (X87Sign flip) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; v = x87_read_phys ops x x.top; sign = (1w:word80) << 79 in
+         if x87_pending x then Fault Unsupported else
+           x87_arith_write ops u x.top F (x87_empty x x.top)
+             (if flip then v ?? sign else v && ¬sign, 0w, F) len s) ∧
+  execute_x87_mmx ops cpu u (X87LoadFloat dbl a) len s =
+    x87_record_result ops len s (SOME a)
+      (if x87_pending s.x87 then Fault Unsupported else
+         case x87_arith_load ops dbl (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME (v, denormal) => x87_push_float ops u denormal v len s) ∧
+  execute_x87_mmx ops cpu u (X87StoreFloat dbl pop a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87; empty = x87_empty x x.top;
+           v = if empty then x87_indefinite else x87_read_phys ops x x.top;
+           m = fp_rounding (w2w x.fcw << 3);
+           sz = if dbl then S64 else S32;
+           (value, flags, up) = if dbl then f80_narrow 52 11 m (word_bit 4 x.fcw) v
+                               else f80_narrow 23 8 m (word_bit 4 x.fcw) v
+       in if x87_pending x then Fault Unsupported else
+           x87_store_result ops u sz pop a (value, if empty then 0x41w else flags, up) len s) ∧
+  execute_x87_mmx ops cpu u (X87LoadInt sz a) len s =
+    x87_record_result ops len s (SOME a)
+      (if x87_pending s.x87 then Fault Unsupported else
+         case load ops (size_bytes sz) (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME w => x87_push ops u F (x87_load_integer sz w) len s) ∧
+  execute_x87_mmx ops cpu u (X87StoreInt mode sz a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87; bits = 8 * size_bytes sz; truncate = (mode = X87IntTruncate);
+           m = if truncate then roundTowardZero else fp_rounding (w2w x.fcw << 3);
+           (value, flags, up) = if x87_empty x x.top then (1w << (bits - 1), 0x41w, F)
+                               else f80_to_integer bits m (x87_read_phys ops x x.top)
+       in if x87_pending x then Fault Unsupported else
+           x87_store_result ops u sz (mode ≠ X87IntStore) a (value, flags, up) len s) ∧
+  execute_x87_mmx ops cpu u (X87LoadConst k) len s =
+    x87_record_result ops len s NONE
+      (if x87_pending s.x87 then Fault Unsupported else
+         x87_push ops u F (x87_constant_word k (fp_rounding (w2w s.x87.fcw << 3))) len s) ∧
+  execute_x87_mmx ops cpu u X87Round len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+           x87_arith_write ops u x.top F (x87_empty x x.top)
+             (f80_round_integral (fp_rounding (w2w x.fcw << 3)) (x87_read_phys ops x x.top)) len s) ∧
+  execute_x87_mmx ops cpu u X87Scale len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + 1w in
+         if x87_pending x then Fault Unsupported else
+           x87_arith_write ops u x.top F (x87_empty x x.top ∨ x87_empty x src)
+             (f80_scale (fp_rounding (w2w x.fcw << 3)) (word_bit 4 x.fcw)
+                (x87_read_phys ops x x.top) (x87_read_phys ops x src)) len s) ∧
+  execute_x87_mmx ops cpu u X87Extract len s =
+    x87_record_result ops len s NONE
+      (if x87_pending s.x87 then Fault Unsupported else
+         x87_extract_result ops u (x87_read_phys ops s.x87 s.x87.top) len s) ∧
+  execute_x87_mmx ops cpu u (X87Remainder nearest) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; src = x.top + 1w in
+         if x87_pending x then Fault Unsupported
+         else if x87_empty x x.top ∨ x87_empty x src then
+           x87_arith_write ops u x.top F T (x87_indefinite, 0w, F) len s
+         else
+           let a = x87_read_phys ops x x.top; b = x87_read_phys ops x src in
+           case f80_remainder nearest (word_bit 4 x.fcw) a b of
+             NONE =>
+               (case cpu.fprem_partial nearest a b of
+                  NONE => Fault Unsupported
+                | SOME v =>
+                    let denormal = if f80_denormal (f80_class a) ∨ f80_denormal (f80_class b)
+                                   then 2w else 0w;
+                        underflow = if ¬word_bit 4 x.fcw ∧ f80_class v = B80Subnormal
+                                    then 16w else 0w
+                    in x87_remainder_write ops (u with PF := T)
+                         (v, denormal || underflow, NONE) len s)
+           | SOME calc => x87_remainder_write ops u calc len s) ∧
+  execute_x87_mmx ops cpu u (X87Trans op) len s =
+    x87_record_result ops len s NONE
+      (x87_trans_execute ops cpu u op len s) ∧
+  execute_x87_mmx ops cpu u (X87LoadBCD a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported
+         else case load80 ops (address_of ops s len a) s of
+                NONE => Fault Load
+              | SOME v =>
+                  if ¬x87_empty x (x.top - 1w) then x87_push ops u F 0w len s
+                  else case x87_bcd_load cpu v of
+                         NONE => Fault Unsupported
+                       | SOME value => x87_push ops u F value len s) ∧
+  execute_x87_mmx ops cpu u (X87StoreBCD a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported
+         else
+           let calc = if x87_empty x x.top then (x87_bcd_indefinite, 0x41w, F)
+                      else x87_bcd_store (fp_rounding (w2w x.fcw << 3))
+                             (x87_read_phys ops x x.top)
+           in x87_bcd_write ops u (address_of ops s len a) calc len s) ∧
+  execute_x87_mmx ops cpu u (X87RestoreEnv short full a) len s =
+    x87_restore_env_mem ops short full (address_of ops s len a) len s ∧
+  execute_x87_mmx ops cpu u (X87SaveEnv short full a) len s =
+    x87_save_env_mem ops cpu short full (address_of ops s len a) len s ∧
+  execute_x87_mmx ops cpu u (FxSave wide a) len s =
+    fxsave_mem ops cpu wide (address_of ops s len a) len s ∧
+  execute_x87_mmx ops cpu u (FxRestore wide a) len s =
+    fxrstor_mem ops wide (address_of ops s len a) len s ∧
+  execute_x87_mmx ops cpu u (X87Load80 a) len s =
+    x87_record_result ops len s (SOME a)
+      (if x87_pending s.x87 then Fault Unsupported else
+         case load80 ops (address_of ops s len a) s of
+           NONE => Fault Load
+         | SOME v => x87_push ops u F v len s) ∧
+  execute_x87_mmx ops cpu u (X87LoadStack i) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; r = x.top + i in
+         if x87_pending x then Fault Unsupported
+         else x87_push ops u (x87_empty x r) (x87_read_phys ops x r) len s) ∧
+  execute_x87_mmx ops cpu u (X87Store80 a) len s =
+    x87_record_result ops len s (SOME a)
+      (let x = s.x87; st_empty = x87_empty x x.top in
+         if x87_pending x ∨ st_empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+         else
+           let adr = address_of ops s len a;
+               v = if st_empty then x87_indefinite else x87_read_phys ops x x.top;
+               y = x87_pop (x87_stack_status u st_empty F x)
+           in next_rip len (store80 ops adr v (s with x87 := y))) ∧
+  execute_x87_mmx ops cpu u (X87StoreStack x87_mode i) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; st_empty = x87_empty x x.top;
+           x87_fault = (st_empty ∧ x87_mode ≠ X87CopyPopNoCheck)
+       in
+         if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+         else
+           let y = x87_stack_status u x87_fault F x;
+               v = if x87_fault then x87_indefinite else x87_read_phys ops x x.top;
+               z = if st_empty ∧ ¬x87_fault then y else x87_write_phys ops (x.top + i) v y
+           in
+             Next (s with <| x87 := (if x87_mode = X87Copy then z else x87_pop z);
+                             rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (X87Exchange i) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87; r = x.top + i;
+           e0 = x87_empty x x.top; ei = x87_empty x r; x87_fault = (e0 ∨ ei)
+       in
+         if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
+         else
+           let v0 = if e0 then x87_indefinite else x87_read_phys ops x x.top;
+               vi = if ei then x87_indefinite else x87_read_phys ops x r;
+               y = x87_write_phys ops r v0 (x87_stack_status u x87_fault F x)
+           in Next (s with <| x87 := x87_write_phys ops x.top vi y;
+                              rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (X87Free pop i) len s =
+    x87_record_result ops len s NONE
+      (let x = s.x87 in
+         if x87_pending x then Fault Unsupported else
+           let y = x87_free (x.top + i) (x87_cc u u.OF x) in
+             Next (s with <| x87 := (if pop then x87_pop y else y);
+                             rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (X87Control op) len s =
+    (let result = case x87_control u op s.x87 of
+          NONE => Fault Unsupported
+        | SOME x => Next (s with <| x87 := x; rip := s.rip + n2w len |>)
+     in if op = X87Nop ∨ op = X87IncTop ∨ op = X87DecTop then
+          x87_record_result ops len s NONE result
+        else result) ∧
+  execute_x87_mmx ops cpu u (X87LoadCW a) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case load ops 2 (address_of ops s len a) s of
+         NONE => Fault Load
+       | SOME v =>
+           let x = s.x87 with fcw := (w2w v && 0x1F3Fw) || 0x0040w;
+               fsw = (x.fsw && ¬0x8080w) || (if x87_pending x then 0x8080w else 0w)
+           in Next (s with <| x87 := x87_cc u u.OF (x with fsw := fsw);
+                              rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (X87StoreCW a) len s =
+    next_rip len (store ops 2 (address_of ops s len a) (w2w s.x87.fcw)
+                  (s with x87 := x87_cc u u.OF s.x87)) ∧
+  execute_x87_mmx ops cpu u (X87StoreSW d) len s =
+    next_rip len (write_operand ops S16 (s with x87 := x87_cc u u.OF s.x87)
+                    len d (w2w (x87_status_word s.x87))) ∧
+  execute_x87_mmx ops cpu u (MmxLoad sz r src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case read_operand ops sz s len src of
+         NONE => Fault Load
+       | SOME v => Next (s with <| x87 := mmx_write ops r v s.x87;
+                                   rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxStore sz d r) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       next_rip len (write_operand ops sz (s with x87 := x87_mmx s.x87)
+                    len d (w2w (x87_read_phys ops s.x87 r)))) ∧
+  execute_x87_mmx ops cpu u (MmxLoadQ r src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case mmx_read_q ops s len src of
+         NONE => Fault Load
+       | SOME v => Next (s with <| x87 := mmx_write ops r v s.x87;
+                                   rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxStoreQ d r) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       next_rip len (mmx_write_q ops len d (w2w (x87_read_phys ops s.x87 r)) s)) ∧
+  execute_x87_mmx ops cpu u (MmxPacked op d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let v = case src of
+                 RmMem a =>
+                   if op = PUNPCKLBW ∨ op = PUNPCKLWD ∨ op = PUNPCKLDQ then
+                     load ops 4 (address_of ops s len a) s
+                   else mmx_read_q ops s len src
+               | _ => mmx_read_q ops s len src
+       in case v of
+            NONE => Fault Load
+          | SOME b =>
+              let a : word64 = w2w (x87_read_phys ops s.x87 d);
+                  r = pbinop_result 64 op (w2w a) (w2w b)
+              in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                                 rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxPackedImm op d src imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case mmx_read_q ops s len src of
+         NONE => Fault Load
+       | SOME b =>
+           let a : word64 = w2w (x87_read_phys ops s.x87 d);
+               r = pimm_result 64 op (w2w a) (w2w b) imm
+           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                              rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxShift op d imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 d);
+           r = pbinop_result 64 op (w2w a) (w2w imm)
+       in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                          rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxInsert d src imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       case read_operand ops S16 s len src of
+         NONE => Fault Load
+       | SOME v =>
+           let a : word64 = w2w (x87_read_phys ops s.x87 d);
+               r = insert_lane 16 (w2n (w2w imm : word2)) (w2w a) (w2w v)
+           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                              rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxExtract d src imm) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 src);
+           r : word16 = w2w (a >>> (16 * w2n (w2w imm : word2)))
+       in Next (write_reg ops d (w2w r) s
+                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxMovmsk d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 src)
+       in Next (write_reg ops d (byte_signs 8 (w2w a)) s
+                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (MmxMaskmov a32 seg src mask) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let off = read_reg ops s 7w && size_mask (addr_reg_size a32);
+           a = segment_base seg s + off
+       in
+         (* Write permission includes Read across the entire operand. *)
+         if access_ok ops Write 8 s a then
+           let v : word64 = w2w (x87_read_phys ops s.x87 src);
+               m : word64 = w2w (x87_read_phys ops s.x87 mask)
+           in Next (write_masked_bytes ops 8 a (w2w v) (w2w m) s
+                    with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)
+         else Fault Store) ∧
+  execute_x87_mmx ops cpu u (Movdq2q d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       Next (s with <| x87 := mmx_write ops d (w2w (read_xmm ops s src)) s.x87;
+                       rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (Movq2dq d src) len s =
+    (if x87_pending s.x87 then Fault Unsupported else
+       let a : word64 = w2w (x87_read_phys ops s.x87 src)
+       in Next (write_xmm ops d (w2w a) s
+                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (CvtPi2Xmm pd d src) len s =
+    (let touches = case src of RmMem _ => F | _ => T in
+       if touches ∧ x87_pending s.x87 ∨ ¬pd ∧ ¬fp_masked s.mxcsr then Fault Unsupported else
+         case mmx_read_q ops s len src of
+           NONE => Fault Load
+         | SOME v =>
+             let (r, raised) =
+                   if pd then (fp_dq2pd_result s.mxcsr (w2w v), 0w)
+                   else fp_convert_lanes 2 32 CvtDQ2PS s.mxcsr (read_xmm ops s d) (w2w v)
+             in Next (write_xmm ops d r s with
+                      <| x87 := (if touches then x87_mmx s.x87 else s.x87);
+                         mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u (CvtXmm2Pi pd truncate d src) len s =
+    (if x87_pending s.x87 ∨ ¬fp_masked s.mxcsr then Fault Unsupported else
+       case (if pd then read_aligned_xmm ops s len src else read_vec ops s len 8 src) of
+         Fault k => Fault k
+       | Next v =>
+           let (r, raised) =
+                 if pd then fp_pd2dq_result truncate s.mxcsr v
+                 else fp_convert_lanes 2 32 (CvtPS2DQ truncate) s.mxcsr 0w v
+           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
+                              mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_x87_mmx ops cpu u Emms len s =
+    (if x87_pending s.x87 then Fault Unsupported
+     else Next (s with <| x87 := s.x87 with <| top := 0w; tags := 0w |>;
+                          rip := s.rip + n2w len |>))
+End
+
+Definition execute_sse_def:
+  execute_sse ops (cpu:x86_cpu) (u:eflags) (Ldmxcsr a) len s =
+    (case load ops 4 (address_of ops s len a) s of
+       NONE => Fault Load
+     | SOME v =>
+         if v >>> 16 ≠ 0w then Fault Unsupported
+         else Next (s with <| mxcsr := w2w v; rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (Stmxcsr a) len s =
+    next_rip len (store ops 4 (address_of ops s len a) (w2w (s.mxcsr && 0xFFFFw)) s) ∧
+  execute_sse ops cpu u (FpBinary fmt op d src) len s =
+    (if ¬fp_masked s.mxcsr ∨ (case op of FpCmp imm => 7w <₊ imm | _ => F)
+     then Fault Unsupported
+     else
+       let wide = (fmt = PD ∨ fmt = SD); scalar = (fmt = SS ∨ fmt = SD);
+           bytes = if wide then 8 else 4 in
+       case read_vec ops s len (if scalar then bytes else 16) src of
+         Fault k => Fault k
+       | Next v =>
+           let (r, flags) = fp_lanes (if scalar then 1 else 16 DIV bytes) wide op s.mxcsr
+                                     (read_xmm ops s d) v in
+           Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ flags; rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (Comis wide signalling d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       case read_vec ops s len (if wide then 8 else 4) src of
+         Fault k => Fault k
+       | Next v =>
+           let (order, raised, _, _) =
+                 fp_operands wide s.mxcsr signalling (w2w (read_xmm ops s d)) (w2w v);
+               flags = <| CF := (order = LT ∨ order = UN); PF := (order = UN); AF := F;
+                          ZF := (order = EQ ∨ order = UN); SF := F; OF := F |> in
+           Next (s with <| flags := flags; mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (ScalarSD op d src) len s =
+    execute_fp_arithmetic ops SD (FpArith op) d src len s ∧
+  execute_sse ops cpu u (CvtSI2SD sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v =>
+         let (ieee, r) = f64_from_int (fp_rounding s.mxcsr) (w2i (sign_extend sz v));
+             dst = read_xmm ops s d in
+         Next (write_xmm ops d (insert_lane 64 0 dst (w2w r)) s with
+               <| mxcsr := s.mxcsr ‖ fp_exception_bits ieee F F;
+                  rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (CvtSD2SI truncate sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len 8 src of
+       Fault k => Fault k
+     | Next v =>
+         let (r, raised) = sd_to_signed truncate (8 * size_bytes sz) s.mxcsr (w2w v) in
+         Next (write_sized ops sz d r s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (CvtSI2SS sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v =>
+         let (ieee, r) = f32_from_int (fp_rounding s.mxcsr) (w2i (sign_extend sz v));
+             dst = read_xmm ops s d in
+         Next (write_xmm ops d (insert_lane 32 0 dst (w2w r)) s with
+               <| mxcsr := s.mxcsr ‖ fp_exception_bits ieee F F;
+                  rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (CvtSS2SI truncate sz d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len 4 src of
+       Fault k => Fault k
+     | Next v =>
+         let (r, raised) = fp_to_signed F truncate (8 * size_bytes sz) s.mxcsr (w2w v) in
+         Next (write_sized ops sz d r s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (FpArithmetic fmt op d src) len s =
+    execute_fp_arithmetic ops fmt op d src len s ∧
+  execute_sse ops cpu u (FpApprox op scalar d src) len s =
+    (case read_vec ops s len (if scalar then 4 else 16) src of
+       Fault k => Fault k
+     | Next v =>
+         case fp_approx_result cpu op scalar (read_xmm ops s d) v of
+           NONE => Fault Unsupported
+         | SOME r => Next (write_xmm ops d r s with rip := s.rip + n2w len)) ∧
+  execute_sse ops cpu u (FpConvert op d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len (fp_convert_bytes op) src of
+       Fault k => Fault k
+     | Next v =>
+         let (r, raised) = fp_convert_result op s.mxcsr (read_xmm ops s d) v in
+           Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (CvtPD2DQ truncate d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_aligned_xmm ops s len src of
+       Fault k => Fault k
+     | Next v =>
+         let (r,raised) = fp_pd2dq_result truncate s.mxcsr v in
+         Next (write_xmm ops d r s with
+               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_sse ops cpu u (CvtDQ2PD d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else case read_vec ops s len 8 src of
+       Fault k => Fault k
+     | Next v =>
+         Next (write_xmm ops d (fp_dq2pd_result s.mxcsr v) s with rip := s.rip + n2w len)) ∧
+  execute_sse ops cpu u (VecLoad aligned x a) len s =
+    (let addr = address_of ops s len a in
+       if aligned ∧ addr && 15w ≠ 0w then Fault Alignment
+       else case load128 ops addr s of
+              NONE => Fault Load
+            | SOME v => Next (write_xmm ops x v s with rip := s.rip + n2w len)) ∧
+  execute_sse ops cpu u (VecStore aligned a x) len s =
+    (let addr = address_of ops s len a in
+       if aligned ∧ addr && 15w ≠ 0w then Fault Alignment
+       else next_rip len (store128 ops addr (read_xmm ops s x) s)) ∧
+  execute_sse ops cpu u (VecMov d x) len s =
+    Next (write_xmm ops d (read_xmm ops s x) s with rip := s.rip + n2w len) ∧
+  execute_sse ops cpu u (Pbinop op d src) len s =
+    (case read_vec ops s len (pbinop_bytes op) src of
+       Next v => Next (write_xmm ops d (pbinop_result 128 op (read_xmm ops s d) v) s
+                      with rip := s.rip + n2w len)
+     | Fault f => Fault f) ∧
+  execute_sse ops cpu u (PbinopImm op d src imm) len s =
+    (case read_vec ops s len (pimm_bytes op) src of
+       Next v =>
+         Next (write_xmm ops d (pimm_result 128 op (read_xmm ops s d) v (vex_imm_src op src imm)) s
+               with rip := s.rip + n2w len)
+     | Fault f => Fault f) ∧
+  execute_sse ops cpu u (PshiftImm op x imm) len s =
+    Next (write_xmm ops x (pbinop_result 128 op (read_xmm ops s x) (w2w imm)) s
+          with rip := s.rip + n2w len) ∧
+  execute_sse ops cpu u (Pblendvb sz d src) len s =
+    (case read_aligned_xmm ops s len src of
+       Next v =>
+         Next (write_xmm ops d (pblendvb 16 (read_xmm ops s d) v (blend_mask sz (read_xmm ops s 0w))) s
+               with rip := s.rip + n2w len)
+     | Fault f => Fault f) ∧
+  execute_sse ops cpu u (Ptest d src) len s =
+    (case read_aligned_xmm ops s len src of
+       Next v => Next (s with <| flags := ptest_flags (read_xmm ops s d) v;
+                                 rip := s.rip + n2w len |>)
+     | Fault f => Fault f) ∧
+  execute_sse ops cpu u (Pcmpstr lsz index d src imm) len s =
+    (case read_vex_vec ops s len 16 src of
+       Next (b, _) => Next (pcmpstr_result ops F lsz index d b imm len s)
+     | Fault f => Fault f) ∧
+  execute_sse ops cpu u (AesRound op d src) len s =
+    (case read_aligned_xmm ops s len src of
+       Next k => Next (write_xmm ops d (aes_round_result op (read_xmm ops s d) k) s
+                      with rip := s.rip + n2w len)
+     | Fault f => Fault f) ∧
+  execute_sse ops cpu u (Pinsr sz x src imm) len s =
+    (case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v =>
+         Next (write_xmm ops x (insert_lane (8 * size_bytes sz) (w2n imm MOD (16 DIV size_bytes sz))
+                                  (read_xmm ops s x) (w2w v)) s
+               with rip := s.rip + n2w len)) ∧
+  execute_sse ops cpu u (Pextr sz dst x imm) len s =
+    (let v = w2w (lane (8 * size_bytes sz) (w2n imm MOD (16 DIV size_bytes sz)) (read_xmm ops s x))
+     in
+       case dst of
+         RmReg r => Next (write_reg ops r v s with rip := s.rip + n2w len)
+       | _ => next_rip len (write_operand ops sz s len dst v)) ∧
+  execute_sse ops cpu u (MovdXmm sz x src) len s =
+    (case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v => Next (write_xmm ops x (w2w v) s with rip := s.rip + n2w len)) ∧
+  execute_sse ops cpu u (Movmsk sz r x) len s =
+    Next (write_reg ops r (movmsk_half sz (read_xmm ops s x)) s
+          with rip := s.rip + n2w len) ∧
+  execute_sse ops cpu u (Maskmov a32 seg x m) len s =
+    (let off = read_reg ops s 7w && size_mask (addr_reg_size a32) in
+       next_rip len (maskmov ops (segment_base seg s + off)
+                       (read_xmm ops s x) (read_xmm ops s m) s))
+End
+
+Definition execute_avx_def:
+  execute_avx ops (cpu:x86_cpu) (u:eflags) (VFpArith fmt op d v src) len s =
+    execute_vfp ops (vfp_layout fmt) (INR (FpArith op)) d v src len s ∧
+  execute_avx ops cpu u (VFpMinMax fmt op d v src) len s =
+    execute_vfp ops (vfp_layout fmt) (INL (if op = VMin then FpMin else FpMax)) d v src len s ∧
+  execute_avx ops cpu u (VFpCmp fmt d v src imm) len s =
+    execute_vfp ops (vfp_layout fmt) (INL (FpCmp imm)) d v src len s ∧
+  execute_avx ops cpu u (VFpRound fmt d v src imm) len s =
+    execute_vfp ops (vfp_layout fmt) (INR (FpRound imm)) d v src len s ∧
+  execute_avx ops cpu u (VFpHorizontal vl wide op d v src) len s =
+    execute_vfp ops (vl, if wide then PD else PS) (INR (vfp_horizontal_op op)) d v src len s ∧
+  execute_avx ops cpu u (VFpDot fmt d v src imm) len s =
+    execute_vfp ops (vfp_dot_layout fmt) (INR (FpDot imm)) d v src len s ∧
+  execute_avx ops cpu u (VFpApprox fmt op d v src) len s =
+    (let (vl,scalar,bytes) = vfp_approx_layout fmt in
+       case read_vex_vec ops s len bytes src of
+         Fault k => Fault k
+       | Next (lo,hi) =>
+           case fp_approx_result cpu op scalar (read_xmm ops s v) lo of
+             NONE => Fault Unsupported
+           | SOME r =>
+               if vl = V128 then Next (write_vex_vec ops V128 d r 0w s with rip := s.rip + n2w len)
+               else
+                 case fp_approx_result cpu op F 0w hi of
+                   NONE => Fault Unsupported
+                 | SOME rhi => Next (write_vex_vec ops V256 d r rhi s with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VCvtPH2PS vl d src) len s =
+    execute_vcvtph2ps ops vl d src len s ∧
+  execute_avx ops cpu u (VCvtPS2PH vl src dst imm) len s =
+    execute_vcvtps2ph ops vl src dst imm len s ∧
+  execute_avx ops cpu u (VFpConvert vl op d src) len s =
+    execute_vfp_convert ops vl op d src len s ∧
+  execute_avx ops cpu u (VFmaPacked vl wide op order d v src) len s =
+    execute_vfma ops vl wide F (fma_signs op) order d v src len s ∧
+  execute_avx ops cpu u (VFmaScalar wide op order d v src) len s =
+    execute_vfma ops V128 wide T (fma_scalar_signs op) order d v src len s ∧
+  execute_avx ops cpu u (VFpConvertScalar widen d v src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       let op = if widen then CvtSS2SD else CvtSD2SS in
+         case read_vex_vec ops s len (fp_convert_bytes op) src of
+           Fault k => Fault k
+         | Next (lo,_) =>
+             let (r,raised) = fp_convert_result op s.mxcsr (read_xmm ops s v) lo in
+               Next (write_vfp ops V128 d r 0w raised len s)) ∧
+  execute_avx ops cpu u (VCvtSI2Fp wide int64 d v src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       let sz = if int64 then S64 else S32 in
+         case read_operand ops sz s len src of
+           NONE => Fault Load
+         | SOME n =>
+             let (ieee,r) = fp_from_integer wide (fp_rounding s.mxcsr) (w2i (sign_extend sz n));
+                 dst = insert_lane (if wide then 64 else 32) 0 (read_xmm ops s v) (w2w r)
+             in Next (write_vfp ops V128 d dst 0w (fp_exception_bits ieee F F) len s)) ∧
+  execute_avx ops cpu u (VCvtFp2SI wide int64 truncate d src) len s =
+    (if ¬fp_masked s.mxcsr then Fault Unsupported
+     else
+       let sz = if int64 then S64 else S32 in
+         case read_vex_vec ops s len (if wide then 8 else 4) src of
+           Fault k => Fault k
+         | Next (lo,_) =>
+             let (r,raised) = fp_to_signed wide truncate (8 * size_bytes sz) s.mxcsr (w2w lo) in
+               Next (write_sized ops sz d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
+  execute_avx ops cpu u (VPbinop vl op d v src) len s =
+    (if vl = V256 ∧ vex_pbinop_xmm op then Fault Unsupported
+     else case read_vex_vec ops s len (vex_pbinop_bytes vl op) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (pbinop_result 128 op (read_xmm ops s v) lo)
+                 (pbinop_result 128 op (read_ymmh ops s v) (vex_pbinop_high op lo hi)) s
+               with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VPbinopImm vl op d v src imm) len s =
+    (if vl = V256 ∧ vex_pimm_xmm op then Fault Unsupported
+     else case read_vex_vec ops s len (if vl = V128 then pimm_bytes op else 32) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d
+                 (pimm_result 128 op (read_xmm ops s v) lo (vex_imm_src op src imm))
+                 (pimm_result 128 op (read_ymmh ops s v) hi (vex_high_imm op imm)) s
+               with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VPshiftImm vl sh d src imm) len s =
+    (let op = packed_shift_op sh in
+       Next (write_vex_vec ops vl d (pbinop_result 128 op (read_xmm ops s src) (w2w imm))
+                                    (pbinop_result 128 op (read_ymmh ops s src) (w2w imm)) s
+             with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VBlendv vl sz d v src m) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (write_vex_vec ops vl d (pblendvb 16 (read_xmm ops s v) lo (blend_mask sz (read_xmm ops s m)))
+                                      (pblendvb 16 (read_ymmh ops s v) hi (blend_mask sz (read_ymmh ops s m))) s
+               with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VPtest vl d src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (s with <| flags := vptest_flags vl (read_xmm ops s d) (read_ymmh ops s d) lo hi;
+                         rip := s.rip + n2w len |>)) ∧
+  execute_avx ops cpu u (VMovmsk sz r x) len s =
+    (let lo = movmsk_half sz (read_xmm ops s x);
+         hi = movmsk_half sz (read_ymmh ops s x) in
+       Next (write_reg ops r (lo ‖ (hi << (16 DIV size_bytes sz))) s
+             with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VMaskmovdqu dst x m) len s =
+    (let a = address_of ops s len dst in
+       if access_ok ops Write 16 s a then
+         Next (write_masked_bytes ops 16 a (read_xmm ops s x) (read_xmm ops s m) s
+               with rip := s.rip + n2w len)
+       else Fault Store) ∧
+  execute_avx ops cpu u (VPerm2 d v src imm) len s =
+    (case read_vex_vec ops s len 32 src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         let a = read_xmm ops s v; b = read_ymmh ops s v in
+           next_rip len (Next (write_vex_vec ops V256 d
+             (vperm2_half imm a b lo hi) (vperm2_half (imm >>> 4) a b lo hi) s))) ∧
+  execute_avx ops cpu u (VPerm32 d v src) len s =
+    (case read_vex_vec ops s len 32 src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops V256 d
+           (vperm32_half 4 (read_xmm ops s v) lo hi)
+           (vperm32_half 4 (read_ymmh ops s v) lo hi) s))) ∧
+  execute_avx ops cpu u (VPerm64 d src imm) len s =
+    (case read_vex_vec ops s len 32 src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops V256 d
+           (vperm64_half imm lo hi) (vperm64_half (imm >>> 4) lo hi) s))) ∧
+  execute_avx ops cpu u (VPermil vl width d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vpermil_half width (read_xmm ops s v) lo)
+           (vpermil_half width (read_ymmh ops s v) hi) s))) ∧
+  execute_avx ops cpu u (VPermilImm vl width d src imm) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vpermil_imm_half width F lo imm) (vpermil_imm_half width T hi imm) s))) ∧
+  execute_avx ops cpu u (VBroadcast vl width d src) len s =
+    (case read_vex_vec ops s len (broadcast_bytes width) src of
+       Fault f => Fault f
+     | Next (lo, _) =>
+         let x = broadcast_half width lo in
+           next_rip len (Next (write_vex_vec ops vl d x x s))) ∧
+  execute_avx ops cpu u (VBroadcast128 d a) len s =
+    (case load128 ops (address_of ops s len a) s of
+       NONE => Fault Load
+     | SOME x => next_rip len (Next (write_vex_vec ops V256 d x x s))) ∧
+  execute_avx ops cpu u (VInsert128 d v src imm) len s =
+    (case read_vex_vec ops s len 16 src of
+       Fault f => Fault f
+     | Next (x, _) =>
+         let high = word_bit 0 imm in
+           next_rip len (Next (write_vex_vec ops V256 d
+             (if high then read_xmm ops s v else x)
+             (if high then x else read_ymmh ops s v) s))) ∧
+  execute_avx ops cpu u (VExtract128 dst v imm) len s =
+    (let x = if word_bit 0 imm then read_ymmh ops s v else read_xmm ops s v in
+       case dst of
+         RmReg d => next_rip len (Next (write_vex_vec ops V128 d x 0w s))
+       | RmMem a => next_rip len (store128 ops (address_of ops s len a) x s)
+       | RmHigh _ => Fault Unsupported) ∧
+  execute_avx ops cpu u (VShiftVar vl sh d v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vshift_half sh (read_xmm ops s v) lo)
+           (vshift_half sh (read_ymmh ops s v) hi) s))) ∧
+  execute_avx ops cpu u (VPblendd vl d v src imm) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (blend_lanes 32 4 (read_xmm ops s v) lo imm)
+           (blend_lanes 32 4 (read_ymmh ops s v) hi (imm >>> 4)) s))) ∧
+  execute_avx ops cpu u (VTest vl width v src) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) src of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         Next (s with <| flags := vtest_flags vl width (read_xmm ops s v) (read_ymmh ops s v) lo hi;
+                         rip := s.rip + n2w len |>)) ∧
+  (* The AMD APM permits faults on masked-off lanes. Require access to the
+     whole operand and preserve the old bytes of unselected store lanes. *)
+  execute_avx ops cpu u (VMaskLoad vl width d m a) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
+       Fault f => Fault f
+     | Next (lo, hi) =>
+         next_rip len (Next (write_vex_vec ops vl d
+           (vmask_merge width 0w lo (read_xmm ops s m))
+           (vmask_merge width 0w hi (read_ymmh ops s m)) s))) ∧
+  execute_avx ops cpu u (VMaskStore vl width a m v) len s =
+    (case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
+       Fault _ => Fault Store
+     | Next (lo, hi) =>
+         next_rip len (store_vex_vec ops vl (address_of ops s len a)
+           (vmask_merge width lo (read_xmm ops s v) (read_xmm ops s m))
+           (vmask_merge width hi (read_ymmh ops s v) (read_ymmh ops s m)) s)) ∧
+  execute_avx ops cpu u (VGather shape d a m) len s =
+    (case read_gather ops s shape a d m of
+       NONE => Fault Load
+     | SOME v =>
+         Next (write_vex_vec ops V128 m 0w 0w
+                 (write_vex_vec ops V256 d (w2w v) (w2w (v >>> 128)) s)
+                 with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VVecLoad vl aligned d a) len s =
+    (if aligned ∧ ¬vex_aligned vl (address_of ops s len a) then Fault Alignment
+     else case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
+            Next (lo, hi) => Next (write_vex_vec ops vl d lo hi s with rip := s.rip + n2w len)
+          | Fault f => Fault f) ∧
+  execute_avx ops cpu u (VVecStore vl aligned a x) len s =
+    (let addr = address_of ops s len a in
+       if aligned ∧ ¬vex_aligned vl addr then Fault Alignment
+       else next_rip len (store_vex_vec ops vl addr (read_xmm ops s x) (read_ymmh ops s x) s)) ∧
+  execute_avx ops cpu u (VVecMov vl d x) len s =
+    Next (write_vex_vec ops vl d (read_xmm ops s x) (read_ymmh ops s x) s with rip := s.rip + n2w len) ∧
+  execute_avx ops cpu u (VMovdXmm sz d src) len s =
+    (case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v => Next (write_vex_vec ops V128 d (w2w v) 0w s with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u (VPinsr sz d v src imm) len s =
+    (case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME x =>
+         Next (write_vex_vec ops V128 d
+                 (insert_lane (8 * size_bytes sz) (w2n imm MOD (16 DIV size_bytes sz))
+                    (read_xmm ops s v) (w2w x)) 0w s
+               with rip := s.rip + n2w len)) ∧
+  execute_avx ops cpu u Vzeroupper len s =
+    Next (s with <| ymmh := zero_vec_regs ops 16 s.ymmh; rip := s.rip + n2w len |>) ∧
+  execute_avx ops cpu u Vzeroall len s =
+    Next (s with <| xmm := zero_vec_regs ops 16 s.xmm; ymmh := zero_vec_regs ops 16 s.ymmh;
+                    rip := s.rip + n2w len |>) ∧
+  execute_avx ops cpu u (VPcmpstr lengths index d src imm) len s =
+    (case read_vex_vec ops s len 16 src of
+       Next (b, _) => Next (pcmpstr_result ops T (vstr_size lengths) index d b imm len s)
+     | Fault f => Fault f)
+End
+
+Definition execute_with_dispatch_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
   execute_with ops cpu u (Mov sz d src) len s =
@@ -6453,802 +7279,7 @@ Definition execute_with_def:
                in
                  Next (if stop then t with rip := s.rip + n2w len else t)) ∧
   execute_with ops cpu u Nop len s = Next (s with rip := s.rip + n2w len) ∧
-  execute_with ops cpu u (X87Arith op form i) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; r = x.top + i;
-           (dst, src) = if form = X87ToTop then (x.top, r) else (r, x.top)
-       in if x87_pending x then Fault Unsupported else
-         let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                     (word_bit 4 x.fcw) F (x87_read_phys ops x dst) (x87_read_phys ops x src)
-         in x87_arith_write ops u dst (form = X87ToStackPop)
-              (x87_empty x dst ∨ x87_empty x src) calc len s) ∧
-  execute_with ops cpu u (X87ArithMem op double a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-         case x87_arith_load ops double (address_of ops s len a) s of
-           NONE => Fault Load
-         | SOME (operand, denormal) =>
-             let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                          (word_bit 4 x.fcw) denormal (x87_read_phys ops x x.top) operand
-             in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
-  execute_with ops cpu u X87Sqrt len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-         let calc = f80_sqrt (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                      (x87_read_phys ops x x.top)
-         in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
-  execute_with ops cpu u (X87ArithInt op sz a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-         case load ops (size_bytes sz) (address_of ops s len a) s of
-           NONE => Fault Load
-         | SOME w =>
-             let calc = f80_arith op (f80_precision x.fcw) (fp_rounding (w2w x.fcw << 3))
-                          (word_bit 4 x.fcw) F (x87_read_phys ops x x.top) (x87_load_integer sz w)
-             in x87_arith_write ops u x.top F (x87_empty x x.top) calc len s) ∧
-  execute_with ops cpu u (X87Compare quiet int_flags pops i) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; src = x.top + i;
-           empty = (x87_empty x x.top ∨ x87_empty x src);
-           a = x87_read_phys ops x x.top;
-           b = x87_read_phys ops x src
-       in if x87_pending x then Fault Unsupported
-          else x87_compare_result int_flags pops empty (f80_compare quiet F a b) len s) ∧
-  execute_with ops cpu u (X87CompareMem dbl pop a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-         case x87_arith_load ops dbl (address_of ops s len a) s of
-           NONE => Fault Load
-         | SOME (w, denormal) =>
-             x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
-               (f80_compare F denormal (x87_read_phys ops x x.top) w) len s) ∧
-  execute_with ops cpu u (X87CompareInt sz pop a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-         case load ops (size_bytes sz) (address_of ops s len a) s of
-           NONE => Fault Load
-         | SOME w =>
-             x87_compare_result F (if pop then 1 else 0) (x87_empty x x.top)
-               (f80_compare F F (x87_read_phys ops x x.top) (x87_load_integer sz w)) len s) ∧
-  execute_with ops cpu u X87Test len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-           x87_compare_result F 0 (x87_empty x x.top)
-             (f80_compare F F (x87_read_phys ops x x.top) 0w) len s) ∧
-  execute_with ops cpu u X87Examine len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; v = x87_read_phys ops x x.top in
-         if x87_pending x then Fault Unsupported else
-           Next (s with <| x87 := x87_cc (x87_examine (x87_empty x x.top) v) (f80_sign v) x;
-                           rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (X87Cmov cc i) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; src = x.top + i;
-           empty = (x87_empty x x.top ∨ x87_empty x src)
-       in if x87_pending x ∨ empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-          else
-            let y = if empty then x87_stack_status u T F x else x87_cc u u.OF x;
-                z = if empty ∨ condition cc s.flags then
-                      x87_write_phys ops x.top
-                        (if empty then x87_indefinite else x87_read_phys ops x src) y
-                    else y
-            in Next (s with <| x87 := z; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (X87Sign flip) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; v = x87_read_phys ops x x.top; sign = (1w:word80) << 79 in
-         if x87_pending x then Fault Unsupported else
-           x87_arith_write ops u x.top F (x87_empty x x.top)
-             (if flip then v ?? sign else v && ¬sign, 0w, F) len s) ∧
-  execute_with ops cpu u (X87LoadFloat dbl a) len s =
-    x87_record_result ops len s (SOME a)
-      (if x87_pending s.x87 then Fault Unsupported else
-         case x87_arith_load ops dbl (address_of ops s len a) s of
-           NONE => Fault Load
-         | SOME (v, denormal) => x87_push_float ops u denormal v len s) ∧
-  execute_with ops cpu u (X87StoreFloat dbl pop a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87; empty = x87_empty x x.top;
-           v = if empty then x87_indefinite else x87_read_phys ops x x.top;
-           m = fp_rounding (w2w x.fcw << 3);
-           sz = if dbl then S64 else S32;
-           (value, flags, up) = if dbl then f80_narrow 52 11 m (word_bit 4 x.fcw) v
-                               else f80_narrow 23 8 m (word_bit 4 x.fcw) v
-       in if x87_pending x then Fault Unsupported else
-           x87_store_result ops u sz pop a (value, if empty then 0x41w else flags, up) len s) ∧
-  execute_with ops cpu u (X87LoadInt sz a) len s =
-    x87_record_result ops len s (SOME a)
-      (if x87_pending s.x87 then Fault Unsupported else
-         case load ops (size_bytes sz) (address_of ops s len a) s of
-           NONE => Fault Load
-         | SOME w => x87_push ops u F (x87_load_integer sz w) len s) ∧
-  execute_with ops cpu u (X87StoreInt mode sz a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87; bits = 8 * size_bytes sz; truncate = (mode = X87IntTruncate);
-           m = if truncate then roundTowardZero else fp_rounding (w2w x.fcw << 3);
-           (value, flags, up) = if x87_empty x x.top then (1w << (bits - 1), 0x41w, F)
-                               else f80_to_integer bits m (x87_read_phys ops x x.top)
-       in if x87_pending x then Fault Unsupported else
-           x87_store_result ops u sz (mode ≠ X87IntStore) a (value, flags, up) len s) ∧
-  execute_with ops cpu u (X87LoadConst k) len s =
-    x87_record_result ops len s NONE
-      (if x87_pending s.x87 then Fault Unsupported else
-         x87_push ops u F (x87_constant_word k (fp_rounding (w2w s.x87.fcw << 3))) len s) ∧
-  execute_with ops cpu u X87Round len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-           x87_arith_write ops u x.top F (x87_empty x x.top)
-             (f80_round_integral (fp_rounding (w2w x.fcw << 3)) (x87_read_phys ops x x.top)) len s) ∧
-  execute_with ops cpu u X87Scale len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; src = x.top + 1w in
-         if x87_pending x then Fault Unsupported else
-           x87_arith_write ops u x.top F (x87_empty x x.top ∨ x87_empty x src)
-             (f80_scale (fp_rounding (w2w x.fcw << 3)) (word_bit 4 x.fcw)
-                (x87_read_phys ops x x.top) (x87_read_phys ops x src)) len s) ∧
-  execute_with ops cpu u X87Extract len s =
-    x87_record_result ops len s NONE
-      (if x87_pending s.x87 then Fault Unsupported else
-         x87_extract_result ops u (x87_read_phys ops s.x87 s.x87.top) len s) ∧
-  execute_with ops cpu u (X87Remainder nearest) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; src = x.top + 1w in
-         if x87_pending x then Fault Unsupported
-         else if x87_empty x x.top ∨ x87_empty x src then
-           x87_arith_write ops u x.top F T (x87_indefinite, 0w, F) len s
-         else
-           let a = x87_read_phys ops x x.top; b = x87_read_phys ops x src in
-           case f80_remainder nearest (word_bit 4 x.fcw) a b of
-             NONE =>
-               (case cpu.fprem_partial nearest a b of
-                  NONE => Fault Unsupported
-                | SOME v =>
-                    let denormal = if f80_denormal (f80_class a) ∨ f80_denormal (f80_class b)
-                                   then 2w else 0w;
-                        underflow = if ¬word_bit 4 x.fcw ∧ f80_class v = B80Subnormal
-                                    then 16w else 0w
-                    in x87_remainder_write ops (u with PF := T)
-                         (v, denormal || underflow, NONE) len s)
-           | SOME calc => x87_remainder_write ops u calc len s) ∧
-  execute_with ops cpu u (X87Trans op) len s =
-    x87_record_result ops len s NONE
-      (x87_trans_execute ops cpu u op len s) ∧
-  execute_with ops cpu u (X87LoadBCD a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported
-         else case load80 ops (address_of ops s len a) s of
-                NONE => Fault Load
-              | SOME v =>
-                  if ¬x87_empty x (x.top - 1w) then x87_push ops u F 0w len s
-                  else case x87_bcd_load cpu v of
-                         NONE => Fault Unsupported
-                       | SOME value => x87_push ops u F value len s) ∧
-  execute_with ops cpu u (X87StoreBCD a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported
-         else
-           let calc = if x87_empty x x.top then (x87_bcd_indefinite, 0x41w, F)
-                      else x87_bcd_store (fp_rounding (w2w x.fcw << 3))
-                             (x87_read_phys ops x x.top)
-           in x87_bcd_write ops u (address_of ops s len a) calc len s) ∧
-  execute_with ops cpu u (X87RestoreEnv short full a) len s =
-    x87_restore_env_mem ops short full (address_of ops s len a) len s ∧
-  execute_with ops cpu u (X87SaveEnv short full a) len s =
-    x87_save_env_mem ops cpu short full (address_of ops s len a) len s ∧
-  execute_with ops cpu u (FxSave wide a) len s =
-    fxsave_mem ops cpu wide (address_of ops s len a) len s ∧
-  execute_with ops cpu u (FxRestore wide a) len s =
-    fxrstor_mem ops wide (address_of ops s len a) len s ∧
-  execute_with ops cpu u (X87Load80 a) len s =
-    x87_record_result ops len s (SOME a)
-      (if x87_pending s.x87 then Fault Unsupported else
-         case load80 ops (address_of ops s len a) s of
-           NONE => Fault Load
-         | SOME v => x87_push ops u F v len s) ∧
-  execute_with ops cpu u (X87LoadStack i) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; r = x.top + i in
-         if x87_pending x then Fault Unsupported
-         else x87_push ops u (x87_empty x r) (x87_read_phys ops x r) len s) ∧
-  execute_with ops cpu u (X87Store80 a) len s =
-    x87_record_result ops len s (SOME a)
-      (let x = s.x87; st_empty = x87_empty x x.top in
-         if x87_pending x ∨ st_empty ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-         else
-           let adr = address_of ops s len a;
-               v = if st_empty then x87_indefinite else x87_read_phys ops x x.top;
-               y = x87_pop (x87_stack_status u st_empty F x)
-           in next_rip len (store80 ops adr v (s with x87 := y))) ∧
-  execute_with ops cpu u (X87StoreStack x87_mode i) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; st_empty = x87_empty x x.top;
-           x87_fault = (st_empty ∧ x87_mode ≠ X87CopyPopNoCheck)
-       in
-         if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-         else
-           let y = x87_stack_status u x87_fault F x;
-               v = if x87_fault then x87_indefinite else x87_read_phys ops x x.top;
-               z = if st_empty ∧ ¬x87_fault then y else x87_write_phys ops (x.top + i) v y
-           in
-             Next (s with <| x87 := (if x87_mode = X87Copy then z else x87_pop z);
-                             rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (X87Exchange i) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87; r = x.top + i;
-           e0 = x87_empty x x.top; ei = x87_empty x r; x87_fault = (e0 ∨ ei)
-       in
-         if x87_pending x ∨ x87_fault ∧ ¬word_bit 0 x.fcw then Fault Unsupported
-         else
-           let v0 = if e0 then x87_indefinite else x87_read_phys ops x x.top;
-               vi = if ei then x87_indefinite else x87_read_phys ops x r;
-               y = x87_write_phys ops r v0 (x87_stack_status u x87_fault F x)
-           in Next (s with <| x87 := x87_write_phys ops x.top vi y;
-                              rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (X87Free pop i) len s =
-    x87_record_result ops len s NONE
-      (let x = s.x87 in
-         if x87_pending x then Fault Unsupported else
-           let y = x87_free (x.top + i) (x87_cc u u.OF x) in
-             Next (s with <| x87 := (if pop then x87_pop y else y);
-                             rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (X87Control op) len s =
-    (let result = case x87_control u op s.x87 of
-          NONE => Fault Unsupported
-        | SOME x => Next (s with <| x87 := x; rip := s.rip + n2w len |>)
-     in if op = X87Nop ∨ op = X87IncTop ∨ op = X87DecTop then
-          x87_record_result ops len s NONE result
-        else result) ∧
-  execute_with ops cpu u (X87LoadCW a) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case load ops 2 (address_of ops s len a) s of
-         NONE => Fault Load
-       | SOME v =>
-           let x = s.x87 with fcw := (w2w v && 0x1F3Fw) || 0x0040w;
-               fsw = (x.fsw && ¬0x8080w) || (if x87_pending x then 0x8080w else 0w)
-           in Next (s with <| x87 := x87_cc u u.OF (x with fsw := fsw);
-                              rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (X87StoreCW a) len s =
-    next_rip len (store ops 2 (address_of ops s len a) (w2w s.x87.fcw)
-                  (s with x87 := x87_cc u u.OF s.x87)) ∧
-  execute_with ops cpu u (X87StoreSW d) len s =
-    next_rip len (write_operand ops S16 (s with x87 := x87_cc u u.OF s.x87)
-                    len d (w2w (x87_status_word s.x87))) ∧
-  execute_with ops cpu u (MmxLoad sz r src) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case read_operand ops sz s len src of
-         NONE => Fault Load
-       | SOME v => Next (s with <| x87 := mmx_write ops r v s.x87;
-                                   rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxStore sz d r) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       next_rip len (write_operand ops sz (s with x87 := x87_mmx s.x87)
-                    len d (w2w (x87_read_phys ops s.x87 r)))) ∧
-  execute_with ops cpu u (MmxLoadQ r src) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case mmx_read_q ops s len src of
-         NONE => Fault Load
-       | SOME v => Next (s with <| x87 := mmx_write ops r v s.x87;
-                                   rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxStoreQ d r) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       next_rip len (mmx_write_q ops len d (w2w (x87_read_phys ops s.x87 r)) s)) ∧
-  execute_with ops cpu u (MmxPacked op d src) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       let v = case src of
-                 RmMem a =>
-                   if op = PUNPCKLBW ∨ op = PUNPCKLWD ∨ op = PUNPCKLDQ then
-                     load ops 4 (address_of ops s len a) s
-                   else mmx_read_q ops s len src
-               | _ => mmx_read_q ops s len src
-       in case v of
-            NONE => Fault Load
-          | SOME b =>
-              let a : word64 = w2w (x87_read_phys ops s.x87 d);
-                  r = pbinop_result 64 op (w2w a) (w2w b)
-              in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
-                                 rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxPackedImm op d src imm) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case mmx_read_q ops s len src of
-         NONE => Fault Load
-       | SOME b =>
-           let a : word64 = w2w (x87_read_phys ops s.x87 d);
-               r = pimm_result 64 op (w2w a) (w2w b) imm
-           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
-                              rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxShift op d imm) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       let a : word64 = w2w (x87_read_phys ops s.x87 d);
-           r = pbinop_result 64 op (w2w a) (w2w imm)
-       in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
-                          rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxInsert d src imm) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       case read_operand ops S16 s len src of
-         NONE => Fault Load
-       | SOME v =>
-           let a : word64 = w2w (x87_read_phys ops s.x87 d);
-               r = insert_lane 16 (w2n (w2w imm : word2)) (w2w a) (w2w v)
-           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
-                              rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxExtract d src imm) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       let a : word64 = w2w (x87_read_phys ops s.x87 src);
-           r : word16 = w2w (a >>> (16 * w2n (w2w imm : word2)))
-       in Next (write_reg ops d (w2w r) s
-                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxMovmsk d src) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       let a : word64 = w2w (x87_read_phys ops s.x87 src)
-       in Next (write_reg ops d (byte_signs 8 (w2w a)) s
-                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (MmxMaskmov a32 seg src mask) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       let off = read_reg ops s 7w && size_mask (addr_reg_size a32);
-           a = segment_base seg s + off
-       in
-         (* Write permission includes Read across the entire operand. *)
-         if access_ok ops Write 8 s a then
-           let v : word64 = w2w (x87_read_phys ops s.x87 src);
-               m : word64 = w2w (x87_read_phys ops s.x87 mask)
-           in Next (write_masked_bytes ops 8 a (w2w v) (w2w m) s
-                    with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)
-         else Fault Store) ∧
-  execute_with ops cpu u (Movdq2q d src) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       Next (s with <| x87 := mmx_write ops d (w2w (read_xmm ops s src)) s.x87;
-                       rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (Movq2dq d src) len s =
-    (if x87_pending s.x87 then Fault Unsupported else
-       let a : word64 = w2w (x87_read_phys ops s.x87 src)
-       in Next (write_xmm ops d (w2w a) s
-                with <| x87 := x87_mmx s.x87; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (CvtPi2Xmm pd d src) len s =
-    (let touches = case src of RmMem _ => F | _ => T in
-       if touches ∧ x87_pending s.x87 ∨ ¬pd ∧ ¬fp_masked s.mxcsr then Fault Unsupported else
-         case mmx_read_q ops s len src of
-           NONE => Fault Load
-         | SOME v =>
-             let (r, raised) =
-                   if pd then (fp_dq2pd_result s.mxcsr (w2w v), 0w)
-                   else fp_convert_lanes 2 32 CvtDQ2PS s.mxcsr (read_xmm ops s d) (w2w v)
-             in Next (write_xmm ops d r s with
-                      <| x87 := (if touches then x87_mmx s.x87 else s.x87);
-                         mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (CvtXmm2Pi pd truncate d src) len s =
-    (if x87_pending s.x87 ∨ ¬fp_masked s.mxcsr then Fault Unsupported else
-       case (if pd then read_aligned_xmm ops s len src else read_vec ops s len 8 src) of
-         Fault k => Fault k
-       | Next v =>
-           let (r, raised) =
-                 if pd then fp_pd2dq_result truncate s.mxcsr v
-                 else fp_convert_lanes 2 32 (CvtPS2DQ truncate) s.mxcsr 0w v
-           in Next (s with <| x87 := mmx_write ops d (w2w r) s.x87;
-                              mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u Emms len s =
-    (if x87_pending s.x87 then Fault Unsupported
-     else Next (s with <| x87 := s.x87 with <| top := 0w; tags := 0w |>;
-                          rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (Ldmxcsr a) len s =
-    (case load ops 4 (address_of ops s len a) s of
-       NONE => Fault Load
-     | SOME v =>
-         if v >>> 16 ≠ 0w then Fault Unsupported
-         else Next (s with <| mxcsr := w2w v; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (Stmxcsr a) len s =
-    next_rip len (store ops 4 (address_of ops s len a) (w2w (s.mxcsr && 0xFFFFw)) s) ∧
-  execute_with ops cpu u (FpBinary fmt op d src) len s =
-    (if ¬fp_masked s.mxcsr ∨ (case op of FpCmp imm => 7w <₊ imm | _ => F)
-     then Fault Unsupported
-     else
-       let wide = (fmt = PD ∨ fmt = SD); scalar = (fmt = SS ∨ fmt = SD);
-           bytes = if wide then 8 else 4 in
-       case read_vec ops s len (if scalar then bytes else 16) src of
-         Fault k => Fault k
-       | Next v =>
-           let (r, flags) = fp_lanes (if scalar then 1 else 16 DIV bytes) wide op s.mxcsr
-                                     (read_xmm ops s d) v in
-           Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ flags; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (Comis wide signalling d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else
-       case read_vec ops s len (if wide then 8 else 4) src of
-         Fault k => Fault k
-       | Next v =>
-           let (order, raised, _, _) =
-                 fp_operands wide s.mxcsr signalling (w2w (read_xmm ops s d)) (w2w v);
-               flags = <| CF := (order = LT ∨ order = UN); PF := (order = UN); AF := F;
-                          ZF := (order = EQ ∨ order = UN); SF := F; OF := F |> in
-           Next (s with <| flags := flags; mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (ScalarSD op d src) len s =
-    execute_fp_arithmetic ops SD (FpArith op) d src len s ∧
-  execute_with ops cpu u (CvtSI2SD sz d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_operand ops sz s len src of
-       NONE => Fault Load
-     | SOME v =>
-         let (ieee, r) = f64_from_int (fp_rounding s.mxcsr) (w2i (sign_extend sz v));
-             dst = read_xmm ops s d in
-         Next (write_xmm ops d (insert_lane 64 0 dst (w2w r)) s with
-               <| mxcsr := s.mxcsr ‖ fp_exception_bits ieee F F;
-                  rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (CvtSD2SI truncate sz d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_vec ops s len 8 src of
-       Fault k => Fault k
-     | Next v =>
-         let (r, raised) = sd_to_signed truncate (8 * size_bytes sz) s.mxcsr (w2w v) in
-         Next (write_sized ops sz d r s with
-               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (CvtSI2SS sz d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_operand ops sz s len src of
-       NONE => Fault Load
-     | SOME v =>
-         let (ieee, r) = f32_from_int (fp_rounding s.mxcsr) (w2i (sign_extend sz v));
-             dst = read_xmm ops s d in
-         Next (write_xmm ops d (insert_lane 32 0 dst (w2w r)) s with
-               <| mxcsr := s.mxcsr ‖ fp_exception_bits ieee F F;
-                  rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (CvtSS2SI truncate sz d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_vec ops s len 4 src of
-       Fault k => Fault k
-     | Next v =>
-         let (r, raised) = fp_to_signed F truncate (8 * size_bytes sz) s.mxcsr (w2w v) in
-         Next (write_sized ops sz d r s with
-               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (FpArithmetic fmt op d src) len s =
-    execute_fp_arithmetic ops fmt op d src len s ∧
-  execute_with ops cpu u (FpApprox op scalar d src) len s =
-    (case read_vec ops s len (if scalar then 4 else 16) src of
-       Fault k => Fault k
-     | Next v =>
-         case fp_approx_result cpu op scalar (read_xmm ops s d) v of
-           NONE => Fault Unsupported
-         | SOME r => Next (write_xmm ops d r s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (FpConvert op d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_vec ops s len (fp_convert_bytes op) src of
-       Fault k => Fault k
-     | Next v =>
-         let (r, raised) = fp_convert_result op s.mxcsr (read_xmm ops s d) v in
-           Next (write_xmm ops d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (CvtPD2DQ truncate d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_aligned_xmm ops s len src of
-       Fault k => Fault k
-     | Next v =>
-         let (r,raised) = fp_pd2dq_result truncate s.mxcsr v in
-         Next (write_xmm ops d r s with
-               <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (CvtDQ2PD d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else case read_vec ops s len 8 src of
-       Fault k => Fault k
-     | Next v =>
-         Next (write_xmm ops d (fp_dq2pd_result s.mxcsr v) s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VFpArith fmt op d v src) len s =
-    execute_vfp ops (vfp_layout fmt) (INR (FpArith op)) d v src len s ∧
-  execute_with ops cpu u (VFpMinMax fmt op d v src) len s =
-    execute_vfp ops (vfp_layout fmt) (INL (if op = VMin then FpMin else FpMax)) d v src len s ∧
-  execute_with ops cpu u (VFpCmp fmt d v src imm) len s =
-    execute_vfp ops (vfp_layout fmt) (INL (FpCmp imm)) d v src len s ∧
-  execute_with ops cpu u (VFpRound fmt d v src imm) len s =
-    execute_vfp ops (vfp_layout fmt) (INR (FpRound imm)) d v src len s ∧
-  execute_with ops cpu u (VFpHorizontal vl wide op d v src) len s =
-    execute_vfp ops (vl, if wide then PD else PS) (INR (vfp_horizontal_op op)) d v src len s ∧
-  execute_with ops cpu u (VFpDot fmt d v src imm) len s =
-    execute_vfp ops (vfp_dot_layout fmt) (INR (FpDot imm)) d v src len s ∧
-  execute_with ops cpu u (VFpApprox fmt op d v src) len s =
-    (let (vl,scalar,bytes) = vfp_approx_layout fmt in
-       case read_vex_vec ops s len bytes src of
-         Fault k => Fault k
-       | Next (lo,hi) =>
-           case fp_approx_result cpu op scalar (read_xmm ops s v) lo of
-             NONE => Fault Unsupported
-           | SOME r =>
-               if vl = V128 then Next (write_vex_vec ops V128 d r 0w s with rip := s.rip + n2w len)
-               else
-                 case fp_approx_result cpu op F 0w hi of
-                   NONE => Fault Unsupported
-                 | SOME rhi => Next (write_vex_vec ops V256 d r rhi s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VCvtPH2PS vl d src) len s =
-    execute_vcvtph2ps ops vl d src len s ∧
-  execute_with ops cpu u (VCvtPS2PH vl src dst imm) len s =
-    execute_vcvtps2ph ops vl src dst imm len s ∧
-  execute_with ops cpu u (VFpConvert vl op d src) len s =
-    execute_vfp_convert ops vl op d src len s ∧
-  execute_with ops cpu u (VFmaPacked vl wide op order d v src) len s =
-    execute_vfma ops vl wide F (fma_signs op) order d v src len s ∧
-  execute_with ops cpu u (VFmaScalar wide op order d v src) len s =
-    execute_vfma ops V128 wide T (fma_scalar_signs op) order d v src len s ∧
-  execute_with ops cpu u (VFpConvertScalar widen d v src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else
-       let op = if widen then CvtSS2SD else CvtSD2SS in
-         case read_vex_vec ops s len (fp_convert_bytes op) src of
-           Fault k => Fault k
-         | Next (lo,_) =>
-             let (r,raised) = fp_convert_result op s.mxcsr (read_xmm ops s v) lo in
-               Next (write_vfp ops V128 d r 0w raised len s)) ∧
-  execute_with ops cpu u (VCvtSI2Fp wide int64 d v src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else
-       let sz = if int64 then S64 else S32 in
-         case read_operand ops sz s len src of
-           NONE => Fault Load
-         | SOME n =>
-             let (ieee,r) = fp_from_integer wide (fp_rounding s.mxcsr) (w2i (sign_extend sz n));
-                 dst = insert_lane (if wide then 64 else 32) 0 (read_xmm ops s v) (w2w r)
-             in Next (write_vfp ops V128 d dst 0w (fp_exception_bits ieee F F) len s)) ∧
-  execute_with ops cpu u (VCvtFp2SI wide int64 truncate d src) len s =
-    (if ¬fp_masked s.mxcsr then Fault Unsupported
-     else
-       let sz = if int64 then S64 else S32 in
-         case read_vex_vec ops s len (if wide then 8 else 4) src of
-           Fault k => Fault k
-         | Next (lo,_) =>
-             let (r,raised) = fp_to_signed wide truncate (8 * size_bytes sz) s.mxcsr (w2w lo) in
-               Next (write_sized ops sz d r s with <| mxcsr := s.mxcsr ‖ raised; rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (VecLoad aligned x a) len s =
-    (let addr = address_of ops s len a in
-       if aligned ∧ addr && 15w ≠ 0w then Fault Alignment
-       else case load128 ops addr s of
-              NONE => Fault Load
-            | SOME v => Next (write_xmm ops x v s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VecStore aligned a x) len s =
-    (let addr = address_of ops s len a in
-       if aligned ∧ addr && 15w ≠ 0w then Fault Alignment
-       else next_rip len (store128 ops addr (read_xmm ops s x) s)) ∧
-  execute_with ops cpu u (VecMov d x) len s =
-    Next (write_xmm ops d (read_xmm ops s x) s with rip := s.rip + n2w len) ∧
-  execute_with ops cpu u (Pbinop op d src) len s =
-    (case read_vec ops s len (pbinop_bytes op) src of
-       Next v => Next (write_xmm ops d (pbinop_result 128 op (read_xmm ops s d) v) s
-                      with rip := s.rip + n2w len)
-     | Fault f => Fault f) ∧
-  execute_with ops cpu u (PbinopImm op d src imm) len s =
-    (case read_vec ops s len (pimm_bytes op) src of
-       Next v =>
-         Next (write_xmm ops d (pimm_result 128 op (read_xmm ops s d) v (vex_imm_src op src imm)) s
-               with rip := s.rip + n2w len)
-     | Fault f => Fault f) ∧
-  execute_with ops cpu u (VPbinop vl op d v src) len s =
-    (if vl = V256 ∧ vex_pbinop_xmm op then Fault Unsupported
-     else case read_vex_vec ops s len (vex_pbinop_bytes vl op) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (write_vex_vec ops vl d
-                 (pbinop_result 128 op (read_xmm ops s v) lo)
-                 (pbinop_result 128 op (read_ymmh ops s v) (vex_pbinop_high op lo hi)) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VPbinopImm vl op d v src imm) len s =
-    (if vl = V256 ∧ vex_pimm_xmm op then Fault Unsupported
-     else case read_vex_vec ops s len (if vl = V128 then pimm_bytes op else 32) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (write_vex_vec ops vl d
-                 (pimm_result 128 op (read_xmm ops s v) lo (vex_imm_src op src imm))
-                 (pimm_result 128 op (read_ymmh ops s v) hi (vex_high_imm op imm)) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VPshiftImm vl sh d src imm) len s =
-    (let op = packed_shift_op sh in
-       Next (write_vex_vec ops vl d (pbinop_result 128 op (read_xmm ops s src) (w2w imm))
-                                    (pbinop_result 128 op (read_ymmh ops s src) (w2w imm)) s
-             with rip := s.rip + n2w len)) ∧
   execute_with ops cpu u (SimdExt ext) len s = execute_simd_ext ops cpu ext len s ∧
-  execute_with ops cpu u (VBlendv vl sz d v src m) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (write_vex_vec ops vl d (pblendvb 16 (read_xmm ops s v) lo (blend_mask sz (read_xmm ops s m)))
-                                      (pblendvb 16 (read_ymmh ops s v) hi (blend_mask sz (read_ymmh ops s m))) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VPtest vl d src) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (s with <| flags := vptest_flags vl (read_xmm ops s d) (read_ymmh ops s d) lo hi;
-                         rip := s.rip + n2w len |>)) ∧
-  execute_with ops cpu u (VMovmsk sz r x) len s =
-    (let lo = movmsk_half sz (read_xmm ops s x);
-         hi = movmsk_half sz (read_ymmh ops s x) in
-       Next (write_reg ops r (lo ‖ (hi << (16 DIV size_bytes sz))) s
-             with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VMaskmovdqu dst x m) len s =
-    (let a = address_of ops s len dst in
-       if access_ok ops Write 16 s a then
-         Next (write_masked_bytes ops 16 a (read_xmm ops s x) (read_xmm ops s m) s
-               with rip := s.rip + n2w len)
-       else Fault Store) ∧
-  execute_with ops cpu u (VPerm2 d v src imm) len s =
-    (case read_vex_vec ops s len 32 src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         let a = read_xmm ops s v; b = read_ymmh ops s v in
-           next_rip len (Next (write_vex_vec ops V256 d
-             (vperm2_half imm a b lo hi) (vperm2_half (imm >>> 4) a b lo hi) s))) ∧
-  execute_with ops cpu u (VPerm32 d v src) len s =
-    (case read_vex_vec ops s len 32 src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         next_rip len (Next (write_vex_vec ops V256 d
-           (vperm32_half 4 (read_xmm ops s v) lo hi)
-           (vperm32_half 4 (read_ymmh ops s v) lo hi) s))) ∧
-  execute_with ops cpu u (VPerm64 d src imm) len s =
-    (case read_vex_vec ops s len 32 src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         next_rip len (Next (write_vex_vec ops V256 d
-           (vperm64_half imm lo hi) (vperm64_half (imm >>> 4) lo hi) s))) ∧
-  execute_with ops cpu u (VPermil vl width d v src) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         next_rip len (Next (write_vex_vec ops vl d
-           (vpermil_half width (read_xmm ops s v) lo)
-           (vpermil_half width (read_ymmh ops s v) hi) s))) ∧
-  execute_with ops cpu u (VPermilImm vl width d src imm) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         next_rip len (Next (write_vex_vec ops vl d
-           (vpermil_imm_half width F lo imm) (vpermil_imm_half width T hi imm) s))) ∧
-  execute_with ops cpu u (VBroadcast vl width d src) len s =
-    (case read_vex_vec ops s len (broadcast_bytes width) src of
-       Fault f => Fault f
-     | Next (lo, _) =>
-         let x = broadcast_half width lo in
-           next_rip len (Next (write_vex_vec ops vl d x x s))) ∧
-  execute_with ops cpu u (VBroadcast128 d a) len s =
-    (case load128 ops (address_of ops s len a) s of
-       NONE => Fault Load
-     | SOME x => next_rip len (Next (write_vex_vec ops V256 d x x s))) ∧
-  execute_with ops cpu u (VInsert128 d v src imm) len s =
-    (case read_vex_vec ops s len 16 src of
-       Fault f => Fault f
-     | Next (x, _) =>
-         let high = word_bit 0 imm in
-           next_rip len (Next (write_vex_vec ops V256 d
-             (if high then read_xmm ops s v else x)
-             (if high then x else read_ymmh ops s v) s))) ∧
-  execute_with ops cpu u (VExtract128 dst v imm) len s =
-    (let x = if word_bit 0 imm then read_ymmh ops s v else read_xmm ops s v in
-       case dst of
-         RmReg d => next_rip len (Next (write_vex_vec ops V128 d x 0w s))
-       | RmMem a => next_rip len (store128 ops (address_of ops s len a) x s)
-       | RmHigh _ => Fault Unsupported) ∧
-  execute_with ops cpu u (VShiftVar vl sh d v src) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         next_rip len (Next (write_vex_vec ops vl d
-           (vshift_half sh (read_xmm ops s v) lo)
-           (vshift_half sh (read_ymmh ops s v) hi) s))) ∧
-  execute_with ops cpu u (VPblendd vl d v src imm) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         next_rip len (Next (write_vex_vec ops vl d
-           (blend_lanes 32 4 (read_xmm ops s v) lo imm)
-           (blend_lanes 32 4 (read_ymmh ops s v) hi (imm >>> 4)) s))) ∧
-  execute_with ops cpu u (VTest vl width v src) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) src of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         Next (s with <| flags := vtest_flags vl width (read_xmm ops s v) (read_ymmh ops s v) lo hi;
-                         rip := s.rip + n2w len |>)) ∧
-  (* The AMD APM permits faults on masked-off lanes. Require access to the
-     whole operand and preserve the old bytes of unselected store lanes. *)
-  execute_with ops cpu u (VMaskLoad vl width d m a) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
-       Fault f => Fault f
-     | Next (lo, hi) =>
-         next_rip len (Next (write_vex_vec ops vl d
-           (vmask_merge width 0w lo (read_xmm ops s m))
-           (vmask_merge width 0w hi (read_ymmh ops s m)) s))) ∧
-  execute_with ops cpu u (VMaskStore vl width a m v) len s =
-    (case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
-       Fault _ => Fault Store
-     | Next (lo, hi) =>
-         next_rip len (store_vex_vec ops vl (address_of ops s len a)
-           (vmask_merge width lo (read_xmm ops s v) (read_xmm ops s m))
-           (vmask_merge width hi (read_ymmh ops s v) (read_ymmh ops s m)) s)) ∧
-  execute_with ops cpu u (VGather shape d a m) len s =
-    (case read_gather ops s shape a d m of
-       NONE => Fault Load
-     | SOME v =>
-         Next (write_vex_vec ops V128 m 0w 0w
-                 (write_vex_vec ops V256 d (w2w v) (w2w (v >>> 128)) s)
-                 with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VVecLoad vl aligned d a) len s =
-    (if aligned ∧ ¬vex_aligned vl (address_of ops s len a) then Fault Alignment
-     else case read_vex_vec ops s len (vex_bytes vl) (RmMem a) of
-            Next (lo, hi) => Next (write_vex_vec ops vl d lo hi s with rip := s.rip + n2w len)
-          | Fault f => Fault f) ∧
-  execute_with ops cpu u (VVecStore vl aligned a x) len s =
-    (let addr = address_of ops s len a in
-       if aligned ∧ ¬vex_aligned vl addr then Fault Alignment
-       else next_rip len (store_vex_vec ops vl addr (read_xmm ops s x) (read_ymmh ops s x) s)) ∧
-  execute_with ops cpu u (VVecMov vl d x) len s =
-    Next (write_vex_vec ops vl d (read_xmm ops s x) (read_ymmh ops s x) s with rip := s.rip + n2w len) ∧
-  execute_with ops cpu u (VMovdXmm sz d src) len s =
-    (case read_operand ops sz s len src of
-       NONE => Fault Load
-     | SOME v => Next (write_vex_vec ops V128 d (w2w v) 0w s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (VPinsr sz d v src imm) len s =
-    (case read_operand ops sz s len src of
-       NONE => Fault Load
-     | SOME x =>
-         Next (write_vex_vec ops V128 d
-                 (insert_lane (8 * size_bytes sz) (w2n imm MOD (16 DIV size_bytes sz))
-                    (read_xmm ops s v) (w2w x)) 0w s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u Vzeroupper len s =
-    Next (s with <| ymmh := zero_vec_regs ops 16 s.ymmh; rip := s.rip + n2w len |>) ∧
-  execute_with ops cpu u Vzeroall len s =
-    Next (s with <| xmm := zero_vec_regs ops 16 s.xmm; ymmh := zero_vec_regs ops 16 s.ymmh;
-                    rip := s.rip + n2w len |>) ∧
-  execute_with ops cpu u (PshiftImm op x imm) len s =
-    Next (write_xmm ops x (pbinop_result 128 op (read_xmm ops s x) (w2w imm)) s
-          with rip := s.rip + n2w len) ∧
-  execute_with ops cpu u (Pblendvb sz d src) len s =
-    (case read_aligned_xmm ops s len src of
-       Next v =>
-         Next (write_xmm ops d (pblendvb 16 (read_xmm ops s d) v (blend_mask sz (read_xmm ops s 0w))) s
-               with rip := s.rip + n2w len)
-     | Fault f => Fault f) ∧
-  execute_with ops cpu u (Ptest d src) len s =
-    (case read_aligned_xmm ops s len src of
-       Next v => Next (s with <| flags := ptest_flags (read_xmm ops s d) v;
-                                 rip := s.rip + n2w len |>)
-     | Fault f => Fault f) ∧
-  execute_with ops cpu u (Pcmpstr lsz index d src imm) len s =
-    (case read_vex_vec ops s len 16 src of
-       Next (b, _) => Next (pcmpstr_result ops F lsz index d b imm len s)
-     | Fault f => Fault f) ∧
-  execute_with ops cpu u (VPcmpstr lengths index d src imm) len s =
-    (case read_vex_vec ops s len 16 src of
-       Next (b, _) => Next (pcmpstr_result ops T (vstr_size lengths) index d b imm len s)
-     | Fault f => Fault f) ∧
-  execute_with ops cpu u (AesRound op d src) len s =
-    (case read_aligned_xmm ops s len src of
-       Next k => Next (write_xmm ops d (aes_round_result op (read_xmm ops s d) k) s
-                      with rip := s.rip + n2w len)
-     | Fault f => Fault f) ∧
-  execute_with ops cpu u (Pinsr sz x src imm) len s =
-    (case read_operand ops sz s len src of
-       NONE => Fault Load
-     | SOME v =>
-         Next (write_xmm ops x (insert_lane (8 * size_bytes sz) (w2n imm MOD (16 DIV size_bytes sz))
-                                  (read_xmm ops s x) (w2w v)) s
-               with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (Pextr sz dst x imm) len s =
-    (let v = w2w (lane (8 * size_bytes sz) (w2n imm MOD (16 DIV size_bytes sz)) (read_xmm ops s x))
-     in
-       case dst of
-         RmReg r => Next (write_reg ops r v s with rip := s.rip + n2w len)
-       | _ => next_rip len (write_operand ops sz s len dst v)) ∧
-  execute_with ops cpu u (MovdXmm sz x src) len s =
-    (case read_operand ops sz s len src of
-       NONE => Fault Load
-     | SOME v => Next (write_xmm ops x (w2w v) s with rip := s.rip + n2w len)) ∧
-  execute_with ops cpu u (Movmsk sz r x) len s =
-    Next (write_reg ops r (movmsk_half sz (read_xmm ops s x)) s
-          with rip := s.rip + n2w len) ∧
-  execute_with ops cpu u (Maskmov a32 seg x m) len s =
-    (let off = read_reg ops s 7w && size_mask (addr_reg_size a32) in
-       next_rip len (maskmov ops (segment_base seg s + off)
-                       (read_xmm ops s x) (read_xmm ops s m) s)) ∧
   execute_with ops cpu u (ReadSegBase seg wide r) len s =
     Next (write_sized ops (if wide then S64 else S32) r (segment_base (SOME seg) s) s
           with rip := s.rip + n2w len) ∧
@@ -7257,14 +7288,43 @@ Definition execute_with_def:
        (* Canonicality for 48-bit linear addresses. *)
        if (v << 16) >> 16 ≠ v then Fault Alignment
        else Next ((if seg = FS then s with fs_base := v else s with gs_base := v)
-                  with rip := s.rip + n2w len))
+                  with rip := s.rip + n2w len)) ∧
+  execute_with ops cpu u (X87Instr instr) len s =
+    execute_x87_mmx ops cpu u instr len s ∧
+  execute_with ops cpu u (SseInstr instr) len s =
+    execute_sse ops cpu u instr len s ∧
+  execute_with ops cpu u (AvxInstr instr) len s =
+    execute_avx ops cpu u instr len s
 End
+
+(* Expand each family dispatch into the same leaf rewrites used for scalar
+   instructions. Keep the dispatcher itself available for evaluation. *)
+val execute_with_def = save_thm ("execute_with_def",
+  let
+    val families = map (fn def =>
+      let val clauses = map SPEC_ALL (CONJUNCTS def)
+      in (fst (strip_comb (lhs (concl (hd clauses)))), clauses) end)
+      [execute_x87_mmx_def, execute_sse_def, execute_avx_def]
+    fun expand th =
+      let val head = fst (strip_comb (rhs (concl th))) in
+        case List.find (same_const head o fst) families of
+          NONE => [th]
+        | SOME (_, clauses) =>
+            map (CONV_RULE (LHS_CONV (REWR_CONV (GSYM th)))) clauses
+      end
+  in
+    LIST_CONJ (List.concat (map (expand o SPEC_ALL) (CONJUNCTS execute_with_dispatch_def)))
+  end);
 
 Theorem execute_default_cpu:
   execute_with ops default_cpu u i len s = Next t ⇒
   ∀cpu. execute_with ops cpu u i len s = Next t
 Proof
-  Cases_on `i` >> REWRITE_TAC[execute_with_def]
+  Cases_on `i` >>
+  TRY (rename1 `X87Instr x` >> Cases_on `x`) >>
+  TRY (rename1 `SseInstr x` >> Cases_on `x`) >>
+  TRY (rename1 `AvxInstr x` >> Cases_on `x`) >>
+  REWRITE_TAC[execute_with_def]
   >~ [`default_cpu.shld16_over`]
   >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[])
   >~ [`default_cpu.bswap16`]
