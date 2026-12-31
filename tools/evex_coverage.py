@@ -21,6 +21,7 @@ EVEX_MAPS = (1, 2, 3)
 V4_SETS = ("AVX512F_", "AVX512BW_", "AVX512CD_", "AVX512DQ_")
 TAIL = bytes.fromhex("53a5a5a5a5a5a5a5")
 SCALE_ONE_TAIL = bytes([TAIL[0] & 0x3f]) + TAIL[1:]
+ADDRESS_PREFIXES = b"\x26\x2e\x36\x3e\x64\x65\x67"
 ROUNDING_MODES = ("", "rn", "rd", "ru", "rz")
 SAE_DECORATORS = {"sae": ""} | {f"{mode}-sae": mode for mode in ROUNDING_MODES[1:]}
 
@@ -47,7 +48,12 @@ class _Partition:
     short_vex: bool
 
 
+def _legacy_prefix_end(word: bytes) -> int:
+    return len(word) - len(word.lstrip(ADDRESS_PREFIXES))
+
+
 def _partition(word: bytes) -> _Partition:
+    word = word[_legacy_prefix_end(word):]
     evex = word[0] == 0x62
     short_vex = word[0] == 0xc5
     p0, p1, p2, _, modrm = word[1:6] if evex else _vex_fields(word)
@@ -296,8 +302,8 @@ def _llvm_record(length: int, text: str) -> _Instruction:
 
 
 def _evex_offset(word: bytes) -> int | None:
-    offset = len(word) - len(word.lstrip(b"\x64\x65\x67"))
-    return offset if word[offset:offset + 1] == b"\x62" else None
+    offset = _legacy_prefix_end(word)
+    return offset if word.startswith(b"\x62", offset) else None
 
 
 def _apx(word: bytes, xed: _Xed | None) -> bool:
@@ -495,8 +501,7 @@ def _score(observations: list[_Observation], forms: dict[str, str], enabled: fro
         is_v4 = scope == case.scope == "positive" and xed is not None
         if is_v4 and xed:
             reached.add(xed.form)
-            opcode_start = _evex_offset(word) or 0
-            groups.add((xed.form, _partition(word[opcode_start:])))
+            groups.add((xed.form, _partition(word)))
 
         is_enabled = bool(is_v4 and xed and forms[xed.form] in enabled)
         failure = _check_hol(observation, enabled=is_enabled)

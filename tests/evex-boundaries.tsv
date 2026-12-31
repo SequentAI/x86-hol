@@ -10,6 +10,8 @@
 62f17449580578563412	positive	RIP-relative signed disp32
 c4e16c41c3	positive	k0 as an explicit VEX opmask destination
 c5ec41c3	positive	two-byte VEX KANDW with k0 as destination
+6467c5f8900413	positive	two-byte VEX KMOVW with FS, addr32 and scale one
+6467c5f8900453	positive	two-byte VEX KMOVW with FS, addr32 and scale two
 62f17d08c5c353	positive	EVEX opcode C5 in the VPEXTRW family
 62f1746858c2	reserved	LL=3 without embedded rounding
 62f174c858c2	reserved	zeroing without a predicate

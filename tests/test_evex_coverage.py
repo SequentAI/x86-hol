@@ -88,6 +88,13 @@ class EvexCoverageTest(unittest.TestCase):
         self.assertEqual(evex._vex_fields(short), evex._vex_fields(long))
         self.assertNotEqual(evex._partition(short), evex._partition(long))
 
+    def test_prefixed_kmovw_keeps_sib_scale_partition(self) -> None:
+        for scale, word in ((1, "c5f8900413"), (2, "c5f8900453")):
+            with self.subTest(scale=scale):
+                partition = evex._partition(bytes.fromhex("6467" + word))
+                self.assertEqual(partition, evex._partition(bytes.fromhex(word)))
+                self.assertEqual(partition.sib_scale, scale)
+
     def test_enabled_hol_must_match_sae_independently_of_rounding(self) -> None:
         word = evex._Case(bytes.fromhex("62f1747958c2"), "positive", "embedded rounding")
         form = "VADDPS_ZMMf32_MASKmskw_ZMMf32_ZMMf32_AVX512"
