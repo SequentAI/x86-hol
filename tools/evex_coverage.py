@@ -394,9 +394,14 @@ def _recorded_words(directory: Path) -> set[bytes]:
     return set.intersection(*by_vendor.values())
 
 
-def _in_tier(case: _Case, xed: _Xed | None, forms: dict[str, str]) -> bool:
-    return bool(xed and xed.instruction.length == len(case.word) and
-                not _apx(case.word, xed) and xed.form in forms)
+def _scope(word: bytes, xed: _Xed | None, forms: dict[str, str]) -> str:
+    if _apx(word, xed):
+        return "apx"
+    if xed is None:
+        return "reserved"
+    if xed.instruction.length != len(word):
+        return "wrong instruction length"
+    return "positive" if xed.form in forms else "outside"
 
 
 def _check_hol(observation: _Observation, *, enabled: bool) -> str:
@@ -421,6 +426,31 @@ def _check_hol(observation: _Observation, *, enabled: bool) -> str:
     return ""
 
 
+def _check_references(observation: _Observation, scope: str,
+                      adjudications: list[_Adjudication], recorded: set[bytes],
+                      canonical: dict[bytes, _Instruction | None],
+                      decisions: Counter[str]) -> str:
+    case, xed, llvm = observation.case, observation.xed, observation.llvm
+    word = case.word
+    if scope != case.scope:
+        return f"expected {case.scope}, XED classified {scope} ({case.reason})"
+    expected = xed.instruction if xed else None
+    if expected == llvm:
+        return ""
+    for rule in adjudications:
+        if rule.word not in recorded:
+            continue
+        if rule.action == "reject" and rule.word == word and expected is None and scope == "reserved":
+            decisions[rule.word.hex()] += 1
+            return ""
+        replacement = rule.canonical(word)
+        if scope == "positive" and expected and llvm is None and replacement:
+            if canonical[replacement] == expected:
+                decisions[rule.word.hex()] += 1
+                return ""
+    return f"unexplained XED/LLVM split: {expected} vs {llvm} ({case.reason})"
+
+
 def _score(observations: list[_Observation], forms: dict[str, str], enabled: frozenset[str],
            adjudications: list[_Adjudication], recorded: set[bytes],
            canonical: dict[bytes, _Instruction | None]) -> EvexReport:
@@ -431,33 +461,16 @@ def _score(observations: list[_Observation], forms: dict[str, str], enabled: fro
     for observation in observations:
         case, xed, llvm = observation.case, observation.xed, observation.llvm
         word = case.word
-        is_v4 = _in_tier(case, xed, forms)
-        if case.scope in ("apx", "outside"):
-            excluded = _apx(word, xed) if case.scope == "apx" else bool(xed and xed.form not in forms)
-            if not excluded or not xed or xed.instruction != llvm:
-                errors.append(f"{word.hex()}: boundary classification or operand mismatch ({case.reason})")
-        elif case.scope == "reserved":
-            if xed or llvm:
-                recorded_reject = any(rule.word == word and rule.action == "reject"
-                                      for rule in adjudications) and word in recorded
-                if xed or not recorded_reject:
-                    errors.append(f"{word.hex()}: unexplained tool acceptance ({case.reason})")
-                else:
-                    decisions[word.hex()] += 1
-        elif is_v4 and xed:
+        scope = _scope(word, xed, forms)
+        reference_error = _check_references(observation, scope, adjudications, recorded, canonical,
+                                            decisions)
+        if reference_error:
+            errors.append(f"{word.hex()}: {reference_error}")
+        is_v4 = scope == case.scope == "positive" and xed is not None
+        if is_v4 and xed:
             reached.add(xed.form)
             opcode_start = _evex_offset(word) or 0
             groups.add((xed.form, _partition(word[opcode_start:])))
-            if xed.instruction != llvm:
-                rule = next((rule for rule in adjudications if rule.word in recorded and
-                             (replacement := rule.canonical(word)) and
-                             canonical[replacement] == xed.instruction), None)
-                if llvm is not None or rule is None:
-                    errors.append(f"{word.hex()}: unexplained XED/LLVM split: {xed.instruction} vs {llvm}")
-                else:
-                    decisions[rule.word.hex()] += 1
-        else:
-            errors.append(f"{word.hex()}: expected an in-tier decode ({case.reason})")
 
         is_enabled = bool(is_v4 and xed and forms[xed.form] in enabled)
         failure = _check_hol(observation, enabled=is_enabled)

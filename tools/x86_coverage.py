@@ -939,6 +939,26 @@ def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
     return failures
 
 
+def evex_coverage(probe: Path, llvm: Path | None, json_out: Path | None, *, pinned: bool) -> None:
+    start = perf_counter()
+    objdump = llvm / "llvm-objdump" if llvm else "llvm-objdump"
+    version = subprocess.check_output([str(objdump), "--version"], text=True).splitlines()[1].strip()
+    report = run_evex_gate(probe, REPO / "tests", hol_decodes,
+                           lambda words: llvm_decodes(words, llvm, intel=True),
+                           ENABLED_EVEX_FAMILIES)
+    counts = Counter(report.forms.values())
+    pin = XED_COMMIT[:12] if pinned else "unverified external kit"
+    print(f"x86-64-v4: XED {pin}, {version}, seed {report.seed}")
+    print(f"{report.words} words in {sum(report.groups.values())} form/operand groups, "
+          f"{counts['enabled']} enabled, {counts['unimplemented']} unimplemented, "
+          f"{counts['unreached']} unreached forms")
+    print(f"{sum(report.adjudicated.values())} adjudicated differences "
+          f"in {len(report.adjudicated)} groups, {perf_counter() - start:.2f}s")
+    if json_out:
+        json_out.write_text(json.dumps(asdict(report), indent=1) + "\n")
+    report.require_pass()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--xed", type=Path, help="installed XED kit (default: build the pinned one)")
@@ -964,23 +984,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         probe = build_probe(kit, Path(tmp))
         if args.evex:
-            start = perf_counter()
-            llvm = args.llvm / "llvm-objdump" if args.llvm else "llvm-objdump"
-            version = subprocess.check_output([str(llvm), "--version"], text=True).splitlines()[1].strip()
-            report = run_evex_gate(probe, REPO / "tests", hol_decodes,
-                                   lambda words: llvm_decodes(words, args.llvm, intel=True),
-                                   ENABLED_EVEX_FAMILIES)
-            counts = Counter(report.forms.values())
-            pin = "unverified external kit" if args.xed else XED_COMMIT[:12]
-            print(f"x86-64-v4: XED {pin}, {version}, seed {report.seed}")
-            print(f"{report.words} words in {sum(report.groups.values())} form/operand groups, "
-                  f"{counts['enabled']} enabled, {counts['unimplemented']} unimplemented, "
-                  f"{counts['unreached']} unreached forms")
-            print(f"{sum(report.adjudicated.values())} adjudicated differences "
-                  f"in {len(report.adjudicated)} groups, {perf_counter() - start:.2f}s")
-            if args.json:
-                args.json.write_text(json.dumps(asdict(report), indent=1) + "\n")
-            report.require_pass()
+            evex_coverage(probe, args.llvm, args.json, pinned=not args.xed)
             return
         iforms = {}
         for line in subprocess.run([str(probe), "iforms"], capture_output=True, text=True,
