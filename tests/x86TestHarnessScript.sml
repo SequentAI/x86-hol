@@ -51,7 +51,7 @@ Definition test_state_def:
   test_state code ((entry, regs, xmm, flag_bits, data, ret, data_perm, stack_perm) : exec_input) =
     x86_machine (put_many 0 regs LN) (put_many 0 xmm LN) LN 0w 0w entry
       (word_flags flag_bits) F 0x1F80w (x87_init LN)
-      (test_mem code data ret) (test_perms data_perm stack_perm) : finite_state
+      (test_mem code data ret) (test_perms data_perm stack_perm) LN LN LN : finite_state
 End
 
 (* The architectural fault, if any, and the last state at stop,
