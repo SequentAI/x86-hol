@@ -20,10 +20,16 @@ SEED = 5
 EVEX_MAPS = (1, 2, 3)
 V4_SETS = ("AVX512F_", "AVX512BW_", "AVX512CD_", "AVX512DQ_")
 TAIL = bytes.fromhex("53a5a5a5a5a5a5a5")
+SCALE_ONE_TAIL = bytes([TAIL[0] & 0x3f]) + TAIL[1:]
+ROUNDING_MODES = ("", "rn", "rd", "ru", "rz")
 
 
 def _tier5_form(isa_set: str) -> bool:
     return isa_set.startswith(V4_SETS)
+
+
+def _mnemonic(name: str) -> str:
+    return name.lower().removesuffix("_c5")
 
 
 @dataclass(frozen=True)
@@ -36,19 +42,29 @@ class _Partition:
     mask: bool
     zero: bool
     decorator: bool
-    sib: bool
+    sib_scale: int
+    short_vex: bool
 
 
 def _partition(word: bytes) -> _Partition:
-    p0, p1, p2, _, modrm = word[1:6] if word[0] == 0x62 else _vex_fields(word)
+    evex = word[0] == 0x62
+    short_vex = word[0] == 0xc5
+    p0, p1, p2, _, modrm = word[1:6] if evex else _vex_fields(word)
     mod = modrm >> 6
+    sib_offset = 6 if evex else (4 if short_vex else 5)
+    sib_scale = 1 << (word[sib_offset] >> 6) if mod != 3 and modrm & 7 == 4 else 0
     return _Partition(p0 & 7, p1 >> 7, (p2 >> 5) & 3, mod,
                       p0 >> 4 != 15 or not p2 & 8, bool(p2 & 7),
-                      bool(p2 & 0x80), bool(p2 & 0x10), mod != 3 and modrm & 7 == 4)
+                      bool(p2 & 0x80), bool(p2 & 0x10), sib_scale, short_vex)
 
 
 def _vex_fields(word: bytes) -> bytes:
-    p0, p1, opcode, modrm = word[1:5]
+    if word[0] == 0xc5:
+        p1, opcode, modrm = word[1:4]
+        p0 = 0x61 | (p1 & 0x80)
+        p1 &= 0x7f
+    else:
+        p0, p1, opcode, modrm = word[1:5]
     return bytes([(p0 & 0xe7) | 0x10, p1, 8 | ((p1 & 4) << 3), opcode, modrm])
 
 
@@ -60,23 +76,28 @@ def _prefixes() -> list[bytes]:
     vex = [bytes([0xc4, 0xe0 | m, (w << 7) | (v << 3) | (l << 2) | pp])
            for m, w, pp, v, l in itertools.product((1, 3), range(2), range(4),
                                                    (14, 15), range(2))]
-    return evex + vex
+    short_vex = [bytes([0xc5, 0x80 | p1]) for _, p0, p1 in vex if p0 == 0xe1 and p1 < 0x80]
+    return evex + vex + short_vex
 
 
-def _modrms() -> list[int]:
-    return [(mod << 6) | (reg << 3) | rm
-            for mod, reg in itertools.product(range(4), range(8))
-            for rm in ((3,) if mod == 3 else (3, 4))]
+def _operand_bytes() -> list[bytes]:
+    operands = []
+    for mod, reg in itertools.product(range(4), range(8)):
+        modrm = (mod << 6) | (reg << 3)
+        operands.append(bytes([modrm | 3]) + TAIL)
+        if mod != 3:
+            operands.extend(bytes([modrm | 4]) + tail for tail in (TAIL, SCALE_ONE_TAIL))
+    return operands
 
 
 def _discover(probe: Path, inventory: set[str]) -> dict[str, dict[_Partition, bytes]]:
     heads = _prefixes()
-    modrms = _modrms()
+    operands = _operand_bytes()
     found: dict[str, dict[_Partition, bytes]] = {}
     with tempfile.TemporaryFile("w+") as feed:
         for head in heads:
-            for modrm in modrms:
-                feed.write(f"{head.hex()} {modrm:02x}{TAIL.hex()}\n")
+            for operand in operands:
+                feed.write(f"{head.hex()} {operand.hex()}\n")
         feed.seek(0)
         with subprocess.Popen([str(probe), "sweep"], stdin=feed, stdout=subprocess.PIPE,
                               text=True) as run:
@@ -85,8 +106,8 @@ def _discover(probe: Path, inventory: set[str]) -> dict[str, dict[_Partition, by
                 row, opcode, length, form = line.split()
                 if form not in inventory:
                     continue
-                prefix, rm = divmod(int(row), len(modrms))
-                candidate = heads[prefix] + bytes.fromhex(opcode) + bytes([modrms[rm]]) + TAIL
+                prefix, operand = divmod(int(row), len(operands))
+                candidate = heads[prefix] + bytes.fromhex(opcode) + operands[operand]
                 word = candidate[:int(length)]
                 found.setdefault(form, {}).setdefault(_partition(word), word)
     if run.returncode:
@@ -159,6 +180,7 @@ class _Instruction:
     zeroing: bool
     broadcast: int
     rounding: str
+    sae: bool
 
 
 @dataclass(frozen=True)
@@ -195,9 +217,9 @@ def _xed_record(line: str) -> _Xed | None:
                 elements.append(int(bits))
             case _:
                 raise ValueError(f"unsupported XED operand: {field}")
-    rounding = ("sae" if int(sae) else "", "rn-sae", "rd-sae", "ru-sae", "rz-sae")[int(rc)]
-    insn = _Instruction(int(length), mnemonic.lower().removesuffix("_c5"), tuple(operands),
-                        int(mask), bool(int(zero)), int(broadcast), rounding)
+    insn = _Instruction(int(length), _mnemonic(mnemonic), tuple(operands),
+                        int(mask), bool(int(zero)), int(broadcast),
+                        ROUNDING_MODES[int(rc)], bool(int(sae)))
     return _Xed(form, insn, bool(int(apx)), int(vl), tuple(elements),
                 displacement_bits, address_bits)
 
@@ -231,7 +253,10 @@ def _llvm_memory(op: str) -> _Memory:
             multiple, index = term.split("*")
             scale = int(multiple)
         elif _REGISTER.fullmatch(term):
-            base = term
+            if base:
+                index, scale = term, 1
+            else:
+                base = term
         else:
             disp += int(term, 0)
     return _Memory(segment or "", base, index, scale, disp, _SIZES[size] if size else 0)
@@ -242,7 +267,7 @@ def _llvm_record(length: int, text: str) -> _Instruction:
     mnemonic = mnemonic.removeprefix("addr32 ")
     operands: list[_Operand] = []
     mask = broadcast = 0
-    zero = False
+    zero = sae = False
     rounding = ""
     for decorated in source.split(","):
         for decoration in _DECORATOR.findall(decorated):
@@ -253,8 +278,10 @@ def _llvm_record(length: int, text: str) -> _Instruction:
                 zero = True
             elif value.startswith("1to"):
                 broadcast = int(value[3:])
-            elif value.endswith("sae"):
-                rounding = value
+            elif value == "sae":
+                sae = True
+            elif value.endswith("-sae") and value[:-4] in ROUNDING_MODES[1:]:
+                rounding, sae = value[:-4], True
             else:
                 raise ValueError(f"unsupported LLVM decorator: {value}")
         op = _DECORATOR.sub("", decorated).strip()
@@ -266,7 +293,7 @@ def _llvm_record(length: int, text: str) -> _Instruction:
             operands.append(_Register(op))
         else:
             operands.append(_Immediate(int(op, 0)))
-    return _Instruction(length, mnemonic, tuple(operands), mask, zero, broadcast, rounding)
+    return _Instruction(length, mnemonic, tuple(operands), mask, zero, broadcast, rounding, sae)
 
 
 def _evex_offset(word: bytes) -> int | None:
@@ -498,7 +525,7 @@ def _llvm_records(words: list[bytes], disassemble: _Decoder) -> list[_Instructio
 def run_evex_gate(probe: Path, tests: Path, hol: _Decoder, llvm: _Decoder,
                   enabled: frozenset[str]) -> EvexReport:
     inventory = subprocess.check_output([str(probe), "iforms"], text=True)
-    forms = {name: iclass.lower() for name, iclass, isa in
+    forms = {name: _mnemonic(iclass) for name, iclass, isa in
              (line.split() for line in inventory.splitlines()) if _tier5_form(isa)}
     cases = _boundaries(tests / "evex-boundaries.tsv")
     authored = {case.word for case in cases}

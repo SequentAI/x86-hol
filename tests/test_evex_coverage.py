@@ -73,3 +73,28 @@ class EvexCoverageTest(unittest.TestCase):
         observation = evex._Observation(self.positive, self.xed, self.llvm, wrong_width)
         with self.assertRaisesRegex(SystemExit, "HOL operands.*differ from reference"):
             self.score(observation, enable=True).require_pass()
+
+    def test_sib_scale_one_keeps_base_and_index(self) -> None:
+        xed = evex._xed_record(f"8 {self.form} VADDPS 512 0 1 0 0 0 0 "
+                              "r,ZMM0,32 r,ZMM1,32 m,INVALID,RBX,RDX,1,-64,8,64,512,32")
+        assert xed is not None
+        llvm = evex._llvm_record(8, "vaddps\tzmm0 {k1}, zmm1, zmmword ptr [rbx + rdx - 0x40]")
+        self.assertEqual(llvm, xed.instruction)
+
+    def test_vex_opmask_prefix_lengths_are_separate_partitions(self) -> None:
+        short = bytes.fromhex("c5ec41c3")
+        long = bytes.fromhex("c4e16c41c3")
+        self.assertIn(bytes.fromhex("c5f4"), set(evex._prefixes()))
+        self.assertEqual(evex._vex_fields(short), evex._vex_fields(long))
+        self.assertNotEqual(evex._partition(short), evex._partition(long))
+
+    def test_enabled_hol_must_match_sae_independently_of_rounding(self) -> None:
+        word = evex._Case(bytes.fromhex("62f1747958c2"), "positive", "embedded rounding")
+        form = "VADDPS_ZMMf32_MASKmskw_ZMMf32_ZMMf32_AVX512"
+        xed = evex._xed_record(f"6 {form} VADDPS 512 0 1 0 0 4 1 r,ZMM0,32 r,ZMM1,32 r,ZMM2,32")
+        llvm = evex._llvm_record(6, "vaddps\tzmm0 {k1}, zmm1, zmm2, {rz-sae}")
+        hol = Reading(6, "EVEX VADDPS 512 1 0 0 4 0 r,ZMM0,32 r,ZMM1,32 r,ZMM2,32")
+        observation = evex._Observation(word, xed, llvm, hol)
+        report = evex._score([observation], {form: "vaddps"}, frozenset({"vaddps"}), [], set(), {})
+        with self.assertRaisesRegex(SystemExit, "HOL operands.*differ from reference"):
+            report.require_pass()
