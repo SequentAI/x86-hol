@@ -83,7 +83,9 @@ XED_COMMIT = "0bcb6237345c5066726dcc08b3d87928df3b5b26"
 MBUILD_COMMIT = "1b437e409221a2b5703b4d8896baa20d43e4ba1a"
 REPO = Path(__file__).resolve().parent.parent
 # Enable a mnemonic here once every in-tier form has a structured HOL decode.
-ENABLED_EVEX_FAMILIES: frozenset[str] = frozenset()
+ENABLED_EVEX_FAMILIES = frozenset({
+    "vpaddd", "vpaddq", "vaddps", "vaddpd", "vmovdqa32", "vmovdqu32",
+})
 
 # ---------------------------------------------------------------------------
 # Tiers.
@@ -750,18 +752,112 @@ fun instruction_leaf i =
       if List.exists (same_const c) [``X87Instr``, ``SseInstr``, ``AvxInstr``]
       then payload else i
   | _ => i;
-fun show t =
+fun constant t = fst (dest_const t);
+val uint = wordsSyntax.uint_of_word;
+fun width w =
+  case constant w of
+    "Evex128" => 128 | "Evex256" => 256 | "Evex512" => 512
+  | _ => raise Fail "unknown EVEX width";
+fun mask t =
+  case strip_comb t of
+    (c, [k]) => (uint k, if constant c = "EvexZero" then 1 else 0)
+  | _ => (0, 0);
+fun evex_raw_disp code len =
+  let
+    fun bytes n =
+      if n = 0 then [] else
+        IntInf.toInt (IntInf.mod (n, 256)) :: bytes (IntInf.div (n, 256))
+    val encoded = bytes (valOf (IntInf.fromString (Arbnum.toString (numSyntax.dest_numeral code)))) @ [0,0,0,0,0,0]
+    fun prefix_count (0x62::_) = 0
+      | prefix_count (_::rest) = 1 + prefix_count rest
+      | prefix_count [] = raise Fail "missing EVEX prefix"
+    val prefixes = prefix_count encoded
+    val modrm = List.nth (encoded, prefixes + 5)
+    val sib = if modrm mod 8 = 4 then 1 else 0
+  in 8 * (len - prefixes - 6 - sib) end;
+fun signed_displacement t =
+  let val n = valOf (IntInf.fromString (Arbnum.toString (wordsSyntax.dest_word_literal t)))
+  in if n < 0x8000000000000000 then IntInf.toString n
+     else "-" ^ IntInf.toString (0x10000000000000000 - n) end;
+fun gpr bits n =
+  if n >= 8 then "r" ^ Int.toString n ^ (if bits = 32 then "d" else "")
+  else
+    let val stem = List.nth (["ax","cx","dx","bx","sp","bp","si","di"], n)
+    in (if bits = 32 then "e" else "r") ^ stem end;
+fun evex_address raw size element_bits a =
+  let
+    fun display a seg bits =
+      let
+        fun reg t = if optionSyntax.is_some t then gpr bits (uint (optionSyntax.dest_some t)) else "INVALID"
+        fun encode base index scale disp = String.concatWith ","
+          ["m", seg, base, index, Int.toString scale, signed_displacement disp,
+           Int.toString raw, Int.toString bits, Int.toString size, Int.toString element_bits]
+      in
+        case strip_comb a of
+          (c, [sr, off]) => if constant c = "Segment" then display off (constant sr) bits
+                            else raise Fail "unknown EVEX segment operand"
+        | (c, [v]) =>
+            if constant c = "Addr32" then display v seg 32
+            else encode (if bits = 32 then "eip" else "rip") "INVALID" 0 v
+        | (_, [b,i,sc,d]) => encode (reg b) (reg i) (List.nth ([1,2,4,8], uint sc)) d
+        | _ => raise Fail "unknown EVEX memory operand"
+      end
+  in display a "INVALID" 64 end;
+fun evex_show code len instr =
+  let
+    fun emit name w wide pred rc operands =
+      let
+        val element = if aconv wide T then 64 else 32
+        val (k,z) = mask pred
+        val prefix = if w = 128 then "xmm" else if w = 256 then "ymm" else "zmm"
+        fun reg r = "r," ^ prefix ^ Int.toString (uint r) ^ "," ^ Int.toString element
+        val broadcast = List.exists (fn (tag, _) => tag = "EvexBroadcast") operands
+        fun field ("EvexReg", r) = reg r
+          | field (kind, addr) =
+              evex_address (evex_raw_disp code len) (if kind = "EvexBroadcast" then element else w)
+                element addr
+        val controls = [w, k, z, if broadcast then w div element else 0, rc, if rc = 0 then 0 else 1]
+      in String.concatWith " " ("EVEX" :: name :: map Int.toString controls @ map field operands) end
+    fun source t =
+      let val (c, arg) = dest_comb t in (constant c, arg) end
+    fun add_name fp wide =
+      if fp then (if aconv wide T then "vaddpd" else "vaddps")
+      else if aconv wide T then "vpaddq" else "vpaddd"
+    fun move_name aligned = if aconv aligned T then "vmovdqa32" else "vmovdqu32"
+  in
+    case strip_comb instr of
+      (c, [a,b,d,e,f,g]) =>
+        if constant c = "EvexAddER" then
+          emit (add_name true a) 512 a b (1 + uint g)
+            [("EvexReg",d), ("EvexReg",e), ("EvexReg",f)]
+        else
+          emit (add_name (constant c = "EvexAddF") b) (width a) b d 0
+            [("EvexReg",e), ("EvexReg",f), source g]
+    | (c, [w,aligned,pred,d,src]) =>
+        emit (move_name aligned) (width w) F pred 0
+          (if constant c = "EvexMove" then [("EvexReg",d), source src]
+           else [("EvexMem",d), ("EvexReg",src)])
+    | _ => raise Fail "unknown AVX-512 instruction"
+  end;
+fun show code t =
   case strip_comb t of
     (_, [i, n]) =>
-      Int.toString (numSyntax.int_of_term n) ^ " " ^ term_to_string (instruction_leaf i)
-  | (c, _) => fst (dest_const c);
+      let
+        val len = numSyntax.int_of_term n
+        val text = case strip_comb i of
+                     (c, [instr]) => if same_const c ``Avx512Instr``
+                                    then evex_show code len instr
+                                    else term_to_string (instruction_leaf i)
+                   | _ => term_to_string i
+      in Int.toString len ^ " " ^ text end
+  | (c, _) => constant c;
 fun chunks [] = ()
   | chunks ws =
       let val (now, later) = (List.take (ws, 256), List.drop (ws, 256))
             handle Subscript => (ws, [])
           val result = cv_eval ``x86_decodes ^(listSyntax.mk_list (now, ``:num``))``
-      in app (fn t => TextIO.output (out, show t ^ "\n"))
-           (fst (listSyntax.dest_list (rhs (concl result))));
+      in ListPair.appEq (fn (code,t) => TextIO.output (out, show code t ^ "\n"))
+           (now, fst (listSyntax.dest_list (rhs (concl result))));
          chunks later
       end;
 val _ = chunks words;

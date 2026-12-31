@@ -614,6 +614,27 @@ Datatype:
 End
 
 Datatype:
+  evex_width = Evex128 | Evex256 | Evex512
+End
+
+Datatype:
+  evex_mask = EvexUnmasked | EvexMerge word3 | EvexZero word3
+End
+
+Datatype:
+  evex_source = EvexReg word5 | EvexMem address | EvexBroadcast address
+End
+
+Datatype:
+  avx512_instr =
+    EvexAddI evex_width bool evex_mask word5 word5 evex_source
+  | EvexAddF evex_width bool evex_mask word5 word5 evex_source
+  | EvexAddER bool evex_mask word5 word5 word5 word2
+  | EvexMove evex_width bool evex_mask word5 evex_source
+  | EvexStore evex_width bool evex_mask address word5
+End
+
+Datatype:
   x86_instr =
     MovImm size rm word64               (* B0+r ib, B8+r iw/id/io, C6 /0 ib, C7 /0 iz *)
   | Mov size rm rm                      (* 88..8B /r; A0..A3 moffs64 *)
@@ -688,6 +709,7 @@ Datatype:
   | X87Instr x87_mmx_instr
   | SseInstr sse_instr
   | AvxInstr avx_instr
+  | Avx512Instr avx512_instr
 End
 
 (* Divide: the divide error (#DE) of DIV and IDIV. Alignment: the general
@@ -2162,6 +2184,135 @@ Definition decode_x87_def:
       | other => unmatched other
 End
 
+Datatype:
+  evex_row = EvexIntegerAdd bool | EvexFloatAdd bool | EvexMoveRow bool bool
+End
+
+Definition evex_0f_row_def:
+  evex_0f_row (pp:word2) w (op:word8) =
+    if pp = 1w ∧ ¬w ∧ op = 0xFEw then SOME (EvexIntegerAdd F)
+    else if pp = 1w ∧ w ∧ op = 0xD4w then SOME (EvexIntegerAdd T)
+    else if pp = 0w ∧ ¬w ∧ op = 0x58w then SOME (EvexFloatAdd F)
+    else if pp = 1w ∧ w ∧ op = 0x58w then SOME (EvexFloatAdd T)
+    else if ¬w ∧ (pp = 1w ∨ pp = 2w) ∧ (op = 0x6Fw ∨ op = 0x7Fw) then
+      SOME (EvexMoveRow (pp = 1w) (op = 0x7Fw))
+    else NONE
+End
+
+Definition evex_width_def:
+  evex_width (l:word2) =
+    if l = 0w then SOME Evex128
+    else if l = 1w then SOME Evex256
+    else if l = 2w then SOME Evex512
+    else NONE
+End
+
+Definition evex_bytes_def:
+  evex_bytes Evex128 = 16n ∧
+  evex_bytes Evex256 = 32n ∧
+  evex_bytes Evex512 = 64n
+End
+
+Definition evex_element_bytes_def:
+  evex_element_bytes wide = if wide then 8n else 4n
+End
+
+Definition evex_reg_def:
+  evex_reg high (r:word4) : word5 = (if high then 16w else 0w) + w2w r
+End
+
+Definition evex_scale_disp_def:
+  evex_scale_disp k (Mem b i sc d) = Mem b i sc (n2w k * d) ∧
+  evex_scale_disp k (RipRel d) = RipRel (n2w k * d) ∧
+  evex_scale_disp k (Addr32 a) = Addr32 (evex_scale_disp k a) ∧
+  evex_scale_disp k (Segment sr a) = Segment sr (evex_scale_disp k a)
+End
+
+Definition decode_evex_modrm_def:
+  decode_evex_modrm pf p0 n broadcast [] = Truncated ∧
+  decode_evex_modrm pf (p0:word8) n broadcast (m::rest) =
+    case decode_modrm (¬word_bit 7 p0, ¬word_bit 6 p0, ¬word_bit 5 p0,
+                       pf.addr32, pf.seg) (m::rest) of
+      Decoded (r,rm) len =>
+        let dest = evex_reg (¬word_bit 4 p0) r in
+        (case rm of
+           RmReg src => Decoded (dest, EvexReg (evex_reg (¬word_bit 6 p0) src)) len
+         | RmHigh _ => Rejected
+         | RmMem a =>
+             let a = if ((7 >< 6) m : word2) = 1w then evex_scale_disp n a else a
+             in Decoded (dest, if broadcast then EvexBroadcast a else EvexMem a) len)
+    | other => unmatched other
+End
+
+Definition decode_evex_operands_def:
+  decode_evex_operands pf p0 (p1:word8) (p2:word8) row [] = Truncated ∧
+  decode_evex_operands pf p0 p1 p2 row (m::rest) =
+    let k = (2 >< 0) p2 : word3;
+        z = word_bit 7 p2;
+        pred = if k = 0w then EvexUnmasked else if z then EvexZero k else EvexMerge k;
+        l = (6 >< 5) p2 : word2;
+        b = word_bit 4 p2;
+        mem = (((7 >< 6) m : word2) ≠ 3w);
+        v = evex_reg (¬word_bit 3 p2) (¬((6 >< 3) p1));
+        bytes = m::rest
+    in
+      if z ∧ k = 0w then Rejected
+      else
+        case row of
+          EvexMoveRow aligned store =>
+            if v ≠ 0w ∨ b ∨ (store ∧ mem ∧ z) then Rejected
+            else
+              (case evex_width l of
+                 NONE => Rejected
+               | SOME w =>
+                   case decode_evex_modrm pf p0 (evex_bytes w) F bytes of
+                     Decoded (d,src) n =>
+                       (case src of
+                          EvexReg r =>
+                            Decoded (EvexMove w aligned pred (if store then r else d)
+                                       (EvexReg (if store then d else r))) n
+                        | EvexMem a =>
+                            Decoded (if store then EvexStore w aligned pred a d
+                                     else EvexMove w aligned pred d src) n
+                        | EvexBroadcast _ => Rejected)
+                   | other => unmatched other)
+        | _ =>
+            let (fp,wide) = case row of
+                              EvexIntegerAdd q => (F,q)
+                            | EvexFloatAdd pd => (T,pd)
+                            | EvexMoveRow _ _ => (F,F)
+            in
+              if b ∧ ¬mem then
+                if ¬fp then Rejected
+                else
+                  (case decode_evex_modrm pf p0 64 F bytes of
+                     Decoded (d,EvexReg r) n => Decoded (EvexAddER wide pred d v r l) n
+                   | other => unmatched other)
+              else
+                (case evex_width l of
+                   NONE => Rejected
+                 | SOME w =>
+                     let n = if b then evex_element_bytes wide else evex_bytes w in
+                     case decode_evex_modrm pf p0 n b bytes of
+                       Decoded (d,src) n =>
+                         Decoded (if fp then EvexAddF w wide pred d v src
+                                  else EvexAddI w wide pred d v src) n
+                     | other => unmatched other)
+End
+
+Definition decode_evex_def:
+  decode_evex pf (p0::p1::p2::op::rest) =
+    (* APX extensions of the GPR fields are outside the AVX-512 map. *)
+    (if p0 && 0x0Fw ≠ 1w ∨ ¬word_bit 2 (p1:word8) then Rejected
+     else case evex_0f_row ((1 >< 0) p1) (word_bit 7 p1) op of
+            NONE => Rejected
+          | SOME row =>
+              case decode_evex_operands pf p0 p1 p2 row rest of
+                Decoded i n => Decoded (Avx512Instr i) (5 + n)
+              | other => unmatched other) ∧
+  decode_evex pf _ = Truncated
+End
+
 (* The instruction after the prefixes, from its opcode byte op on, with the
    number of bytes from op on. A 66 prefix before a near branch is rejected:
    Intel and AMD CPUs execute it differently. *)
@@ -2348,6 +2499,9 @@ Definition decode_one_def:
       else if op = 0xC4w ∨ op = 0xC5w then
         (if pf.opsize ∨ pf.rep ≠ 0w ∨ rex ≠ 0w then Rejected
          else decode_vex pf (op = 0xC5w) rest)
+      else if op = 0x62w then
+        (if pf.opsize ∨ pf.rep ≠ 0w ∨ rex ≠ 0w then Rejected
+         else decode_evex pf rest)
       else Rejected
 End
 
@@ -2372,7 +2526,7 @@ End
 
 (* An instruction and its length in bytes, at most 15: prefixes, at most one
    of F2 and F3, then the opcode; a REX byte counts only as the last prefix.
-   A VEX form after any REX byte is rejected, as QEMU does, rather than
+   A VEX or EVEX form after any REX byte is rejected, as QEMU does, rather than
    reading a REX byte before other prefixes as ignored, as XED does. *)
 Definition decode_def:
   decode bytes =
@@ -2381,7 +2535,7 @@ Definition decode_def:
         locked = has_prefix 0xF0w prefixes
     in
       if has_prefix 0xF2w prefixes ∧ has_prefix 0xF3w prefixes ∨
-         has_rex prefixes ∧ (case body of b::_ => b = 0xC4w ∨ b = 0xC5w | [] => F) then Rejected
+         has_rex prefixes ∧ (case body of b::_ => b = 0xC4w ∨ b = 0xC5w ∨ b = 0x62w | [] => F) then Rejected
       else
         let rev = REVERSE prefixes;
             rex = (case rev of
@@ -2395,7 +2549,7 @@ Definition decode_def:
           case body of
             [] => Truncated
           | op::more =>
-              if locked ∧ (op = 0xC4w ∨ op = 0xC5w) then Rejected
+              if locked ∧ (op = 0xC4w ∨ op = 0xC5w ∨ op = 0x62w) then Rejected
               else case decode_one pf op more of
                 Decoded i n =>
                   if p + n ≤ 15 ∧ (¬locked ∨ lockable i) then
@@ -6898,6 +7052,147 @@ Definition execute_avx_def:
      | Fault f => Fault f)
 End
 
+Datatype:
+  evex_lane_op = EvexCopy | EvexIntAdd | EvexFpAdd
+End
+
+Definition evex_mask_bits_def:
+  evex_mask_bits ops s EvexUnmasked = (-1w:word64) ∧
+  evex_mask_bits ops s (EvexMerge k) = read_opmask ops s k ∧
+  evex_mask_bits ops s (EvexZero k) = read_opmask ops s k
+End
+
+Definition evex_broadcast_def:
+  evex_broadcast (EvexBroadcast _) = T ∧
+  evex_broadcast (EvexMem _) = F ∧
+  evex_broadcast (EvexReg _) = F
+End
+
+Definition evex_lane_def:
+  evex_lane bytes n (v:512 word) : word64 =
+    let w = w2w (v >>> (8 * bytes * n)) in
+    if bytes = 4 then (w && 0xFFFFFFFFw) else w
+End
+
+Definition evex_pack_lane_def:
+  evex_pack_lane bytes n (v:word64) : 512 word =
+    w2w (if bytes = 4 then v && 0xFFFFFFFFw else v) << (8 * bytes * n)
+End
+
+Definition evex_lane_result_def:
+  evex_lane_result EvexCopy wide mxcsr (a:word64) b = (b,0w:word32) ∧
+  evex_lane_result EvexIntAdd wide mxcsr a b = (a + b,0w) ∧
+  evex_lane_result EvexFpAdd wide mxcsr a b = fp_arith_lane wide AddSD mxcsr a b
+End
+
+Definition evex_lanes_def:
+  evex_lanes 0 op wide mxcsr mask broadcast (a:512 word) b old = (0w:512 word,0w:word32) ∧
+  evex_lanes (SUC n) op wide mxcsr mask broadcast a b old =
+    let bytes = evex_element_bytes wide;
+        (v,raised) = evex_lanes n op wide mxcsr mask broadcast a b old;
+        (lane,flags) =
+          if word_bit n (mask:word64) then
+            evex_lane_result op wide mxcsr (evex_lane bytes n a)
+              (evex_lane bytes (if broadcast then 0 else n) b)
+          else (evex_lane bytes n old,0w)
+    in (v ‖ evex_pack_lane bytes n lane, raised ‖ flags)
+End
+
+Definition evex_mem_ok_def:
+  evex_mem_ok ops k bytes 0 (mask:word64) a s = T ∧
+  evex_mem_ok ops k bytes (SUC n) mask a s =
+    ((word_bit n mask ⇒ access_ok ops k bytes s (a + n2w (n * bytes))) ∧
+     evex_mem_ok ops k bytes n mask a s)
+End
+
+Definition evex_load_lanes_def:
+  evex_load_lanes ops bytes 0 (mask:word64) a s = (0w:512 word) ∧
+  evex_load_lanes ops bytes (SUC n) mask a s =
+    let v = evex_load_lanes ops bytes n mask a s in
+    if word_bit n mask then
+      v ‖ evex_pack_lane bytes n (le_word (read_bytes ops bytes s (a + n2w (n * bytes))))
+    else v
+End
+
+Definition evex_store_lanes_def:
+  evex_store_lanes ops 0 (mask:word64) a (v:512 word) s = s ∧
+  evex_store_lanes ops (SUC n) mask a v s =
+    let t = evex_store_lanes ops n mask a v s in
+    if word_bit n mask then
+      write_bytes ops (le_bytes 4 (evex_lane 4 n v)) (a + n2w (n * 4)) t
+    else t
+End
+
+Definition evex_read_def:
+  evex_read ops s len w bytes aligned (mask:word64) (EvexReg r) = Next (read_zmm ops s r) ∧
+  evex_read ops s len w bytes aligned mask (EvexMem addr) =
+    (let a = address_of ops s len addr;
+         n = evex_bytes w DIV bytes in
+     if aligned ∧ w2n a MOD evex_bytes w ≠ 0 then Fault Alignment
+     else if evex_mem_ok ops Read bytes n mask a s then
+       Next (evex_load_lanes ops bytes n mask a s)
+     else Fault Load) ∧
+  evex_read ops s len w bytes aligned mask (EvexBroadcast addr) =
+    (if mask && ((1w << (evex_bytes w DIV bytes)) - 1w) = 0w then Next 0w
+     else case load ops bytes (address_of ops s len addr) s of
+            NONE => Fault Load
+          | SOME b => Next (w2w b))
+End
+
+Definition evex_merge_base_def:
+  evex_merge_base ops s d (EvexMerge _) = read_zmm ops s d ∧
+  evex_merge_base ops s d (EvexZero _) = 0w ∧
+  evex_merge_base ops s d EvexUnmasked = 0w
+End
+
+Definition evex_mxcsr_def:
+  evex_mxcsr m NONE = (m:word32) ∧
+  evex_mxcsr m (SOME (rc:word2)) = (m && ¬0x6000w) ‖ (w2w rc << 13)
+End
+
+Definition evex_finish_def:
+  evex_finish ops d sae len (v,raised) s =
+    if ¬sae ∧ raised && ¬(s.mxcsr >>> 7) ≠ 0w then Fault Unsupported
+    else
+      Next (write_zmm ops d v s with
+              <| rip := s.rip + n2w len;
+                 mxcsr := if sae then s.mxcsr else s.mxcsr ‖ raised |>)
+End
+
+Definition evex_execute_vec_def:
+  evex_execute_vec ops op w wide aligned rc pred d v src len s =
+    let bytes = evex_element_bytes wide;
+        mask = evex_mask_bits ops s pred
+    in
+      case evex_read ops s len w bytes aligned mask src of
+        Fault f => Fault f
+      | Next b =>
+          let a = if op = EvexCopy then 0w else read_zmm ops s v;
+              old = evex_merge_base ops s d pred;
+              m = evex_mxcsr s.mxcsr rc
+          in evex_finish ops d (IS_SOME rc) len
+               (evex_lanes (evex_bytes w DIV bytes) op wide m mask (evex_broadcast src) a b old) s
+End
+
+Definition execute_avx512_def:
+  execute_avx512 ops (EvexAddI w wide pred d v src) len s =
+    evex_execute_vec ops EvexIntAdd w wide F NONE pred d v src len s ∧
+  execute_avx512 ops (EvexAddF w wide pred d v src) len s =
+    evex_execute_vec ops EvexFpAdd w wide F NONE pred d v src len s ∧
+  execute_avx512 ops (EvexAddER wide pred d v r rc) len s =
+    evex_execute_vec ops EvexFpAdd Evex512 wide F (SOME rc) pred d v (EvexReg r) len s ∧
+  execute_avx512 ops (EvexMove w aligned pred d src) len s =
+    evex_execute_vec ops EvexCopy w F aligned NONE pred d 0w src len s ∧
+  execute_avx512 ops (EvexStore w aligned pred addr r) len s =
+    (let a = address_of ops s len addr;
+         n = evex_bytes w DIV 4;
+         mask = evex_mask_bits ops s pred
+     in if aligned ∧ w2n a MOD evex_bytes w ≠ 0 then Fault Alignment
+        else if evex_mem_ok ops Write 4 n mask a s then
+          Next (evex_store_lanes ops n mask a (read_zmm ops s r) s with rip := s.rip + n2w len)
+        else Fault Store)
+End
+
 Definition execute_with_dispatch_def:
   execute_with ops cpu u (MovImm sz d imm) len s =
     next_rip len (write_operand ops sz s len d (imm && size_mask sz)) ∧
@@ -7365,7 +7660,9 @@ Definition execute_with_dispatch_def:
   execute_with ops cpu u (SseInstr instr) len s =
     execute_sse ops cpu u instr len s ∧
   execute_with ops cpu u (AvxInstr instr) len s =
-    execute_avx ops cpu u instr len s
+    execute_avx ops cpu u instr len s ∧
+  execute_with ops cpu u (Avx512Instr instr) len s =
+    execute_avx512 ops instr len s
 End
 
 (* Expand each family dispatch into the same leaf rewrites used for scalar
@@ -7375,7 +7672,7 @@ val execute_with_def = save_thm ("execute_with_def",
     val families = map (fn def =>
       let val clauses = map SPEC_ALL (CONJUNCTS def)
       in (fst (strip_comb (lhs (concl (hd clauses)))), clauses) end)
-      [execute_x87_mmx_def, execute_sse_def, execute_avx_def]
+      [execute_x87_mmx_def, execute_sse_def, execute_avx_def, execute_avx512_def]
     fun expand th =
       let val head = fst (strip_comb (rhs (concl th))) in
         case List.find (same_const head o fst) families of
@@ -7395,6 +7692,7 @@ Proof
   TRY (rename1 `X87Instr x` >> Cases_on `x`) >>
   TRY (rename1 `SseInstr x` >> Cases_on `x`) >>
   TRY (rename1 `AvxInstr x` >> Cases_on `x`) >>
+  TRY (rename1 `Avx512Instr x` >> Cases_on `x`) >>
   REWRITE_TAC[execute_with_def]
   >~ [`default_cpu.shld16_over`]
   >- (simp[default_cpu_def, AllCaseEqs()] >> metis_tac[])

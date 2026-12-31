@@ -432,7 +432,8 @@ val cases_on_x87 =
 val cases_on_instruction =
   Cases_on `i` >> cases_on_x87 >>
   TRY (rename1 `SseInstr family_instr` >> Cases_on `family_instr`) >>
-  TRY (rename1 `AvxInstr family_instr` >> Cases_on `family_instr`);
+  TRY (rename1 `AvxInstr family_instr` >> Cases_on `family_instr`) >>
+  TRY (rename1 `Avx512Instr family_instr` >> Cases_on `family_instr`);
 
 Theorem execute_undefined_flags:
   (case i of
