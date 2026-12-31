@@ -75,10 +75,15 @@ import tempfile
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from time import perf_counter
+
+from evex_coverage import run_evex_gate
 
 XED_COMMIT = "0bcb6237345c5066726dcc08b3d87928df3b5b26"
 MBUILD_COMMIT = "1b437e409221a2b5703b4d8896baa20d43e4ba1a"
 REPO = Path(__file__).resolve().parent.parent
+# Enable a mnemonic here once every in-tier form has a structured HOL decode.
+ENABLED_EVEX_FAMILIES: frozenset[str] = frozenset()
 
 # ---------------------------------------------------------------------------
 # Tiers.
@@ -799,7 +804,7 @@ SLOT = 32
 LISTING = re.compile(r"^\s*([0-9a-f]+):\s+(.*)$")
 
 
-def llvm_decodes(words: list[bytes], llvm: Path | None) -> list[Reading]:
+def llvm_decodes(words: list[bytes], llvm: Path | None, *, intel: bool = False) -> list[Reading]:
     """llvm-objdump's reading of each word, padded with INT3 to resynchronize."""
     tool = (lambda name: str(llvm / name)) if llvm else (lambda name: name)
     with tempfile.TemporaryDirectory() as tmp:
@@ -807,8 +812,9 @@ def llvm_decodes(words: list[bytes], llvm: Path | None) -> list[Reading]:
         (tmp / "words.bin").write_bytes(b"".join(w + b"\xcc" * (SLOT - len(w)) for w in words))
         subprocess.run([tool("llvm-objcopy"), "-I", "binary", "-O", "elf64-x86-64",
                         str(tmp / "words.bin"), str(tmp / "words.o")], check=True)
+        syntax = ["--x86-asm-syntax=intel"] if intel else []
         listing = subprocess.run([tool("llvm-objdump"), "-D", "-j", ".data", "--no-show-raw-insn",
-                                  str(tmp / "words.o")], capture_output=True, text=True,
+                                  *syntax, str(tmp / "words.o")], capture_output=True, text=True,
                                  check=True).stdout
     starts: dict[int, str] = {}
     order: list[int] = []
@@ -933,6 +939,26 @@ def print_coverage_gates(report: list[IformReport]) -> dict[str, int]:
     return failures
 
 
+def evex_coverage(probe: Path, llvm: Path | None, json_out: Path | None, *, pinned: bool) -> None:
+    start = perf_counter()
+    objdump = llvm / "llvm-objdump" if llvm else "llvm-objdump"
+    version = subprocess.check_output([str(objdump), "--version"], text=True).splitlines()[1].strip()
+    report = run_evex_gate(probe, REPO / "tests", hol_decodes,
+                           lambda words: llvm_decodes(words, llvm, intel=True),
+                           ENABLED_EVEX_FAMILIES)
+    counts = Counter(report.forms.values())
+    pin = XED_COMMIT[:12] if pinned else "unverified external kit"
+    print(f"x86-64-v4: XED {pin}, {version}, seed {report.seed}")
+    print(f"{report.words} words in {sum(report.groups.values())} form/operand groups, "
+          f"{counts['enabled']} enabled, {counts['unimplemented']} unimplemented, "
+          f"{counts['unreached']} unreached forms")
+    print(f"{sum(report.adjudicated.values())} adjudicated differences "
+          f"in {len(report.adjudicated)} groups, {perf_counter() - start:.2f}s")
+    if json_out:
+        json_out.write_text(json.dumps(asdict(report), indent=1) + "\n")
+    report.require_pass()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--xed", type=Path, help="installed XED kit (default: build the pinned one)")
@@ -945,6 +971,7 @@ def main() -> None:
     parser.add_argument("--rejected", type=int, default=4096,
                         help="random words XED rejects, checked to be rejected by HOL4")
     parser.add_argument("--json", type=Path, help="write the per-iform report here")
+    parser.add_argument("--evex", action="store_true", help="run the separate x86-64-v4 gate")
     args = parser.parse_args()
 
     if args.xed:
@@ -956,6 +983,9 @@ def main() -> None:
     rng = random.Random(1)
     with tempfile.TemporaryDirectory() as tmp:
         probe = build_probe(kit, Path(tmp))
+        if args.evex:
+            evex_coverage(probe, args.llvm, args.json, pinned=not args.xed)
+            return
         iforms = {}
         for line in subprocess.run([str(probe), "iforms"], capture_output=True, text=True,
                                    check=True).stdout.splitlines():
