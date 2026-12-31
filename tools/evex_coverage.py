@@ -459,7 +459,7 @@ def _score(observations: list[_Observation], forms: dict[str, str], enabled: fro
     groups: set[tuple[str, _Partition]] = set()
     decisions: Counter[str] = Counter()
     for observation in observations:
-        case, xed, llvm = observation.case, observation.xed, observation.llvm
+        case, xed = observation.case, observation.xed
         word = case.word
         scope = _scope(word, xed, forms)
         reference_error = _check_references(observation, scope, adjudications, recorded, canonical,
