@@ -755,9 +755,11 @@ fun show t =
     (_, [i, n]) =>
       Int.toString (numSyntax.int_of_term n) ^ " " ^ term_to_string (instruction_leaf i)
   | (c, _) => fst (dest_const c);
+(* Translating a batch into cv terms costs more per word in larger batches. *)
+val batch_size = 64;
 fun chunks [] = ()
   | chunks ws =
-      let val (now, later) = (List.take (ws, 256), List.drop (ws, 256))
+      let val (now, later) = (List.take (ws, batch_size), List.drop (ws, batch_size))
             handle Subscript => (ws, [])
           val result = cv_eval ``x86_decodes ^(listSyntax.mk_list (now, ``:num``))``
       in app (fn t => TextIO.output (out, show t ^ "\n"))
