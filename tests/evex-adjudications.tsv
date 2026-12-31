@@ -1,0 +1,17 @@
+# Encoding used in the native probe, normalization, SDM instruction or clause, URL.
+62f174c858c2	reject	Vol. 2A table 2-42, EVEX.z with EVEX.aaa=000b	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=74
+62f1f548d1c3	ignore-w	VPSRLW EVEX.WIG opcode row	https://intel.github.io/SDM/instruction/PSRLW-PSRLD-PSRLQ.html
+62f1f548e1c3	ignore-w	VPSRAW EVEX.WIG opcode row	https://intel.github.io/SDM/instruction/PSRAW-PSRAD-PSRAQ.html
+62f1f548f1c3	ignore-w	VPSLLW EVEX.WIG opcode row	https://intel.github.io/SDM/instruction/PSLLW-PSLLD-PSLLQ.html
+62f3f5480fc353	ignore-w	VPALIGNR EVEX.WIG opcode row	https://intel.github.io/SDM/instruction/PALIGNR.html
+62f17e187ac3	ignore-er-packed	VCVTUDQ2PD description, embedded rounding ignored	https://cdrdv2-public.intel.com/929355/326018-093-sdm-vol-2c.pdf#page=137
+62f17e18e6c3	ignore-er-packed	VCVTDQ2PD description, embedded rounding ignored	https://intel.github.io/SDM/instruction/CVTDQ2PD.html
+62f177182ac3	ignore-er-scalar	VCVTSI2SD description, embedded rounding ignored for r32	https://intel.github.io/SDM/instruction/CVTSI2SD.html
+62f177187bc3	ignore-er-scalar	VCVTUSI2SD description, embedded rounding ignored for r32	https://intel.github.io/SDM/instruction/VCVTUSI2SD.html
+62f1746858c2	reject	Vol. 2A table 2-38, L'L=11 reserved for vector length	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=72
+62d27e4828c3	ignore-b	Vol. 2A table 2-41, EVEX.B ignored for a ModRM.r/m k register	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=74
+62d2fe4828c3	ignore-b	Vol. 2A table 2-41, EVEX.B ignored for a ModRM.r/m k register	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=74
+62d27e4838c3	ignore-b	Vol. 2A table 2-41, EVEX.B ignored for a ModRM.r/m k register	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=74
+62d2fe4838c3	ignore-b	Vol. 2A table 2-41, EVEX.B ignored for a ModRM.r/m k register	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=74
+62d2fe482ac3	ignore-b	Vol. 2A table 2-41, EVEX.B ignored for a ModRM.r/m k register	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=74
+62d27e483ac3	ignore-b	Vol. 2A table 2-41, EVEX.B ignored for a ModRM.r/m k register	https://cdrdv2-public.intel.com/843829/325383-sdm-vol-2abcd-dec-24.pdf#page=74

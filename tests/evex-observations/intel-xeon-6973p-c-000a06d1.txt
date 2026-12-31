@@ -1,0 +1,24 @@
+# Capture: https://github.com/SequentAI/x86-hol/actions/runs/52884026230/attempts/3
+# Forced-unavailable mode executed 0 cases.
+CPU vendor GenuineIntel
+CPU model Intel(R) Xeon(R) 6973P-C
+CPU features avx 1 avx2 1 fma 1 f16c 1 aes 1 vaes 1 fsgsbase 1 xcr0 600e7 hwcap2_fsgsbase 1
+CPUID 1.eax 000a06d1 1.ecx fffa3223 1.edx 1f8bfbff 7.0.eax 00000002 7.0.ebx f1bf2fbb 7.0.ecx 1a415fe6 7.0.edx 23d14010 7.1.eax 00201c30 7.1.edx 00084000
+CPU AVX-512 f 1 dq 1 ifma 1 pf 0 er 0 cd 1 bw 1 vl 1 vbmi 1 vbmi2 1 vnni 1 bitalg 1 vpopcntdq 1 4vnniw 0 4fmaps 0 vp2intersect 0 fp16 1 bf16 1 xcr0_avx512 1
+EVEX 62f1744858c2 executed
+EVEX 62f1746858c2 #UD
+EVEX 62f174c858c2 #UD
+EVEX 62f1f548d1c3 executed
+EVEX 62f1f548e1c3 executed
+EVEX 62f1f548f1c3 executed
+EVEX 62f3f5480fc353 executed
+EVEX 62f17e187ac3 executed
+EVEX 62f17e18e6c3 executed
+EVEX 62f177182ac3 executed
+EVEX 62f177187bc3 executed
+EVEX 62d27e4828c3 executed
+EVEX 62d2fe4828c3 executed
+EVEX 62d27e4838c3 executed
+EVEX 62d2fe4838c3 executed
+EVEX 62d2fe482ac3 executed
+EVEX 62d27e483ac3 executed
