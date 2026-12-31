@@ -91,6 +91,11 @@ jobs:
       - name: Check ISA coverage against XED and LLVM
         run: python3 tools/x86_coverage.py
 
+      - name: Check staged EVEX coverage against XED and LLVM
+        run: |
+          python3 -m unittest discover -s tests -p test_evex_coverage.py
+          python3 tools/x86_coverage.py --evex
+
   native:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
