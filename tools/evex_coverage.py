@@ -22,6 +22,7 @@ V4_SETS = ("AVX512F_", "AVX512BW_", "AVX512CD_", "AVX512DQ_")
 TAIL = bytes.fromhex("53a5a5a5a5a5a5a5")
 SCALE_ONE_TAIL = bytes([TAIL[0] & 0x3f]) + TAIL[1:]
 ROUNDING_MODES = ("", "rn", "rd", "ru", "rz")
+SAE_DECORATORS = {"sae": ""} | {f"{mode}-sae": mode for mode in ROUNDING_MODES[1:]}
 
 
 def _tier5_form(isa_set: str) -> bool:
@@ -278,10 +279,8 @@ def _llvm_record(length: int, text: str) -> _Instruction:
                 zero = True
             elif value.startswith("1to"):
                 broadcast = int(value[3:])
-            elif value == "sae":
-                sae = True
-            elif value.endswith("-sae") and value[:-4] in ROUNDING_MODES[1:]:
-                rounding, sae = value[:-4], True
+            elif value in SAE_DECORATORS:
+                rounding, sae = SAE_DECORATORS[value], True
             else:
                 raise ValueError(f"unsupported LLVM decorator: {value}")
         op = _DECORATOR.sub("", decorated).strip()
