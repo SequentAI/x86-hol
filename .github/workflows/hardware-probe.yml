@@ -25,3 +25,12 @@ jobs:
 
       - name: Record execution of opcode 90 with F3 and REX.B
         run: python3 tests/pause_rex_probe.py
+
+      - name: Record EVEX decode behavior
+        run: |
+          cc -O2 -std=c11 -Wall -Wextra -Werror -march=x86-64 tests/evex_probe.c -o evex-probe
+          ./evex-probe --force-unavailable > evex-unavailable.txt
+          cat evex-unavailable.txt
+          grep -Fx 'EVEX unavailable (forced), executed 0 cases' evex-unavailable.txt
+          if grep -q '^EVEX [0-9a-f]' evex-unavailable.txt; then exit 1; fi
+          ./evex-probe
