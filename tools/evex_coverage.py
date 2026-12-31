@@ -378,20 +378,20 @@ def _adjudications(path: Path) -> list[_Adjudication]:
             for word, action, clause, citation in _rows(path)]
 
 
-def _recorded_words(directory: Path) -> set[bytes]:
-    by_vendor: dict[str, set[bytes]] = {"GenuineIntel": set(), "AuthenticAMD": set()}
-    control = "EVEX 62f1744858c2 executed"
+def _recorded_words(directory: Path, rules: list[_Adjudication]) -> set[bytes]:
+    vendors = ("GenuineIntel", "AuthenticAMD")
+    expected = {rule.word: "#UD" if rule.action == "reject" else "executed" for rule in rules}
+    by_vendor: dict[str, set[bytes]] = {vendor: set() for vendor in vendors}
     for path in sorted(directory.glob("*.txt")):
         lines = path.read_text().splitlines()
-        if control not in lines:
+        captures = dict(match.groups() for line in lines
+                        if (match := re.fullmatch(r"EVEX ([0-9a-f]+) (executed|#UD)", line)))
+        if captures.get("62f1744858c2") != "executed":
             continue
         vendor = next(line.split()[2] for line in lines if line.startswith("CPU vendor "))
-        outcomes = by_vendor[vendor]
-        for line in lines:
-            match = re.fullmatch(r"EVEX ([0-9a-f]+) (executed|#UD)", line)
-            if match:
-                outcomes.add(bytes.fromhex(match[1]))
-    return set.intersection(*by_vendor.values())
+        by_vendor[vendor].update(word for word, outcome in expected.items()
+                                 if captures.get(word.hex()) == outcome)
+    return by_vendor[vendors[0]] & by_vendor[vendors[1]]
 
 
 def _scope(word: bytes, xed: _Xed | None, forms: dict[str, str]) -> str:
@@ -508,7 +508,7 @@ def run_evex_gate(probe: Path, tests: Path, hol: _Decoder, llvm: _Decoder,
     xed = _xed_records(probe, words)
     disassembly = _llvm_records(words, llvm)
     rules = _adjudications(tests / "evex-adjudications.tsv")
-    recorded = _recorded_words(tests / "evex-observations")
+    recorded = _recorded_words(tests / "evex-observations", rules)
     canonical_words = sorted({canonical for word, original in zip(words, disassembly, strict=True)
                               if original is None for rule in rules
                               if (canonical := rule.canonical(word)) is not None})

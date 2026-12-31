@@ -22,3 +22,10 @@ LLVM decode of the canonical encoding to match the raw XED operand record.
 The CI check requires the representative case and the positive control to
 have run on both Intel and AMD. Native logs provide the observed execution
 or invalid-opcode fault alongside the CPU signature and OS-enabled state.
+
+The AMD EPYC 9V74 and Intel Xeon 6973P-C recordings agree. The legal VADDPS
+control executed. The two reserved VADDPS encodings faulted with #UD.
+The forms with ignored W, rounding or B fields executed on both processors.
+
+- [AMD recording](evex-observations/amd-epyc-9v74-00a10f11.txt)
+- [Intel recording](evex-observations/intel-xeon-6973p-c-000a06d1.txt)
