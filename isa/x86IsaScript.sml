@@ -2245,26 +2245,25 @@ Definition decode_evex_modrm_def:
 End
 
 Definition decode_evex_operands_def:
-  decode_evex_operands pf p0 (p1:word8) (p2:word8) row [] = Truncated ∧
-  decode_evex_operands pf p0 p1 p2 row (m::rest) =
+  decode_evex_operands pf p0 (p1:word8) (p2:word8) row bytes =
     let k = (2 >< 0) p2 : word3;
         z = word_bit 7 p2;
         pred = if k = 0w then EvexUnmasked else if z then EvexZero k else EvexMerge k;
         l = (6 >< 5) p2 : word2;
         b = word_bit 4 p2;
-        mem = (((7 >< 6) m : word2) ≠ 3w);
-        v = evex_reg (¬word_bit 3 p2) (¬((6 >< 3) p1));
-        bytes = m::rest
+        v = evex_reg (¬word_bit 3 p2) (¬((6 >< 3) p1))
     in
-      if z ∧ k = 0w then Rejected
-      else
-        case row of
-          EvexMoveRow aligned store =>
-            if v ≠ 0w ∨ b ∨ (store ∧ mem ∧ z) then Rejected
-            else
-              (case evex_width l of
-                 NONE => Rejected
-               | SOME w =>
+      case row of
+        EvexMoveRow aligned store =>
+          if v ≠ 0w ∨ b then Rejected
+          else
+            (case evex_width l of
+               NONE => Rejected
+             | SOME w =>
+                 if store ∧ z ∧
+                    (case bytes of [] => F | m::_ => (7 >< 6) m ≠ (3w:word2))
+                 then Rejected
+                 else
                    case decode_evex_modrm pf p0 (evex_bytes w) F bytes of
                      Decoded (d,src) n =>
                        (case src of
@@ -2276,13 +2275,16 @@ Definition decode_evex_operands_def:
                                      else EvexMove w aligned pred d src) n
                         | EvexBroadcast _ => Rejected)
                    | other => unmatched other)
-        | _ =>
-            let (fp,wide) = case row of
-                              EvexIntegerAdd q => (F,q)
-                            | EvexFloatAdd pd => (T,pd)
-                            | EvexMoveRow _ _ => (F,F)
-            in
-              if b ∧ ¬mem then
+      | _ =>
+          let (fp,wide) = case row of
+                            EvexIntegerAdd q => (F,q)
+                          | EvexFloatAdd pd => (T,pd)
+                          | EvexMoveRow _ _ => (F,F)
+          in
+            case bytes of
+              [] => if l = 3w ∧ ¬(fp ∧ b) then Rejected else Truncated
+            | m::_ =>
+              if b ∧ (7 >< 6) m = (3w:word2) then
                 if ¬fp then Rejected
                 else
                   (case decode_evex_modrm pf p0 64 F bytes of
@@ -2301,16 +2303,27 @@ Definition decode_evex_operands_def:
 End
 
 Definition decode_evex_def:
-  decode_evex pf (p0::p1::p2::op::rest) =
+  decode_evex pf [] = Truncated ∧
+  decode_evex pf (p0::rest) =
     (* APX extensions of the GPR fields are outside the AVX-512 map. *)
-    (if p0 && 0x0Fw ≠ 1w ∨ ¬word_bit 2 (p1:word8) then Rejected
-     else case evex_0f_row ((1 >< 0) p1) (word_bit 7 p1) op of
-            NONE => Rejected
-          | SOME row =>
-              case decode_evex_operands pf p0 p1 p2 row rest of
-                Decoded i n => Decoded (Avx512Instr i) (5 + n)
-              | other => unmatched other) ∧
-  decode_evex pf _ = Truncated
+    if p0 && 0x0Fw ≠ 1w then Rejected
+    else case rest of
+      [] => Truncated
+    | p1::rest =>
+        if ¬word_bit 2 p1 then Rejected
+        else case rest of
+          [] => Truncated
+        | p2::rest =>
+            if word_bit 7 p2 ∧ (2 >< 0) p2 = (0w:word3) then Rejected
+            else case rest of
+              [] => Truncated
+            | op::rest =>
+                case evex_0f_row ((1 >< 0) p1) (word_bit 7 p1) op of
+                  NONE => Rejected
+                | SOME row =>
+                    case decode_evex_operands pf p0 p1 p2 row rest of
+                      Decoded i n => Decoded (Avx512Instr i) (5 + n)
+                    | other => unmatched other
 End
 
 (* The instruction after the prefixes, from its opcode byte op on, with the

@@ -57,6 +57,36 @@ End
 
 val () = app cv_auto_trans [evex_test_state_def, evex_observe_reg_def, evex_observe_store_def];
 
+Definition evex_step_at_page_end_def:
+  evex_step_at_page_end code =
+    let start = 4096 - LENGTH code;
+        s = evex_test_state [] 4096w [] [] 0w 0w
+    in step_cv CpuFault (word_flags 0w)
+         (s with <|rip := n2w start;
+                   mem := put_many start code LN;
+                   perms := fill start (LENGTH code) (perm T F T) LN|>)
+End
+
+val () = cv_auto_trans evex_step_at_page_end_def;
+
+Theorem evex_recognizes_invalid_prefix_before_fetch:
+  evex_step_at_page_end [0x62w;0xF0w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF9w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x70w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x74w;0xC8w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x74w;0xC8w;0x58w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x76w;0x48w;0x6Fw] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x7Ew;0x40w;0x6Fw] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x7Ew;0x58w;0x6Fw] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x7Ew;0x68w;0x6Fw] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x75w;0x68w;0xFEw] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x74w;0x68w;0x58w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x74w;0x78w;0x58w] = Fault Fetch ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x74w;0x48w;0x58w] = Fault Fetch
+Proof
+  rpt conj_tac >> CONV_TAC cv_eval
+QED
+
 Theorem evex_add_alias_and_predication:
   evex_observe_reg 16w
     (evex_test_state [0x62w;0xA1w;0x7Dw;0x41w;0xFEw;0xC2w] 4092w []
