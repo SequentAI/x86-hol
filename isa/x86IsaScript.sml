@@ -7082,7 +7082,10 @@ End
 Definition evex_lane_result_def:
   evex_lane_result EvexCopy wide mxcsr (a:word64) b = (b,0w:word32) ∧
   evex_lane_result EvexIntAdd wide mxcsr a b = (a + b,0w) ∧
-  evex_lane_result EvexFpAdd wide mxcsr a b = fp_arith_lane wide AddSD mxcsr a b
+  evex_lane_result EvexFpAdd wide mxcsr a b =
+    let (v, flags) = fp_arith_lane wide AddSD mxcsr a b in
+    (* An exact subnormal sum also raises unmasked underflow. *)
+    (v, if ¬word_bit 11 mxcsr ∧ fp_float_subnormal wide v then flags ‖ 16w else flags)
 End
 
 Definition evex_lanes_def:
