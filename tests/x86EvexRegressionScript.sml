@@ -73,7 +73,15 @@ Theorem evex_recognizes_invalid_prefix_before_fetch:
   evex_step_at_page_end [0x62w;0xF0w] = Fault Unsupported ∧
   evex_step_at_page_end [0x62w;0xF9w] = Fault Unsupported ∧
   evex_step_at_page_end [0x62w;0xF1w;0x70w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x76w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x7Fw] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0xF4w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x75w] = Fault Fetch ∧
   evex_step_at_page_end [0x62w;0xF1w;0x74w;0xC8w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x74w;0x68w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x7Ew;0x40w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0x7Ew;0x58w] = Fault Unsupported ∧
+  evex_step_at_page_end [0x62w;0xF1w;0xF5w;0x78w] = Fault Fetch ∧
   evex_step_at_page_end [0x62w;0xF1w;0x74w;0xC8w;0x58w] = Fault Unsupported ∧
   evex_step_at_page_end [0x62w;0xF1w;0x76w;0x48w;0x6Fw] = Fault Unsupported ∧
   evex_step_at_page_end [0x62w;0xF1w;0x7Ew;0x40w;0x6Fw] = Fault Unsupported ∧

@@ -2188,15 +2188,29 @@ Datatype:
   evex_row = EvexIntegerAdd bool | EvexFloatAdd bool | EvexMoveRow bool bool
 End
 
-Definition evex_0f_row_def:
-  evex_0f_row (pp:word2) w (op:word8) =
-    if pp = 1w ∧ ¬w ∧ op = 0xFEw then SOME (EvexIntegerAdd F)
-    else if pp = 1w ∧ w ∧ op = 0xD4w then SOME (EvexIntegerAdd T)
-    else if pp = 0w ∧ ¬w ∧ op = 0x58w then SOME (EvexFloatAdd F)
-    else if pp = 1w ∧ w ∧ op = 0x58w then SOME (EvexFloatAdd T)
-    else if ¬w ∧ (pp = 1w ∨ pp = 2w) ∧ (op = 0x6Fw ∨ op = 0x7Fw) then
-      SOME (EvexMoveRow (pp = 1w) (op = 0x7Fw))
-    else NONE
+Definition evex_0f_rows_def:
+  evex_0f_rows (p1:word8) : (word8 # evex_row) list =
+    let pp = (1 >< 0) p1 : word2;
+        w = word_bit 7 p1;
+        adds = if pp = 1w then
+                 if w then [(0xD4w, EvexIntegerAdd T); (0x58w, EvexFloatAdd T)]
+                 else [(0xFEw, EvexIntegerAdd F)]
+               else if pp = 0w ∧ ¬w then [(0x58w, EvexFloatAdd F)]
+               else [];
+        moves = if ¬w ∧ (pp = 1w ∨ pp = 2w) ∧ (6 >< 3) p1 = (15w:word4) then
+                  [(0x6Fw, EvexMoveRow (pp = 1w) F); (0x7Fw, EvexMoveRow (pp = 1w) T)]
+                else []
+    in adds ++ moves
+End
+
+Definition evex_row_p2_ok_def:
+  evex_row_p2_ok (p2:word8) row =
+    let l = (6 >< 5) p2 : word2;
+        b = word_bit 4 p2
+    in case row of
+         EvexIntegerAdd _ => l ≠ 3w
+       | EvexFloatAdd _ => l ≠ 3w ∨ b
+       | EvexMoveRow _ _ => l ≠ 3w ∧ ¬b ∧ word_bit 3 p2
 End
 
 Definition evex_width_def:
@@ -2255,26 +2269,24 @@ Definition decode_evex_operands_def:
     in
       case row of
         EvexMoveRow aligned store =>
-          if v ≠ 0w ∨ b then Rejected
-          else
-            (case evex_width l of
-               NONE => Rejected
-             | SOME w =>
-                 if store ∧ z ∧
-                    (case bytes of [] => F | m::_ => (7 >< 6) m ≠ (3w:word2))
-                 then Rejected
-                 else
-                   case decode_evex_modrm pf p0 (evex_bytes w) F bytes of
-                     Decoded (d,src) n =>
-                       (case src of
-                          EvexReg r =>
-                            Decoded (EvexMove w aligned pred (if store then r else d)
-                                       (EvexReg (if store then d else r))) n
-                        | EvexMem a =>
-                            Decoded (if store then EvexStore w aligned pred a d
-                                     else EvexMove w aligned pred d src) n
-                        | EvexBroadcast _ => Rejected)
-                   | other => unmatched other)
+          (case evex_width l of
+             NONE => Rejected
+           | SOME w =>
+               if store ∧ z ∧
+                  (case bytes of [] => F | m::_ => (7 >< 6) m ≠ (3w:word2))
+               then Rejected
+               else
+                 case decode_evex_modrm pf p0 (evex_bytes w) F bytes of
+                   Decoded (d,src) n =>
+                     (case src of
+                        EvexReg r =>
+                          Decoded (EvexMove w aligned pred (if store then r else d)
+                                     (EvexReg (if store then d else r))) n
+                      | EvexMem a =>
+                          Decoded (if store then EvexStore w aligned pred a d
+                                   else EvexMove w aligned pred d src) n
+                      | EvexBroadcast _ => Rejected)
+                 | other => unmatched other)
       | _ =>
           let (fp,wide) = case row of
                             EvexIntegerAdd q => (F,q)
@@ -2282,7 +2294,7 @@ Definition decode_evex_operands_def:
                           | EvexMoveRow _ _ => (F,F)
           in
             case bytes of
-              [] => if l = 3w ∧ ¬(fp ∧ b) then Rejected else Truncated
+              [] => Truncated
             | m::_ =>
               if b ∧ (7 >< 6) m = (3w:word2) then
                 if ¬fp then Rejected
@@ -2310,20 +2322,22 @@ Definition decode_evex_def:
     else case rest of
       [] => Truncated
     | p1::rest =>
-        if ¬word_bit 2 p1 then Rejected
-        else case rest of
-          [] => Truncated
-        | p2::rest =>
-            if word_bit 7 p2 ∧ (2 >< 0) p2 = (0w:word3) then Rejected
-            else case rest of
-              [] => Truncated
-            | op::rest =>
-                case evex_0f_row ((1 >< 0) p1) (word_bit 7 p1) op of
-                  NONE => Rejected
-                | SOME row =>
-                    case decode_evex_operands pf p0 p1 p2 row rest of
-                      Decoded i n => Decoded (Avx512Instr i) (5 + n)
-                    | other => unmatched other
+        let rows = evex_0f_rows p1 in
+          if ¬word_bit 2 p1 ∨ NULL rows then Rejected
+          else case rest of
+            [] => Truncated
+          | p2::rest =>
+              if word_bit 7 p2 ∧ (2 >< 0) p2 = (0w:word3) then Rejected
+              else case rest of
+                [] => if EXISTS (λ(_,row). evex_row_p2_ok p2 row) rows then Truncated else Rejected
+              | op::rest =>
+                  case ALOOKUP rows op of
+                    NONE => Rejected
+                  | SOME row =>
+                      if ¬evex_row_p2_ok p2 row then Rejected
+                      else case decode_evex_operands pf p0 p1 p2 row rest of
+                        Decoded i n => Decoded (Avx512Instr i) (5 + n)
+                      | other => unmatched other
 End
 
 (* The instruction after the prefixes, from its opcode byte op on, with the
