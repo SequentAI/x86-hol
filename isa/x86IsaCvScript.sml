@@ -5,7 +5,8 @@ Ancestors x86Isa x86X87Arith x86X87Image x86Sha binary80 binaryFloatRound x86Aes
           binary_ieee machine_ieee RoundOp Mult tables words cv_std sptree
 Libs cv_transLib wordsLib
 
-Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt) x86_machine``
+Type finite_state = ``:(word80 spt, word64 spt, word8 spt, perm spt, word128 spt,
+                        256 word spt, 512 word spt, word64 spt) x86_machine``
 
 Datatype:
   finite_x87 = <|
@@ -142,7 +143,14 @@ Definition finite_storage_def:
     put_st := (λ(r:word3) (v:word80) f. insert_word r v f);
     get_byte := (λf (a:word64). lookup_word (0w:word8) f a);
     put_byte := (λ(a:word64) (v:word8) f. insert_word a v f);
-    get_perm := (λf (a:word64). lookup_word no_access f a)
+    get_perm := (λf (a:word64). lookup_word no_access f a);
+    get_zmmh := (λf (r:word4). lookup_word (0w:256 word) f r);
+    put_zmmh := (λ(r:word4) (v:256 word) f. insert_word r v f);
+    zero_zmmh := LN;
+    get_zmm16 := (λf (r:word4). lookup_word (0w:512 word) f r);
+    put_zmm16 := (λ(r:word4) (v:512 word) f. insert_word r v f);
+    get_opmask := (λf (r:word3). lookup_word (0w:word64) f r);
+    put_opmask := (λ(r:word3) (v:word64) f. insert_word r v f)
   |>
 End
 
@@ -165,7 +173,10 @@ Definition abstract_state_def:
        mxcsr := s.mxcsr;
        x87 := abstract_x87 s.x87;
        mem := lookup_word 0w s.mem;
-       perms := lookup_word no_access s.perms |>
+       perms := lookup_word no_access s.perms;
+       zmmh := lookup_word 0w s.zmmh;
+       zmm16 := lookup_word 0w s.zmm16;
+       opmask := lookup_word 0w s.opmask |>
 End
 
 Definition abstract_result_def:
@@ -219,6 +230,34 @@ Triviality abstract_zero_vec_regs:
          lookup_word 0w (zero_vec_regs finite_storage n xs)
 Proof
   Induct >> simp[zero_vec_regs_def, functional_storage_def, finite_storage_def]
+QED
+
+Theorem abstract_avx512_regs:
+  read_zmm functional_storage (abstract_state s) r = read_zmm finite_storage s r ∧
+  write_zmm functional_storage r v (abstract_state s) =
+    abstract_state (write_zmm finite_storage r v s) ∧
+  read_opmask functional_storage (abstract_state s) k = read_opmask finite_storage s k ∧
+  write_opmask functional_storage k mask (abstract_state s) =
+    abstract_state (write_opmask finite_storage k mask s)
+Proof
+  Cases_on `word_bit 4 r` >>
+  simp[read_zmm_def, write_zmm_def, read_opmask_def, write_opmask_def,
+       read_xmm_def, write_xmm_def, read_ymmh_def, write_ymmh_def,
+       abstract_state_def, functional_storage_def, finite_storage_def]
+QED
+
+Triviality abstract_write_vex_vec:
+  write_vex_vec functional_storage vl d lo hi (abstract_state s) =
+    abstract_state (write_vex_vec finite_storage vl d lo hi s)
+Proof
+  simp[write_vex_vec_def, write_xmm_def, write_ymmh_def,
+       abstract_state_def, functional_storage_def, finite_storage_def]
+QED
+
+Triviality abstract_zero_zmmh:
+  lookup_word (0w:256 word) finite_storage.zero_zmmh = functional_storage.zero_zmmh
+Proof
+  simp[FUN_EQ_THM, lookup_word_def, functional_storage_def, finite_storage_def]
 QED
 
 Triviality abstract_write_bytes:
@@ -444,7 +483,7 @@ Triviality abstract_write_vfp:
     abstract_state (write_vfp finite_storage vl d lo hi raised len s)
 Proof
   Cases_on `vl` >>
-  simp[write_vfp_def, write_vex_vec_def, abstract_reads, abstract_updates, abstract_mxcsr]
+  simp[write_vfp_def, abstract_write_vex_vec, abstract_reads, abstract_updates, abstract_mxcsr]
 QED
 
 Triviality abstract_execute_vfp:
@@ -846,7 +885,7 @@ Proof
   simp[execute_simd_ext_def, abstract_read_sha_xmm, abstract_read_aligned_xmm,
        abstract_read_vex_vec, abstract_reads] >>
   rpt (BasicProvers.PURE_CASE_TAC >>
-       simp[abstract_result_def, abstract_updates, write_vex_vec_def])
+       simp[abstract_result_def, abstract_updates, abstract_write_vex_vec])
 QED
 
 Triviality abstract_execute:
@@ -875,7 +914,7 @@ Proof
          abstract_execute_vfma,
          abstract_read_operand, abstract_load, abstract_load128, abstract_read_aligned_xmm,
          abstract_execute_simd_ext,
-         abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, write_vex_vec_def,
+         abstract_read_vec, abstract_read_vex_vec, abstract_store_vex_vec, abstract_write_vex_vec,
          abstract_maskmov, abstract_write_masked_bytes, abstract_segment_base, abstract_read_gather,
          abstract_write_sized, abstract_push, abstract_enter_frames, abstract_string_step,
          abstract_updates, abstract_write_operand, abstract_store, abstract_store128,
@@ -888,13 +927,13 @@ Proof
          simp[abstract_result_def, abstract_updates, abstract_reads, case_abstract_result,
               abstract_write_vfp, abstract_mxcsr, abstract_x87_ops, abstract_state_x87]) >>
     rpt (pairarg_tac >> gvs[]) >>
-    rw[pcmpstr_result_def, write_vex_vec_def, abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
+    rw[pcmpstr_result_def, abstract_write_vex_vec, abstract_updates, abstract_write_operand, abstract_next_rip, abstract_result_def,
        next_rip_def, abstract_reads, abstract_write_sized, abstract_push,
        abstract_write_vfp, abstract_mxcsr] >>
     gvs[case_abstract_result, abstract_access_ok] >>
     rpt (BasicProvers.PURE_CASE_TAC >> simp[abstract_result_def]) >>
     gvs[abstract_result_def, abstract_write_operand, abstract_next_rip, abstract_access_ok] >>
-    simp[abstract_state_def, abstract_zero_vec_regs]))
+    simp[abstract_state_def, abstract_zero_vec_regs, abstract_zero_zmmh]))
 QED
 
 Definition step_cv_def:
@@ -1411,7 +1450,9 @@ Triviality finite_storage_apply:
   finite_storage.put_st i t st = insert_word i t st ∧
   finite_storage.get_byte m a = lookup_word 0w m a ∧
   finite_storage.put_byte a b m = insert_word a b m ∧
-  finite_storage.get_perm p a = lookup_word no_access p a
+  finite_storage.get_perm p a = lookup_word no_access p a ∧
+  finite_storage.put_zmmh g hi z = insert_word g hi z ∧
+  finite_storage.zero_zmmh = LN
 Proof
   simp[finite_storage_def]
 QED
@@ -1687,6 +1728,7 @@ QED
 Triviality fxrstor_state_constructor:
   (s with <| x87 := x; xmm := xmm; mxcsr := mxcsr; rip := rip |>) =
   x86_machine s.regs xmm s.ymmh s.fs_base s.gs_base rip s.flags s.df mxcsr x s.mem s.perms
+              s.zmmh s.zmm16 s.opmask
 Proof
   simp[x86_machine_component_equality]
 QED

@@ -68,15 +68,19 @@ Datatype:
     mxcsr : word32;
     x87 : 'f x87_state;
     mem : 'm;
-    perms : 'p
+    perms : 'p;
+    zmmh : 'z;
+    zmm16 : 'zext;
+    opmask : 'zmask
   |>
 End
 
 Theorem x86_machine_size_MAP:
-  ∀f1 f2 f3 f4 f5 x.
-    x86_machine_size (λv. v) (λv. v) (λv. v) (λv. v) (λv. v)
-      (x86_machineMAP f1 f2 f3 f4 f5 x) =
-    x86_machine_size f1 f2 f3 f4 f5 x
+  ∀f1 f2 f3 f4 f5 f6 f7 f8 x.
+    x86_machine_size (λv. v) (λv. v) (λv. v) (λv. v)
+                     (λv. v) (λv. v) (λv. v) (λv. v)
+      (x86_machineMAP f1 f2 f3 f4 f5 f6 f7 f8 x) =
+    x86_machine_size f1 f2 f3 f4 f5 f6 f7 f8 x
 Proof
   rpt gen_tac >> Cases_on `x` >>
   PURE_REWRITE_TAC [DB.fetch "-" "x86_machineMAP_thm"] >>
@@ -87,7 +91,9 @@ QED
 (* Registers are numbered as in ModRM/REX: 0 RAX, 1 RCX, 2 RDX, 3 RBX,
    4 RSP, 5 RBP, 6 RSI, 7 RDI, 8..15 R8..R15; and 0..15 XMM0..XMM15, the
    REX bit giving the high half. *)
-Type x86_state = ``:(word3 -> word80, word4 -> word64, word64 -> word8, word64 -> perm, word4 -> word128) x86_machine``
+Type x86_state = ``:(word3 -> word80, word4 -> word64, word64 -> word8,
+                     word64 -> perm, word4 -> word128, word4 -> 256 word,
+                     word4 -> 512 word, word3 -> word64) x86_machine``
 
 Datatype:
   x86_storage = <|
@@ -99,7 +105,14 @@ Datatype:
     put_st : word3 -> word80 -> 'f -> 'f;
     get_byte : 'm -> word64 -> word8;
     put_byte : word64 -> word8 -> 'm -> 'm;
-    get_perm : 'p -> word64 -> perm
+    get_perm : 'p -> word64 -> perm;
+    get_zmmh : 'z -> word4 -> 256 word;
+    put_zmmh : word4 -> 256 word -> 'z -> 'z;
+    zero_zmmh : 'z;
+    get_zmm16 : 'zext -> word4 -> 512 word;
+    put_zmm16 : word4 -> 512 word -> 'zext -> 'zext;
+    get_opmask : 'zmask -> word3 -> word64;
+    put_opmask : word3 -> word64 -> 'zmask -> 'zmask
   |>
 End
 
@@ -113,7 +126,14 @@ Definition functional_storage_def:
     put_st := (λ(r:word3) (v:word80) f. (r =+ v) f);
     get_byte := (λf (a:word64). f a);
     put_byte := (λ(a:word64) (v:word8) f. (a =+ v) f);
-    get_perm := (λf (a:word64). f a)
+    get_perm := (λf (a:word64). f a);
+    get_zmmh := (λf (r:word4). f r);
+    put_zmmh := (λ(r:word4) (v:256 word) f. (r =+ v) f);
+    zero_zmmh := (λ(r:word4). (0w:256 word));
+    get_zmm16 := (λf (r:word4). f r);
+    put_zmm16 := (λ(r:word4) (v:512 word) f. (r =+ v) f);
+    get_opmask := (λf (r:word3). f r);
+    put_opmask := (λ(r:word3) (v:word64) f. (r =+ v) f)
   |>
 End
 
@@ -2420,9 +2440,54 @@ Definition write_ymmh_def:
   write_ymmh ops x v s = s with ymmh := ops.put_xmm x v s.ymmh
 End
 
+(* ZMM0–15 share their low 256 bits with the XMM and YMM projections. *)
+Definition read_zmm_def:
+  read_zmm ops s (r:word5) : 512 word =
+    if word_bit 4 r then ops.get_zmm16 s.zmm16 (w2w r)
+    else ops.get_zmmh s.zmmh (w2w r) @@
+           ((read_ymmh ops s (w2w r) @@ read_xmm ops s (w2w r)) : 256 word)
+End
+
+Definition write_zmm_def:
+  write_zmm ops (r:word5) (v:512 word) s =
+    let x = w2w r in
+    if word_bit 4 r then s with zmm16 := ops.put_zmm16 x v s.zmm16
+    else write_ymmh ops x ((255 >< 128) v)
+           (write_xmm ops x (w2w v) (s with zmmh := ops.put_zmmh x ((511 >< 256) v) s.zmmh))
+End
+
+Definition read_opmask_def:
+  read_opmask ops s r = ops.get_opmask s.opmask r
+End
+
+Definition write_opmask_def:
+  write_opmask ops r v s = s with opmask := ops.put_opmask r v s.opmask
+End
+
+Theorem read_zmm_low:
+  ((255 >< 0) (read_zmm ops s (w2w r)) : 256 word) =
+    read_ymmh ops s r @@ read_xmm ops s r ∧
+  ((127 >< 0) (read_zmm ops s (w2w r)) : word128) = read_xmm ops s r
+Proof
+  `¬word_bit 4 (w2w (r:word4) : word5)` by wordsLib.WORD_DECIDE_TAC >>
+  simp[read_zmm_def, w2w_w2w] >>
+  wordsLib.WORD_DECIDE_TAC
+QED
+
+Theorem read_zmm_after_write:
+  read_zmm functional_storage (write_zmm functional_storage r v s) r = v
+Proof
+  Cases_on `word_bit 4 r` >>
+  simp[read_zmm_def, write_zmm_def, read_xmm_def, write_xmm_def,
+       read_ymmh_def, write_ymmh_def, functional_storage_def,
+       combinTheory.APPLY_UPDATE_THM] >>
+  wordsLib.WORD_DECIDE_TAC
+QED
+
 Definition write_vex_vec_def:
   write_vex_vec ops vl d lo hi s =
-    write_ymmh ops d (if vl = V128 then 0w else hi) (write_xmm ops d lo s)
+    (write_ymmh ops d (if vl = V128 then 0w else hi) (write_xmm ops d lo s))
+      with zmmh := ops.put_zmmh d 0w s.zmmh
 End
 
 Definition zero_vec_regs_def:
@@ -4116,14 +4181,16 @@ End
 
 (* An n-byte little-endian load, NONE if any byte is unreadable. *)
 Definition load_def:
-  load (ops:('f,'g,'m,'p,'x) x86_storage) n a (s:('f,'g,'m,'p,'x) x86_machine) =
+  load (ops:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_storage)
+    n a (s:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_machine) =
     if access_ok ops Read n s a then SOME (le_word (read_bytes ops n s a)) else NONE
 End
 
 (* An n-byte little-endian store. All n bytes are checked before any is
    written, so a store that faults changes nothing. *)
 Definition store_def:
-  store (ops:('f,'g,'m,'p,'x) x86_storage) n a (v:word64) (s:('f,'g,'m,'p,'x) x86_machine) =
+  store (ops:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_storage)
+    n a (v:word64) (s:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_machine) =
     if access_ok ops Write n s a then Next (write_bytes ops (le_bytes n v) a s)
     else Fault Store
 End
@@ -4132,7 +4199,8 @@ End
    bytes are checked before any is read or written; no alignment is
    required (MOVUPS, MOVDQU). *)
 Definition load128_def:
-  load128 (ops:('f,'g,'m,'p,'x) x86_storage) a (s:('f,'g,'m,'p,'x) x86_machine) =
+  load128 (ops:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_storage)
+    a (s:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_machine) =
     if access_ok ops Read 16 s a then
       SOME ((w2w (le_word (read_bytes ops 8 s (a + 8w))) << 64) ‖
             w2w (le_word (read_bytes ops 8 s a)) : word128)
@@ -4140,7 +4208,8 @@ Definition load128_def:
 End
 
 Definition store128_def:
-  store128 (ops:('f,'g,'m,'p,'x) x86_storage) a (v:word128) (s:('f,'g,'m,'p,'x) x86_machine) =
+  store128 (ops:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_storage)
+    a (v:word128) (s:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_machine) =
     if access_ok ops Write 16 s a then
       Next (write_bytes ops (le_bytes 8 (w2w v) ++ le_bytes 8 (w2w (v >>> 64))) a s)
     else Fault Store
@@ -5949,8 +6018,9 @@ End
 (* The save profile needs the encoding as well as the decoded operation.
    The old state supplies code bytes and the effective operand address. *)
 Definition x87_record_last_def:
-  x87_record_last (ops:('f,'g,'m,'p,'x) x86_storage) len
-    (s:('f,'g,'m,'p,'x) x86_machine) operand (t:('f,'g,'m,'p,'x) x86_machine) =
+  x87_record_last (ops:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_storage) len
+    (s:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_machine) operand
+    (t:('f,'g,'m,'p,'x,'z,'zext,'zmask) x86_machine) =
     case SND (split_prefixes (read_bytes ops len s s.rip)) of
       op::m::_ =>
         let context = t.x87.save_context;
@@ -6817,10 +6887,11 @@ Definition execute_avx_def:
                     (read_xmm ops s v) (w2w x)) 0w s
                with rip := s.rip + n2w len)) ∧
   execute_avx ops cpu u Vzeroupper len s =
-    Next (s with <| ymmh := zero_vec_regs ops 16 s.ymmh; rip := s.rip + n2w len |>) ∧
+    Next (s with <| ymmh := zero_vec_regs ops 16 s.ymmh; zmmh := ops.zero_zmmh;
+                    rip := s.rip + n2w len |>) ∧
   execute_avx ops cpu u Vzeroall len s =
     Next (s with <| xmm := zero_vec_regs ops 16 s.xmm; ymmh := zero_vec_regs ops 16 s.ymmh;
-                    rip := s.rip + n2w len |>) ∧
+                    zmmh := ops.zero_zmmh; rip := s.rip + n2w len |>) ∧
   execute_avx ops cpu u (VPcmpstr lengths index d src imm) len s =
     (case read_vex_vec ops s len 16 src of
        Next (b, _) => Next (pcmpstr_result ops T (vstr_size lengths) index d b imm len s)
@@ -7443,6 +7514,25 @@ Theorem write_bytes_x87[simp]:
   ∀bs a s. (write_bytes ops bs a s).x87 = s.x87
 Proof
   Induct >> simp[write_bytes_def]
+QED
+
+Theorem write_bytes_vector_upper:
+  ∀bs a s. (write_bytes ops bs a s).ymmh = s.ymmh ∧
+           (write_bytes ops bs a s).zmmh = s.zmmh ∧
+           (write_bytes ops bs a s).zmm16 = s.zmm16 ∧
+           (write_bytes ops bs a s).opmask = s.opmask
+Proof
+  Induct >> simp[write_bytes_def]
+QED
+
+Theorem fxsave_fxrstor_preserve_vector_upper:
+  (fxsave_mem ops cpu wide a len s = Next t ⇒
+     t.ymmh = s.ymmh ∧ t.zmmh = s.zmmh ∧ t.zmm16 = s.zmm16 ∧ t.opmask = s.opmask) ∧
+  (fxrstor_mem ops wide a len s = Next t ⇒
+     t.ymmh = s.ymmh ∧ t.zmmh = s.zmmh ∧ t.zmm16 = s.zmm16 ∧ t.opmask = s.opmask)
+Proof
+  simp[fxsave_mem_def, fxrstor_mem_def, LET_THM, AllCaseEqs()] >>
+  rw[] >> simp[write_bytes_vector_upper]
 QED
 
 Theorem word_offset_suc:
