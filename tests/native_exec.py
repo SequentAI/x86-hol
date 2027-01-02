@@ -42,6 +42,7 @@ class Outcome:
     avx: AvxState | None = None
     x87: X87State | None = None
     evex: EvexState | None = None
+    x87_pointers: tuple[int, int, int] | None = None
 
 
 def prot(permissions: str) -> int:
@@ -185,7 +186,8 @@ def _evex_outcome(line: str) -> Outcome:
     return Outcome(None if fault == "-" else fault, data, stack, int(rip, 16), gprs,
                    tuple(value & ((1 << 128) - 1) for value in zmm[:16]), flags, mxcsr,
                    AvxState(ymmh, fs, gs), fxsave_x87(x87),
-                   EvexState(zmm, struct.unpack("<8Q", masks)))
+                   EvexState(zmm, struct.unpack("<8Q", masks)),
+                   struct.unpack_from("<HQQ", x87, 6))
 
 
 def parse_native_outcome(line: str) -> Outcome | Skipped:

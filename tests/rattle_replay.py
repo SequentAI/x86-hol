@@ -48,6 +48,9 @@ class Actual:
     fcw: int
     fsw: int
     tags: int
+    fop: int
+    fip: int
+    fdp: int
     data: list[int]
     stack: list[int]
     steps: int
@@ -64,10 +67,11 @@ class Actual:
         check_words("st", self.st, 80, 8)
         check_words("data", self.data, 8)
         check_words("stack", self.stack, 8)
-        check_words("64-bit fields", [self.rip, self.fs, self.gs, self.flags, self.steps], 64)
+        check_words("64-bit fields", [self.rip, self.fs, self.gs, self.flags, self.steps, self.fip, self.fdp], 64)
         check_words("MXCSR", [self.mxcsr], 32)
         check_words("x87 control and status", [self.fcw, self.fsw], 16)
         check_words("x87 tags", [self.tags], 8)
+        check_words("x87 opcode", [self.fop], 11)
         if self.faultAddress is not None:
             check_words("fault address", [self.faultAddress], 64)
 
@@ -209,6 +213,9 @@ def compare(case: Case, actual: Actual) -> list[Difference]:
     if want.evex is not None:
         diffs += array_difference("zmm", list(want.evex.zmm), actual.zmm)
         diffs += array_difference("k", list(want.evex.masks), actual.masks)
+        diffs += difference("fop", 0, actual.fop)
+        diffs += difference("fip", 0, actual.fip)
+        diffs += difference("fdp", 0, actual.fdp)
     if want.x87 is not None:
         diffs += array_difference("st", want.x87.st, actual.st)
         diffs += difference("fcw", want.x87.fcw, actual.fcw)

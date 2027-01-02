@@ -78,6 +78,9 @@ structure Result where
   fcw : Nat
   fsw : Nat
   tags : Nat
+  fop : Nat
+  fip : Nat
+  fdp : Nat
   data : List Nat
   stack : List Nat
   steps : Nat
@@ -292,6 +295,9 @@ private def result (c : Case) (n : Next) : Result :=
     fcw := r.x87.control.toBits.toNat
     fsw := r.x87.statusWord.toNat
     tags := r.x87.shortTags.toNat
+    fop := r.x87.lastOpcode.toNat
+    fip := r.x87.lastIp.toNat
+    fdp := r.x87.lastData.toNat
     data := (List.range' dataBase dataSize).map fun j => (m.get j).toNat
     stack := (List.range' (stackEnd - stackSize) stackSize).map fun j => (m.get j).toNat
     steps := n.state.steps

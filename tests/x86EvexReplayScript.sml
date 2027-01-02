@@ -21,7 +21,8 @@ Definition evex_snapshot_agrees_def:
     GENLIST (λk. cv_read_opmask t (n2w k)) 8 = masks ∧
     t.fs_base = fs ∧ t.gs_base = gs ∧ t.mxcsr = mxcsr ∧
     st_snapshot 8 0 t.x87.st = st ∧ t.x87.fcw = cw ∧
-    x87_status_word t.x87 = sw ∧ t.x87.tags = tags
+    x87_status_word t.x87 = sw ∧ t.x87.tags = tags ∧
+    t.x87.fop = 0w ∧ t.x87.fip = 0w ∧ t.x87.fdp = 0w
 End
 
 Definition evex_agrees_def:

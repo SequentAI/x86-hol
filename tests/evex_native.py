@@ -34,6 +34,8 @@ class EvexCapture:
                 if outcome.fault != case.expected_fault or outcome.rip != stop:
                     raise ValueError(f"{case.name}: expected {case.expected_fault or 'success'} at {stop:#x}, "
                                      f"got {outcome.fault or 'success'} at {outcome.rip:#x}")
+                if not case.evex_project_fault and outcome.x87_pointers != (0, 0, 0):
+                    raise ValueError(f"{case.name}: x87 opcode or pointers changed")
             outcomes.append(outcome)
         return cls(capture.cpu, outcomes)
 
