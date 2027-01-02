@@ -768,6 +768,18 @@ class AvxState:
 
 
 @dataclass(frozen=True)
+class EvexState:
+    zmm: tuple[int, ...] = (0,) * 32
+    masks: tuple[int, ...] = (0,) * 8
+
+    def __post_init__(self) -> None:
+        if len(self.zmm) != 32 or any(not 0 <= value < 1 << 512 for value in self.zmm):
+            raise ValueError("expected 32 ZMM registers of 512 bits each")
+        if len(self.masks) != 8 or any(not 0 <= value < 1 << 64 for value in self.masks):
+            raise ValueError("expected eight opmask registers of 64 bits each")
+
+
+@dataclass(frozen=True)
 class X87State:
     st: tuple[int, ...] = (0,) * 8  # physical order
     fcw: int = 0x037F
@@ -792,6 +804,11 @@ class CpuFeature(IntFlag):
     VPCLMULQDQ = 1 << 9
     AVX_VNNI = 1 << 10
     FSGSBASE = 1 << 11
+    AVX512F = 1 << 12
+    AVX512DQ = 1 << 13
+    AVX512CD = 1 << 14
+    AVX512BW = 1 << 15
+    AVX512VL = 1 << 16
 
 
 @dataclass(frozen=True)
@@ -833,6 +850,7 @@ class ExecCase:
     x87_fault_flag: int = 0
     required_features: CpuFeature = CpuFeature(0)
     ymm0_approximations: tuple[LaneApproximation, ...] = ()
+    evex: EvexState | None = None
 
 
 class CaseBuilder:

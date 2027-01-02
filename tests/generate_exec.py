@@ -19,7 +19,6 @@ import struct
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from hashlib import sha256
 from pathlib import Path
 
 from avx_cases import avx_cases, gather_cases
@@ -53,7 +52,7 @@ from native_exec import (
     NativeSetup,
     Outcome,
     Skipped,
-    native_case_payload,
+    native_binding,
     native_setup,
     pages,
     parse_native_outcome,
@@ -720,17 +719,6 @@ def stateless_requirements(case: ExecCase) -> CpuFeature:
             | (CpuFeature.FSGSBASE if setup & NativeSetup.SEGMENTS else CpuFeature(0)))
 
 
-def stateless_binding(cpu: NativeCpu, case: ExecCase, line: str) -> str:
-    # The packed code page alone cannot distinguish trailing INT3 bytes from fill.
-    fields = struct.pack("<IIII", len(case.code), OUTCOME_MASK & ~case.undefined,
-                         len(case.data), case.stack_watch)
-    digest = sha256(("\n".join(cpu.record) + "\n").encode())
-    digest.update(native_case_payload(case))
-    digest.update(fields)
-    digest.update(line.encode())
-    return digest.hexdigest()
-
-
 def stateless_outcomes(cases: list[ExecCase], run: NativeCapture) -> list[Outcome | Skipped]:
     outcomes = [parse_native_outcome(line) for line in run.lines]
     for case, outcome in zip(cases, outcomes, strict=True):
@@ -761,7 +749,7 @@ def check_stateless_outcome(case: ExecCase, outcome: Outcome, backend: str) -> N
 
 def capture_stateless(directory: Path, cases: list[ExecCase], cc: str) -> None:
     run = run_native(cases, cc)
-    bound = [f"{stateless_binding(run.cpu, case, line)} {line}"
+    bound = [f"{native_binding(run.cpu, case, line)} {line}"
              for case, line in zip(cases, run.lines, strict=True)]
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "stateless.txt").write_text("\n".join((*run.cpu.record, *bound)) + "\n")
@@ -786,7 +774,7 @@ def read_stateless_capture(path: Path, cases: list[ExecCase]) -> StatelessCaptur
     outputs = []
     for case, entry in zip(cases, lines[header_size:], strict=True):
         binding, line = entry.split(" ", maxsplit=1)
-        if binding != stateless_binding(cpu, case, line):
+        if binding != native_binding(cpu, case, line):
             raise SystemExit(f"{path.name}: {case.name}: observation binding differs")
         outputs.append(line)
     return StatelessCapture(path, cpu, stateless_outcomes(cases, NativeCapture(cpu, tuple(outputs))))
