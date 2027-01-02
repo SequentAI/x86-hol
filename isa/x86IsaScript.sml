@@ -7153,20 +7153,26 @@ Definition evex_store_lanes_def:
     else t
 End
 
+Definition evex_has_active_lane_def:
+  evex_has_active_lane n (mask:word64) ⇔ mask && ((1w << n) - 1w) ≠ 0w
+End
+
 Definition evex_read_def:
   evex_read ops s len w bytes aligned (mask:word64) (EvexReg r) = Next (read_zmm ops s r) ∧
   evex_read ops s len w bytes aligned mask (EvexMem addr) =
     (let a = address_of ops s len addr;
          n = evex_bytes w DIV bytes in
-     if aligned ∧ w2n a MOD evex_bytes w ≠ 0 then Fault Alignment
+     if aligned ∧ w2n a MOD evex_bytes w ≠ 0 ∧ evex_has_active_lane n mask then
+       Fault Alignment
      else if evex_mem_ok ops Read bytes n mask a s then
        Next (evex_load_lanes ops bytes n mask a s)
      else Fault Load) ∧
   evex_read ops s len w bytes aligned mask (EvexBroadcast addr) =
-    (if mask && ((1w << (evex_bytes w DIV bytes)) - 1w) = 0w then Next 0w
-     else case load ops bytes (address_of ops s len addr) s of
-            NONE => Fault Load
-          | SOME b => Next (w2w b))
+    (if evex_has_active_lane (evex_bytes w DIV bytes) mask then
+       (case load ops bytes (address_of ops s len addr) s of
+          NONE => Fault Load
+        | SOME b => Next (w2w b))
+     else Next 0w)
 End
 
 Definition evex_merge_base_def:
@@ -7217,7 +7223,8 @@ Definition execute_avx512_def:
     (let a = address_of ops s len addr;
          n = evex_bytes w DIV 4;
          mask = evex_mask_bits ops s pred
-     in if aligned ∧ w2n a MOD evex_bytes w ≠ 0 then Fault Alignment
+     in if aligned ∧ w2n a MOD evex_bytes w ≠ 0 ∧ evex_has_active_lane n mask then
+          Fault Alignment
         else if evex_mem_ok ops Write 4 n mask a s then
           Next (evex_store_lanes ops n mask a (read_zmm ops s r) s with rip := s.rip + n2w len)
         else Fault Store)

@@ -170,3 +170,40 @@ Theorem evex_move_checks_active_lanes_and_alignment:
 Proof
   rpt conj_tac >> CONV_TAC cv_eval
 QED
+
+Theorem evex_aligned_move_with_no_active_lanes:
+  evex_observe_reg 0w
+    (evex_test_state [0x62w;0xF1w;0x7Dw;0xC9w;0x6Fw;0x07w] 4092w
+      [0x8877665544332211w] [] 0w 0w) = Next (0w,0w,6w) ∧
+  evex_observe_store
+    (cv_write_bytes [0xAAw] 4092w
+      (evex_test_state [0x62w;0xF1w;0x7Dw;0x49w;0x7Fw;0x07w] 4092w
+        [0x8877665544332211w] [] 0w 0w)) =
+    Next ([0xAAw;0w;0w;0w;0w;0w;0w;0w],6w) ∧
+  evex_observe_reg 0w
+    (evex_test_state [0x62w;0xF1w;0x7Dw;0x09w;0x6Fw;0x07w] 4092w
+      [0x8877665544332211w] [] 0x10w 0w) = Next (0x8877665544332211w,0w,6w) ∧
+  evex_observe_store
+    (cv_write_bytes [0xAAw] 4092w
+      (evex_test_state [0x62w;0xF1w;0x7Dw;0x29w;0x7Fw;0x07w] 4092w
+        [0x8877665544332211w] [] 0x100w 0w)) =
+    Next ([0xAAw;0w;0w;0w;0w;0w;0w;0w],6w) ∧
+  evex_observe_reg 0w
+    (evex_test_state [0x62w;0xF1w;0x7Dw;0x09w;0x6Fw;0x07w] 4092w
+      [0x8877665544332211w] [] 0x11w 0w) = Fault Alignment
+Proof
+  rpt conj_tac >>~- ([`_ = _`], CONV_TAC cv_eval)
+QED
+
+Theorem evex_broadcast_reads_for_active_lanes:
+  evex_observe_reg 0w
+    (cv_write_bytes [7w] 4092w
+      (evex_test_state [0x62w;0xF1w;0x75w;0x99w;0xFEw;0x07w] 4092w
+        [0w;0x1000000000000000000000000w] [] 8w 0w)) =
+    Next (0x8000000000000000000000000w,0w,6w) ∧
+  evex_observe_reg 0w
+    (evex_test_state [0x62w;0xF1w;0x75w;0x99w;0xFEw;0x47w;0x01w] 4092w
+      [0x1234w;0w] [] 0x10w 0w) = Next (0w,0w,7w)
+Proof
+  rpt conj_tac >>~- ([`_ = _`], CONV_TAC cv_eval)
+QED

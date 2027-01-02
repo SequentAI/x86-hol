@@ -1920,7 +1920,7 @@ val () = translate_specialised
      x87_record_last_def);
 val () = app cv_auto_trans
   [evex_broadcast_def, evex_lane_def, evex_pack_lane_def, evex_lane_result_def,
-   evex_lanes_def, evex_mxcsr_def];
+   evex_lanes_def, evex_mxcsr_def, evex_has_active_lane_def];
 val () = app cv_auto_trans [cv_evex_load_lanes_def, cv_evex_store_lanes_def];
 val () = app translate_specialised
   [read_zmm_def, write_zmm_def, read_opmask_def, evex_mask_bits_def, evex_merge_base_def,
