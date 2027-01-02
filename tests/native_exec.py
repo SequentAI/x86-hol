@@ -92,6 +92,10 @@ class NativeCpu:
     model: str
     PREFIXES = ("CPU vendor ", "CPU model ", "CPU features ", "CPUID ", "Native feature mask ")
 
+    @property
+    def signature(self) -> int:
+        return int(self.record[3].split()[2], 16)
+
     @classmethod
     def parse(cls, lines: list[str]) -> "NativeCpu":
         if not all(line.startswith(key) for line, key in zip(lines, cls.PREFIXES, strict=True)):
@@ -177,9 +181,10 @@ def _evex_outcome(line: str) -> Outcome:
     if fault not in {"-", "fetch", "load", "store", "divide", "alignment", "unsupported", "simd", "x87"}:
         raise ValueError(f"invalid EVEX fault: {fault}")
     zmm = tuple(int.from_bytes(vectors[i:i + 64], "little") for i in range(0, len(vectors), 64))
+    ymmh = tuple((value >> 128) & ((1 << 128) - 1) for value in zmm[:16])
     return Outcome(None if fault == "-" else fault, data, stack, int(rip, 16), gprs,
                    tuple(value & ((1 << 128) - 1) for value in zmm[:16]), flags, mxcsr,
-                   AvxState(fs_base=fs, gs_base=gs), fxsave_x87(x87),
+                   AvxState(ymmh, fs, gs), fxsave_x87(x87),
                    EvexState(zmm, struct.unpack("<8Q", masks)))
 
 

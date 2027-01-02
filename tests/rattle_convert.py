@@ -3,6 +3,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+from cases import OUTCOME_MASK, EvexState, X87State
+from evex_cases import evex_cases
+from evex_native import EvexReplay, recorded_replays
+from native_exec import prot
 from generate_exec import render_x87_slice5
 from x87_slice5 import recorded_cases
 
@@ -111,6 +115,7 @@ class State:
     mxcsr: int
     vectors: Vectors
     x87: X87
+    evex: EvexState | None = None
 
     def __post_init__(self) -> None:
         if len(self.gpr) != 16 or any(not 0 <= x < 1 << 64 for x in self.gpr):
@@ -145,6 +150,7 @@ class Expected:
     x87Mask: int
     data: list[int] | None
     stack: list[int] | None
+    evex: EvexState | None = None
 
     @classmethod
     def read(
@@ -175,6 +181,8 @@ class Case:
     expected: Expected
     chip: str
     single: bool
+    avx512Features: int = 0
+    projectFault: bool = False
 
     def __post_init__(self) -> None:
         if any(not 0 <= value < 256 for value in self.bytes):
@@ -243,6 +251,50 @@ def case_from_definition(
     return Case(name, label, family, slice_name, words(instructions), state, expected, chip, single)
 
 
+
+EVEX_CHIPS = {
+    ("AuthenticAMD", 0xA10F1): "zen4",
+    ("AuthenticAMD", 0xB00F2): "zen5",
+    ("GenuineIntel", 0x5065): "cascadeLake",
+    ("GenuineIntel", 0x606A): "iceLake",
+    ("GenuineIntel", 0x806F): "sapphireRapids",
+    ("GenuineIntel", 0xC06F): "emeraldRapids",
+    ("GenuineIntel", 0xA06D): "graniteRapids",
+}
+
+EVEX_FAULTS = {
+    "fetch": "Fetch", "load": "Load", "store": "Store", "divide": "Divide",
+    "alignment": "Alignment", "unsupported": "#UD", "simd": "#XM", "x87": "#MF",
+}
+
+
+def evex_fixture(index: int, row: EvexReplay) -> Case:
+    case, outcome = row.case, row.outcome
+    assert case.evex is not None and case.avx is not None
+    assert outcome.evex is not None and outcome.avx is not None and outcome.x87 is not None
+    initial_x87 = case.x87 or X87State()
+    initial = State(
+        case.entry, case.regs, case.xmm, case.flags, list(case.data), case.ret_addr,
+        prot(case.data_prot), prot(case.stack_prot), case.mxcsr,
+        Vectors([0] * 16, case.avx.fs_base, case.avx.gs_base),
+        X87(list(initial_x87.st), initial_x87.fcw, initial_x87.fsw, initial_x87.tags),
+        case.evex,
+    )
+    fault = None if outcome.fault is None else EVEX_FAULTS[outcome.fault]
+    if row.project_fault:
+        expected = Expected(outcome.rip, None, None, None, 0, fault, None, None, None, 0, None, None)
+    else:
+        mask = OUTCOME_MASK & ~case.undefined
+        expected = Expected(
+            outcome.rip, list(outcome.regs), list(outcome.xmm), outcome.flags & mask, mask,
+            fault, outcome.mxcsr, Vectors(list(outcome.avx.ymmh), outcome.avx.fs_base, outcome.avx.gs_base),
+            X87(list(outcome.x87.st), outcome.x87.fcw, outcome.x87.fsw, outcome.x87.tags), 0xFFFF,
+            list(outcome.data), list(outcome.stack), outcome.evex,
+        )
+    chip = EVEX_CHIPS[row.cpu.vendor, row.cpu.signature >> 4]
+    return Case(f"evex_case_{index}", row.label, "AVX-512", "Evex", list(case.code), initial,
+                expected, chip, case.single, int(row.cpu.available), row.project_fault)
+
 def cases(tests: Path) -> Iterator[Case]:
     profiles: dict[str, str] = {}
     for vendor, fixtures in recorded_cases():
@@ -266,6 +318,9 @@ def cases(tests: Path) -> Iterator[Case]:
                     raise ValueError(f"unparsed case definition in {path}")
                 for definition in definitions:
                     yield case_from_definition(family, slice_name, *definition.groups(), profiles)
+
+    for index, row in enumerate(recorded_replays(tests, evex_cases())):
+        yield evex_fixture(index, row)
 
 
 def replay_ids(tests: Path) -> set[str]:

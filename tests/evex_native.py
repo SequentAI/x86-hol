@@ -10,7 +10,7 @@ from cases import CpuFeature, ExecCase
 from evex_cases import evex_cases
 from native_exec import NativeCapture, NativeCpu, Outcome, Skipped, native_binding, parse_native_outcome, run_native
 
-__all__ = ["EvexCapture", "live_capture"]
+__all__ = ["EvexReplay", "live_capture", "recorded_replays"]
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,40 @@ class EvexCapture:
             output.append(line)
         return cls.check(cases, NativeCapture(cpu, tuple(output)))
 
+
+
+@dataclass(frozen=True)
+class EvexReplay:
+    cpu: NativeCpu
+    case: ExecCase
+    outcome: Outcome
+
+    @property
+    def label(self) -> str:
+        return f"{self.case.name} ({self.cpu.vendor} {self.cpu.signature:08x})"
+
+    @property
+    def project_fault(self) -> bool:
+        # Masked stores can partially write, and SIMD faults can set MXCSR flags.
+        return self.case.evex_project_fault
+
+
+def recorded_replays(tests: Path, cases: list[ExecCase]) -> list[EvexReplay]:
+    replays = []
+    vendors = set()
+    for path in sorted((tests / "evex-state-observations").glob("*.txt")):
+        capture = EvexCapture.read(path, cases)
+        counts = Counter()
+        for case, outcome in zip(cases, capture.outcomes, strict=True):
+            if isinstance(outcome, Skipped):
+                raise ValueError(f"{path.name}: {case.name}: committed observation skipped")
+            replays.append(EvexReplay(capture.cpu, case, outcome))
+            counts["fault" if outcome.fault else "success"] += 1
+        vendors.add(capture.cpu.vendor)
+        print(f"{capture.cpu.vendor} {capture.cpu.model}: {counts['success']} successes, {counts['fault']} faults")
+    if vendors != {"AuthenticAMD", "GenuineIntel"}:
+        raise ValueError(f"expected AMD and Intel AVX-512 recordings, got {sorted(vendors)}")
+    return replays
 
 def live_capture(cases: list[ExecCase], cc: str, *, force_unavailable: bool = False,
                  output: Path | None = None) -> EvexCapture:

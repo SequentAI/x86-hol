@@ -851,6 +851,7 @@ class ExecCase:
     required_features: CpuFeature = CpuFeature(0)
     ymm0_approximations: tuple[LaneApproximation, ...] = ()
     evex: EvexState | None = None
+    evex_project_fault: bool = False
 
 
 class CaseBuilder:

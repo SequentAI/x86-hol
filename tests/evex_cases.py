@@ -1,6 +1,5 @@
 """AVX-512 execution inputs shared by the native recorder and replay gates."""
 
-
 from cases import DATA_BASE, RDI, RSP, STACK_TOP, AvxState, CpuFeature, EvexState, ExecCase
 
 __all__ = ["evex_cases"]
@@ -9,7 +8,7 @@ __all__ = ["evex_cases"]
 def _case(name: str, encoding: str, *, mask: int = 1, mxcsr: int = 0x1F80,
           src1: int | None = None, src2: int | None = None,
           address: int = DATA_BASE + 64, fault: str | None = None,
-          vl: bool = False, initial_components: bool = False) -> ExecCase:
+          vl: bool = False, initial_components: bool = False, project_fault: bool = False) -> ExecCase:
     regs = [0x1020304050607080 + i for i in range(16)]
     regs[RDI], regs[RSP] = address, STACK_TOP
     zmm = [int.from_bytes(bytes(range(i + 1, i + 65)), "little") for i in range(32)]
@@ -22,8 +21,9 @@ def _case(name: str, encoding: str, *, mask: int = 1, mxcsr: int = 0x1F80,
     data = bytearray(4096)
     data[:128] = bytes(range(128))
     data[-64:] = bytes(range(64, 128))
-    return ExecCase(name, bytes.fromhex(encoding), regs, 0x895, bytes(data),
-                    expected_fault=fault, mxcsr=mxcsr, evex=vectors,
+    low = [value & ((1 << 128) - 1) for value in vectors.zmm[:16]]
+    return ExecCase(name, bytes.fromhex(encoding), regs, 0x895, bytes(data), xmm=low,
+                    expected_fault=fault, mxcsr=mxcsr, evex=vectors, evex_project_fault=project_fault,
                     avx=AvxState(fs_base=DATA_BASE, gs_base=DATA_BASE + 128),
                     required_features=CpuFeature.AVX512F | (CpuFeature.AVX512VL if vl else CpuFeature(0)))
 
@@ -40,22 +40,22 @@ def evex_cases() -> list[ExecCase]:
         _case("vaddps embedded rounding suppresses invalid", "62f1747958c2",
               src1=0x7F800001, src2=0, mxcsr=0),
         _case("vaddps faults on active unmasked invalid", "62f1744958c2",
-              src1=0x7F800001, src2=0, mxcsr=0, fault="simd"),
+              src1=0x7F800001, src2=0, mxcsr=0, fault="simd", project_fault=True),
         _case("vaddps suppresses masked invalid", "62f1744958c2",
               src1=0x7F800001, src2=0, mxcsr=0, mask=2),
         _case("vaddpd embedded rounding rounds up", "62f1f55958c2",
               src1=0x3FF0000000000000, src2=0x3CA0000000000000, mxcsr=0),
         _case("vaddps faults on unmasked exact underflow", "62f1744958c2",
-              src1=0x00C00000, src2=0x80800000, mxcsr=0x1780, fault="simd"),
+              src1=0x00C00000, src2=0x80800000, mxcsr=0x1780, fault="simd", project_fault=True),
         _case("vaddpd faults on unmasked exact underflow", "62f1f54958c2",
-              src1=0x0018000000000000, src2=0x8010000000000000, mxcsr=0x1780, fault="simd"),
+              src1=0x0018000000000000, src2=0x8010000000000000, mxcsr=0x1780, fault="simd", project_fault=True),
         _case("vaddps keeps an exact subnormal", "62f1744958c2",
               src1=0x00C00000, src2=0x80800000),
         _case("vaddps flushes an exact subnormal with FTZ", "62f1745958c2",
               src1=0x00C00000, src2=0x80800000, mxcsr=0x9780),
         _case("vmovdqu32 masked store ends at page boundary", "62f17e497f07", address=end - 4),
         _case("vmovdqu32 active lane faults across page boundary", "62f17e497f07",
-              address=end - 4, mask=3, fault="store"),
+              address=end - 4, mask=3, fault="store", project_fault=True),
         _case("vmovdqu32 zero mask avoids a load", "62f17ec96f07", address=end, mask=0),
         _case("vmovdqa32 active lane faults on alignment", "62f17d497f07",
               address=end - 4, fault="alignment"),

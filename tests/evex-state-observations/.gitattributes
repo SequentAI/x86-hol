@@ -1,0 +1,2 @@
+# The case binding hashes the CPU header, including raw CPUID brand padding.
+*.txt -text whitespace=-blank-at-eol
