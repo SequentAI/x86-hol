@@ -147,7 +147,7 @@ private def inputRegs (chip : Chip) (i : Input) : Regs :=
       | some state => state.zmm[r.toNat]!
       | none => (i.vectors.ymmh[r.toNat]?.getD 0 <<< 128) + i.xmm[r.toNat]?.getD 0)
     mask := Table.ofFn fun r => Bits.ofNat 64 (match i.evex with
-      | some state => state.masks[r.toNat]!
+      | some state => state.masks[r.number.toNat]!
       | none => 0)
     x87 := x87.withShortTags (Bits.ofNat 8 i.x87.tags)
     mxcsr := Mxcsr.ofBits (Bits.ofNat 32 i.mxcsr)
@@ -286,7 +286,7 @@ private def result (c : Case) (n : Next) : Result :=
     xmm := (vec.take 16).map fun v => (v.slice 0 128).toNat
     ymmh := (vec.take 16).map fun v => (v.slice 128 128).toNat
     zmm := vec.map Bits.toNat
-    masks := (List.range 8).map fun j => (r.mask.get (Bits.ofNat 3 j)).toNat
+    masks := (List.range 8).map fun j => (r.mask.get ⟨Bits.ofNat 3 j⟩).toNat
     fs := r.fs.base.toNat
     gs := r.gs.base.toNat
     flags := r.flags.toBits.toNat

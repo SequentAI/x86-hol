@@ -273,7 +273,7 @@ def read_actual(stream: TextIO, case: Case) -> Actual:
     try:
         return Actual(**json.loads(line))
     except (TypeError, ValueError) as error:
-        raise ValueError(f"{case.id}: invalid Rattle result: {error}") from error
+        raise ValueError(f"{case.id}: invalid Rattle result: {line[:240].rstrip()!r}: {error}") from error
 
 
 def record_observation(case: Case, actual: Actual, profile: str,
