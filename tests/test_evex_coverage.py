@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 import evex_coverage as evex
-from x86_coverage import Reading
+from x86_coverage import Reading, hol_classes
 
 
 class EvexCoverageTest(unittest.TestCase):
@@ -80,6 +80,10 @@ class EvexCoverageTest(unittest.TestCase):
         assert xed is not None
         llvm = evex._llvm_record(8, "vaddps\tzmm0 {k1}, zmm1, zmmword ptr [rbx + rdx - 0x40]")
         self.assertEqual(llvm, xed.instruction)
+
+    def test_original_vex_sweep_distinguishes_mask_operation_widths(self) -> None:
+        self.assertEqual(hol_classes("EVEX kaddb 0 0 0 0 0 0 r,k4,1 r,k0,1 r,k4,1"), {"KADDB"})
+        self.assertEqual(hol_classes("EVEX kaddw 0 0 0 0 0 0 r,k4,1 r,k0,1 r,k4,1"), {"KADDW"})
 
     def test_vex_opmask_prefix_lengths_are_separate_partitions(self) -> None:
         short = bytes.fromhex("c5ec41c3")

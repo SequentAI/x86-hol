@@ -45,7 +45,8 @@ run`) and disassembled by llvm-objdump, as is a random sample of words
 XED rejects. A word XED reads is in scope unless it is a near branch
 with a 66 prefix, which Intel and AMD CPUs execute differently. An iform
 is covered when HOL4 decodes every in-scope sample at XED's length as an
-instruction the iform's class allows (the HOL_FORMS table). A word HOL4 decodes is a mismatch when
+instruction the iform's class allows (HOL_FORMS or the structured opmask
+mnemonic). A word HOL4 decodes is a mismatch when
 either reference rejects it or reads another length, when XED reads an
 instruction class the decoded instruction does not allow, or when it is a
 66-prefixed near branch. A word XED and HOL4 read alike, at XED's length
@@ -85,6 +86,10 @@ REPO = Path(__file__).resolve().parent.parent
 # Enable a mnemonic here once every in-tier form has a structured HOL decode.
 ENABLED_EVEX_FAMILIES = frozenset({
     "vpaddd", "vpaddq", "vaddps", "vaddpd", "vmovdqa32", "vmovdqu32",
+    "kunpckbw", "kunpckwd", "kunpckdq",
+    *(op + suffix for op in ("kmov", "kand", "kandn", "kor", "kxnor", "kxor", "kadd",
+                             "knot", "kshiftl", "kshiftr", "ktest", "kortest")
+      for suffix in "bwdq"),
 })
 
 # ---------------------------------------------------------------------------
@@ -504,6 +509,13 @@ HOL_KEY_WORDS = {
 }
 
 
+def hol_classes(instruction: str) -> set[str]:
+    # VEX opmask instructions also occur in the original prefix sweep.
+    if instruction.startswith("EVEX "):
+        return {instruction.split()[1].upper()}
+    return HOL_FORMS.get(hol_key(instruction), set())
+
+
 def hol_key(instruction: str) -> str:
     words = instruction.split()
     if words[0] == "SimdExt":
@@ -768,13 +780,15 @@ fun evex_raw_disp code len =
       if n = 0 then [] else
         IntInf.toInt (IntInf.mod (n, 256)) :: bytes (IntInf.div (n, 256))
     val encoded = bytes (valOf (IntInf.fromString (Arbnum.toString (numSyntax.dest_numeral code)))) @ [0,0,0,0,0,0]
-    fun prefix_count (0x62::_) = 0
-      | prefix_count (_::rest) = 1 + prefix_count rest
-      | prefix_count [] = raise Fail "missing EVEX prefix"
-    val prefixes = prefix_count encoded
-    val modrm = List.nth (encoded, prefixes + 5)
+    fun modrm_index (0x62::_) = 5
+      | modrm_index (0xC4::_) = 4
+      | modrm_index (0xC5::_) = 3
+      | modrm_index (_::rest) = 1 + modrm_index rest
+      | modrm_index [] = raise Fail "missing EVEX or VEX prefix"
+    val index = modrm_index encoded
+    val modrm = List.nth (encoded, index)
     val sib = if modrm mod 8 = 4 then 1 else 0
-  in 8 * (len - prefixes - 6 - sib) end;
+  in 8 * (len - index - 1 - sib) end;
 fun signed_displacement t =
   let val n = valOf (IntInf.fromString (Arbnum.toString (wordsSyntax.dest_word_literal t)))
   in if n < 0x8000000000000000 then IntInf.toString n
@@ -803,6 +817,51 @@ fun evex_address raw size element_bits a =
         | _ => raise Fail "unknown EVEX memory operand"
       end
   in display a "INVALID" 64 end;
+fun opmask_show code len instr =
+  let
+    fun bits sz =
+      case constant sz of
+        "S8" => 8 | "S16" => 16 | "S32" => 32 | "S64" => 64
+      | _ => raise Fail "unknown opmask width"
+    fun suffix sz =
+      case constant sz of
+        "S8" => "b" | "S16" => "w" | "S32" => "d" | "S64" => "q"
+      | _ => raise Fail "unknown opmask suffix"
+    fun mask_reg n r = "r,k" ^ Int.toString (uint r) ^ "," ^ Int.toString n
+    val k = mask_reg 1
+    fun rm sz t =
+      let
+        val (c,arg) = dest_comb t
+        val n = bits sz
+        val g = Int.max (32, n)
+      in
+        case constant c of
+          "RmReg" => "r," ^ gpr g (uint arg) ^ "," ^ Int.toString g
+        | "RmMem" => evex_address (evex_raw_disp code len) n n arg
+        | _ => raise Fail "unknown opmask move operand"
+      end
+    fun emit name sz args =
+      String.concatWith " " ("EVEX" :: (name ^ suffix sz) :: "0 0 0 0 0 0" :: args)
+    fun binary bin sz =
+      if constant bin = "KUnpack" then
+        (case constant sz of "S16" => "kunpckb" | "S32" => "kunpckw" | _ => "kunpckd")
+      else String.map Char.toLower (constant bin)
+  in
+    case strip_comb instr of
+      (c, [sz,d,r]) =>
+        (case constant c of
+           "KMove" => emit "kmov" sz [k d, mask_reg (bits sz) r]
+         | "KLoad" => emit "kmov" sz [k d, rm sz r]
+         | "KStore" => emit "kmov" sz [rm sz d, k r]
+         | "KNot" => emit "knot" sz [k d, k r]
+         | _ => raise Fail "unknown opmask instruction")
+    | (c, [test,sz,a,b]) => emit (if aconv test T then "kortest" else "ktest") sz [k a, k b]
+    | (c, [opn,sz,d,v,r]) =>
+        if constant c = "KShift" then
+          emit (if aconv opn T then "kshiftl" else "kshiftr") sz [k d, k v, "i," ^ Int.toString (uint r)]
+        else emit (binary opn sz) sz [k d, k v, k r]
+    | _ => raise Fail "unknown opmask instruction"
+  end;
 fun evex_show code len instr =
   let
     fun emit name w wide pred rc operands =
@@ -834,10 +893,12 @@ fun evex_show code len instr =
           emit (add_name (constant c = "EvexAddF") b) (width a) b d 0
             [("EvexReg",e), ("EvexReg",f), source g]
     | (c, [w,aligned,pred,d,src]) =>
-        emit (move_name aligned) (width w) F pred 0
-          (if constant c = "EvexMove" then [("EvexReg",d), source src]
-           else [("EvexMem",d), ("EvexReg",src)])
-    | _ => raise Fail "unknown AVX-512 instruction"
+        if constant c = "EvexMove" orelse constant c = "EvexStore" then
+          emit (move_name aligned) (width w) F pred 0
+            (if constant c = "EvexMove" then [("EvexReg",d), source src]
+             else [("EvexMem",d), ("EvexReg",src)])
+        else opmask_show code len instr
+    | _ => opmask_show code len instr
   end;
 fun show code t =
   case strip_comb t of
@@ -1107,7 +1168,7 @@ def main() -> None:
     disagreements = []
     for (iform, row, word), h, l in zip(picked, hol, llvm):
         xed_length = len(word) if iform else None
-        allowed = HOL_FORMS.get(hol_key(h.text), set()) if h.length else set()
+        allowed = hol_classes(h.text) if h.length else set()
         xed_class_matches = iform is not None and iform.iclass.removesuffix("_LOCK") in allowed
         if h.length is not None:
             reasons = [why for why, bad in (

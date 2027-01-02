@@ -8,7 +8,8 @@ __all__ = ["evex_cases"]
 def _case(name: str, encoding: str, *, mask: int = 1, mxcsr: int = 0x1F80,
           src1: int | None = None, src2: int | None = None,
           address: int = DATA_BASE + 64, fault: str | None = None,
-          vl: bool = False, initial_components: bool = False, project_fault: bool = False) -> ExecCase:
+          feature: CpuFeature = CpuFeature(0), vl: bool = False,
+          initial_components: bool = False, project_fault: bool = False) -> ExecCase:
     regs = [0x1020304050607080 + i for i in range(16)]
     regs[RDI], regs[RSP] = address, STACK_TOP
     zmm = [int.from_bytes(bytes(range(i + 1, i + 65)), "little") for i in range(32)]
@@ -22,10 +23,13 @@ def _case(name: str, encoding: str, *, mask: int = 1, mxcsr: int = 0x1F80,
     data[:128] = bytes(range(128))
     data[-64:] = bytes(range(64, 128))
     low = [value & ((1 << 128) - 1) for value in vectors.zmm[:16]]
+    features = CpuFeature.AVX512F | feature
+    if vl:
+        features |= CpuFeature.AVX512VL
     return ExecCase(name, bytes.fromhex(encoding), regs, 0x895, bytes(data), xmm=low,
                     expected_fault=fault, mxcsr=mxcsr, evex=vectors, evex_project_fault=project_fault,
                     avx=AvxState(fs_base=DATA_BASE, gs_base=DATA_BASE + 128),
-                    required_features=CpuFeature.AVX512F | (CpuFeature.AVX512VL if vl else CpuFeature(0)))
+                    required_features=features)
 
 
 def evex_cases() -> list[ExecCase]:
@@ -73,4 +77,40 @@ def evex_cases() -> list[ExecCase]:
               address=end - 4, mask=0x10, vl=True),
         _case("vaddps zeroing without a mask faults", "62f174c858c2", fault="unsupported"),
         _case("vaddps reserved vector length faults", "62f1746858c2", fault="unsupported"),
+    ] + _opmask_cases()
+
+
+def _opmask_cases() -> list[ExecCase]:
+    end = DATA_BASE + 4096
+    dq, bw = CpuFeature.AVX512DQ, CpuFeature.AVX512BW
+    return [
+        _case("kmovb narrows k0 and clears high bits", "c5f990c1", mask=0xABCDEF01, feature=dq),
+        _case("kmovq treats k0 as data", "c4e1f890c8", feature=bw),
+        _case("kmovd reads r11d", "c4c17b92c3", feature=bw),
+        _case("kmovq writes r10", "c461fb93d1", mask=0xFA35BA9876543210, feature=bw),
+        _case("kmovb zero extends into r11", "c57993d9", mask=0xF180, feature=dq),
+        _case("kmovw loads the last two bytes", "c5f89007", address=end - 2),
+        _case("kmovd store uses unscaled disp8", "c4e1f9914fff", address=end - 3,
+              mask=0xFDECA001, feature=bw),
+        _case("kmovq load crosses page boundary", "c4e1f89007", address=end - 7,
+              fault="load", feature=bw),
+        _case("kmovw store crosses page boundary", "c5f8910f", address=end - 1, fault="store"),
+        _case("kaddb wraps in an aliased destination", "c5f54aca", mask=0xFE, feature=dq),
+        _case("kandw writes k0", "c5f441c2", mask=0xF003),
+        _case("kandnd complements the first source", "c4e1f542da", mask=0x55, feature=bw),
+        _case("knotb clears high bits", "c5f944c1", mask=0xABCD, feature=dq),
+        _case("korq keeps the top bit", "c4e1f445c2", mask=0x200, feature=bw),
+        _case("kxnorw limits the complemented result", "c5f446c2", mask=0x1234),
+        _case("kxorq reads k0", "c4e1fc47ca", feature=bw),
+        _case("kunpckbw concatenates low bytes", "c5f54bc2", mask=0xABCD),
+        _case("kunpckwd concatenates low words", "c5f44bc2", mask=0xABCDEF01, feature=bw),
+        _case("kunpckdq concatenates low dwords", "c4e1f44bc2", mask=0x12345678ABCDEF01, feature=bw),
+        _case("kshiftlb clears at the width", "c4e37932c108", feature=dq),
+        _case("kshiftrw drops bits above the source", "c4e3f930c10f", mask=0x18000),
+        _case("kshiftld keeps bit 31", "c4e37933c11f", feature=bw),
+        _case("kshiftrq count 64 does not wrap", "c4e3f931c140", mask=0xFFFFFFFFFFFFFFFF, feature=bw),
+        _case("ktestb disjoint low bits", "c5f999ca", mask=0x8000000100000001, feature=dq),
+        _case("ktestw second operand is a subset", "c5f899ca", mask=0x42, feature=dq),
+        _case("kortestd ignores bits above dword", "c4e1f998c9", mask=0xFFFFFFFF00000000, feature=bw),
+        _case("kortestq combines to all ones", "c4e1f898ca", mask=0x7FFFFFFEFFFFFFFD, feature=bw),
     ]
