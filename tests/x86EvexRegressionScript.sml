@@ -92,7 +92,8 @@ Theorem evex_recognizes_invalid_prefix_before_fetch:
   evex_step_at_page_end [0x62w;0xF1w;0x74w;0x78w;0x58w] = Fault Fetch ∧
   evex_step_at_page_end [0x62w;0xF1w;0x74w;0x48w;0x58w] = Fault Fetch
 Proof
-  rpt conj_tac >> CONV_TAC cv_eval
+  rpt conj_tac >>~-
+  ([`evex_step_at_page_end _ = _`], CONV_TAC cv_eval)
 QED
 
 Theorem evex_add_alias_and_predication:
