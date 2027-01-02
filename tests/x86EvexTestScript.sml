@@ -6,4 +6,4 @@ Libs wordsLib x86CaseReplayLib
 val () = HOLFlags.set_trace "TheoryPP.include_html_docs" 0;
 
 val () = x86CaseReplayLib.check (DB.fetch "x86EvexCases0")
-  "evex_case" 0 56 ``evex_agrees``;
+  "evex_case" 0 110 ``evex_agrees``;

@@ -2,7 +2,7 @@
 
 from cases import DATA_BASE, RDI, RSP, STACK_TOP, AvxState, CpuFeature, EvexState, ExecCase
 
-__all__ = ["evex_cases", "opmask_cases"]
+__all__ = ["evex_cases"]
 
 
 def _case(name: str, encoding: str, *, mask: int = 1, mxcsr: int = 0x1F80,
@@ -77,10 +77,10 @@ def evex_cases() -> list[ExecCase]:
               address=end - 4, mask=0x10, vl=True),
         _case("vaddps zeroing without a mask faults", "62f174c858c2", fault="unsupported"),
         _case("vaddps reserved vector length faults", "62f1746858c2", fault="unsupported"),
-    ]
+    ] + _opmask_cases()
 
 
-def opmask_cases() -> list[ExecCase]:
+def _opmask_cases() -> list[ExecCase]:
     end = DATA_BASE + 4096
     dq, bw = CpuFeature.AVX512DQ, CpuFeature.AVX512BW
     return [

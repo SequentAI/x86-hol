@@ -32,6 +32,16 @@ Proof
   simp[] >> EVAL_TAC
 QED
 
+Theorem opmask_register_extensions_and_shift_immediate:
+  decode [0xC4w;0xC1w;0x74w;0x41w;0xC1w] =
+    Decoded (Avx512Instr (KBinary KAnd S16 0w 1w 1w)) 5 ∧
+  decode [0xC5w;0x74w;0x41w;0xC1w] = Rejected ∧
+  decode [0xC5w;0xB4w;0x41w;0xC1w] = Rejected ∧
+  decode [0xC4w;0xE3w;0x79w;0x32w;0xC1w] = Truncated
+Proof
+  rpt conj_tac >> CONV_TAC (LAND_CONV cv_eval) >> EVAL_TAC
+QED
+
 Definition evex_test_state_def:
   evex_test_state code base (lo:word128 list) (hi:512 word list) mask mxcsr : finite_state =
     x86_machine (insert 7 base LN) (put_many 0 lo LN) LN

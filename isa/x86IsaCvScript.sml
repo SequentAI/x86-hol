@@ -955,7 +955,11 @@ Proof
   Cases_on `i` >>
   rw[execute_avx512_def, abstract_evex_vec, abstract_evex_mask, abstract_address_of,
      abstract_avx512_regs, abstract_evex_mem_ok, abstract_evex_store_lanes,
-     abstract_result_def, abstract_reads, abstract_updates]
+     abstract_read_operand, abstract_write_operand, abstract_next_rip, next_rip_def,
+     abstract_result_def, abstract_reads, abstract_updates] >>
+  rename1 `read_operand finite_storage sz s len src` >>
+  Cases_on `read_operand finite_storage sz s len src` >>
+  simp[abstract_result_def, next_rip_def, abstract_updates, abstract_reads, abstract_avx512_regs]
 QED
 
 Triviality abstract_execute:
@@ -1443,6 +1447,10 @@ Definition cv_read_opmask_def:
   cv_read_opmask s k = read_opmask finite_storage s k
 End
 
+Definition cv_write_opmask_def:
+  cv_write_opmask k v s = write_opmask finite_storage k v s
+End
+
 Definition cv_evex_mem_ok_def:
   (cv_evex_mem_ok k bytes 0 mask a (s:finite_state) ⇔ T) ∧
   (cv_evex_mem_ok k bytes (SUC n) mask a s ⇔
@@ -1595,7 +1603,7 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_execute_vcvtph2ps_def, cv_write_vcvtps2ph_def, cv_execute_vcvtps2ph_def,
                cv_execute_vfma_def, cv_execute_simd_ext_def,
                cv_fp_approx_result_def, cv_execute_x87_mmx_def, cv_execute_sse_def,
-               cv_execute_avx_def, cv_read_zmm_def, cv_write_zmm_def, cv_read_opmask_def,
+               cv_execute_avx_def, cv_read_zmm_def, cv_write_zmm_def, cv_read_opmask_def, cv_write_opmask_def,
                cv_evex_mem_ok_eq, cv_evex_load_lanes_eq, cv_evex_store_lanes_eq,
                cv_evex_mask_bits_def, cv_evex_merge_base_def, cv_evex_read_def,
                cv_evex_finish_def, cv_evex_execute_vec_def, cv_execute_avx512_def,
@@ -1616,6 +1624,7 @@ Triviality finite_storage_apply:
   finite_storage.get_zmm16 zx r = lookup_word 0w zx r ∧
   finite_storage.put_zmm16 r full zx = insert_word r full zx ∧
   finite_storage.get_opmask masks k = lookup_word 0w masks k ∧
+  finite_storage.put_opmask k v masks = insert_word k v masks ∧
   finite_storage.zero_zmmh = LN
 Proof
   simp[finite_storage_def]
@@ -1920,10 +1929,12 @@ val () = translate_specialised
      x87_record_last_def);
 val () = app cv_auto_trans
   [evex_broadcast_def, evex_lane_def, evex_pack_lane_def, evex_lane_result_def,
-   evex_lanes_def, evex_mxcsr_def, evex_has_active_lane_def];
+   evex_lanes_def, evex_mxcsr_def, evex_has_active_lane_def,
+   k_binary_result_def, k_test_flags_def];
 val () = app cv_auto_trans [cv_evex_load_lanes_def, cv_evex_store_lanes_def];
 val () = app translate_specialised
-  [read_zmm_def, write_zmm_def, read_opmask_def, evex_mask_bits_def, evex_merge_base_def,
+  [read_zmm_def, write_zmm_def, read_opmask_def, write_opmask_def,
+   evex_mask_bits_def, evex_merge_base_def,
    evex_read_def,
    evex_finish_def, evex_execute_vec_def, execute_avx512_def];
 

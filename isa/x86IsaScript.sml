@@ -626,12 +626,23 @@ Datatype:
 End
 
 Datatype:
+  k_binary = KAnd | KAndN | KOr | KXnor | KXor | KAdd | KUnpack
+End
+
+Datatype:
   avx512_instr =
     EvexAddI evex_width bool evex_mask word5 word5 evex_source
   | EvexAddF evex_width bool evex_mask word5 word5 evex_source
   | EvexAddER bool evex_mask word5 word5 word5 word2
   | EvexMove evex_width bool evex_mask word5 evex_source
   | EvexStore evex_width bool evex_mask address word5
+  | KMove size word3 word3
+  | KLoad size word3 rm
+  | KStore size rm word3
+  | KBinary k_binary size word3 word3 word3
+  | KNot size word3 word3
+  | KShift bool size word3 word3 word8
+  | KTest bool size word3 word3
 End
 
 Datatype:
@@ -2013,6 +2024,87 @@ Definition decode_vex_fp_def:
     else Rejected
 End
 
+Datatype:
+  k_row = KBinaryRow k_binary | KNotRow | KTestRow bool | KShiftRow bool | KMoveRow word8
+End
+
+Definition opmask_rows_def:
+  opmask_rows vex : (word8 # k_row) list =
+    if vex.mmap = 1w then
+      if vex.l then
+        if word_bit 3 vex.vvvv ∨ 1w <₊ vex.pp then []
+        else [(0x41w,KBinaryRow KAnd); (0x42w,KBinaryRow KAndN); (0x45w,KBinaryRow KOr);
+              (0x46w,KBinaryRow KXnor); (0x47w,KBinaryRow KXor); (0x4Aw,KBinaryRow KAdd)] ++
+             (if vex.w ∧ vex.pp = 1w then [] else [(0x4Bw,KBinaryRow KUnpack)])
+      else if vex.vvvv ≠ 0w then []
+      else (if vex.pp <₊ 2w then
+              [(0x44w,KNotRow); (0x98w,KTestRow T); (0x99w,KTestRow F);
+               (0x90w,KMoveRow 0w); (0x91w,KMoveRow 1w)]
+            else []) ++
+           (if vex.pp = 3w ∨ ¬vex.w ∧ vex.pp <₊ 2w then
+              [(0x92w,KMoveRow 2w); (0x93w,KMoveRow 3w)]
+            else [])
+    else if vex.mmap = 3w ∧ ¬vex.l ∧ vex.vvvv = 0w ∧ vex.pp = 1w then
+      [(0x30w,KShiftRow F); (0x31w,KShiftRow F); (0x32w,KShiftRow T); (0x33w,KShiftRow T)]
+    else []
+End
+
+Definition opmask_size_def:
+  opmask_size vex =
+    if vex.w then (if vex.pp = 0w then S64 else S32)
+    else if vex.pp = 0w then S16 else S8
+End
+
+Definition decode_kmove_def:
+  decode_kmove vex bits op bytes =
+    let sz = if vex.pp = 3w then (if vex.w then S64 else S32) else opmask_size vex in
+      case (if (op:word8) <₊ 2w then decode_modrm bits bytes
+            else decode_reg_modrm bits bytes) of
+        Decoded (r,src) n =>
+          (case src of
+             RmMem a =>
+               if vex.r then Rejected
+               else Decoded (Avx512Instr (if op = 0w then KLoad sz (w2w r) src
+                                          else KStore sz src (w2w r))) n
+           | RmReg m =>
+               if op = 0w ∧ ¬vex.r then Decoded (Avx512Instr (KMove sz (w2w r) (w2w m))) n
+               else if op = 2w ∧ ¬vex.r then Decoded (Avx512Instr (KLoad sz (w2w r) src)) n
+               else if op = 3w then Decoded (Avx512Instr (KStore sz (RmReg r) (w2w m))) n
+               else Rejected
+           | RmHigh _ => Rejected)
+      | other => unmatched other
+End
+
+Definition decode_opmask_def:
+  decode_opmask vex bits (op:word8) row bytes =
+    case row of
+      KMoveRow dir => decode_kmove vex bits dir bytes
+    | _ =>
+        (* VEX.B is ignored when ModRM.r/m names a k register. *)
+        if vex.r then Rejected
+        else
+          case decode_reg_modrm bits bytes of
+            Decoded (r,RmReg m) n =>
+              (let d = w2w r : word3; v = w2w vex.vvvv : word3;
+                   k = w2w m : word3; sz = opmask_size vex
+               in case row of
+                    KBinaryRow bin =>
+                      (let width = if bin ≠ KUnpack then sz
+                                   else if vex.w then S64 else if vex.pp = 0w then S32 else S16 in
+                         Decoded (Avx512Instr (KBinary bin width d v k)) n)
+                  | KNotRow => Decoded (Avx512Instr (KNot sz d k)) n
+                  | KTestRow or_test => Decoded (Avx512Instr (KTest or_test sz d k)) n
+                  | KShiftRow left =>
+                      (case DROP n bytes of
+                         [] => Truncated
+                       | imm::_ =>
+                           let width = if word_bit 0 op then (if vex.w then S64 else S32)
+                                       else if vex.w then S16 else S8 in
+                             Decoded (Avx512Instr (KShift left width d k imm)) (n + 1))
+                  | KMoveRow _ => Rejected)
+          | other => unmatched other
+End
+
 Definition decode_vex_op_def:
   decode_vex_op pf vex op rest =
     let bits = (vex.r, vex.x, vex.b, pf.addr32, pf.seg) in
@@ -2036,7 +2128,10 @@ Definition decode_vex_op_def:
                  (case decode_vex_lanes vex bits op rest of
                     Rejected =>
                       (case decode_vex_fp vex bits op rest of
-                         Rejected => decode_vex_bmi vex bits op rest
+                         Rejected =>
+                           (case ALOOKUP (opmask_rows vex) op of
+                              SOME row => decode_opmask vex bits op row rest
+                            | NONE => decode_vex_bmi vex bits op rest)
                        | res => res)
                   | res => res)
              | res => res)
@@ -7210,6 +7305,27 @@ Definition evex_execute_vec_def:
                (evex_lanes (evex_bytes w DIV bytes) op wide m mask (evex_broadcast src) a b old) s
 End
 
+Definition k_binary_result_def:
+  k_binary_result op sz (x:word64) (y:word64) =
+    let n = 4 * size_bytes sz in
+      case op of
+        KAnd => x && y
+      | KAndN => ¬x && y
+      | KOr => x ‖ y
+      | KXnor => ¬(x ⊕ y)
+      | KXor => x ⊕ y
+      | KAdd => x + y
+      | KUnpack => (x << n) ‖ (y && ((1w << n) - 1w))
+End
+
+Definition k_test_flags_def:
+  k_test_flags or_test sz (x:word64) y =
+    let m = size_mask sz; a = x && m; b = y && m in
+      <| CF := (if or_test then a ‖ b = m else ¬a && b = 0w);
+         ZF := (if or_test then a ‖ b = 0w else a && b = 0w);
+         PF := F; AF := F; SF := F; OF := F |>
+End
+
 Definition execute_avx512_def:
   execute_avx512 ops (EvexAddI w wide pred d v src) len s =
     evex_execute_vec ops EvexIntAdd w wide F NONE pred d v src len s ∧
@@ -7227,7 +7343,29 @@ Definition execute_avx512_def:
           Fault Alignment
         else if evex_mem_ok ops Write 4 n mask a s then
           Next (evex_store_lanes ops n mask a (read_zmm ops s r) s with rip := s.rip + n2w len)
-        else Fault Store)
+        else Fault Store) ∧
+  execute_avx512 ops (KMove sz d r) len s =
+    next_rip len (Next (write_opmask ops d (read_opmask ops s r && size_mask sz) s)) ∧
+  execute_avx512 ops (KLoad sz d src) len s =
+    (case read_operand ops sz s len src of
+       NONE => Fault Load
+     | SOME v => next_rip len (Next (write_opmask ops d v s))) ∧
+  execute_avx512 ops (KStore sz dst k) len s =
+    (let width = case dst of RmMem _ => sz | _ => if sz = S64 then S64 else S32 in
+       next_rip len (write_operand ops width s len dst (read_opmask ops s k && size_mask sz))) ∧
+  execute_avx512 ops (KBinary op sz d v r) len s =
+    (let x = read_opmask ops s v; y = read_opmask ops s r in
+       next_rip len (Next (write_opmask ops d (k_binary_result op sz x y && size_mask sz) s))) ∧
+  execute_avx512 ops (KNot sz d r) len s =
+    next_rip len (Next (write_opmask ops d (¬read_opmask ops s r && size_mask sz) s)) ∧
+  execute_avx512 ops (KShift left sz d r imm) len s =
+    (let mask = size_mask sz;
+         x = read_opmask ops s r && mask;
+         count = w2n imm
+     in next_rip len (Next (write_opmask ops d (if left then (x << count) && mask else x >>> count) s))) ∧
+  execute_avx512 ops (KTest or_test sz a b) len s =
+    Next (s with <| flags := k_test_flags or_test sz (read_opmask ops s a) (read_opmask ops s b);
+                    rip := s.rip + n2w len |>)
 End
 
 Definition execute_with_dispatch_def:
