@@ -85,7 +85,7 @@ AMD's architecture manual. An access that crosses into a protected
 page can fault in the model even when the mask would let it complete
 on Intel hardware.
 
-The initial AVX-512 subset covers EVEX VPADDD, VPADDQ, VADDPS, VADDPD,
+The AVX-512 vector subset covers EVEX VPADDD, VPADDQ, VADDPS, VADDPD,
 VMOVDQA32 and VMOVDQU32 at all three vector widths. Register results
 apply the write mask and clear bits above the selected width. Masked
 memory operands check permissions only for active elements. Aligned moves
@@ -93,6 +93,12 @@ also require vector-width alignment whenever a lane is active. Packed FP
 adds accumulate exception flags from active lanes. Embedded rounding
 overrides MXCSR.RC and suppresses exception faults and updates to the
 sticky flags.
+
+VEX-encoded opmask instructions use K0 through K7 as data registers.
+The model covers KMOV, KADD, logical operations, KUNPCK, KSHIFTL,
+KSHIFTR, KTEST and KORTEST. Writes clear bits above the result width.
+KMOV uses the operand width for memory accesses and an unscaled disp8.
+KTEST and KORTEST set CF and ZF and clear the other arithmetic flags.
 
 FS and GS overrides add the selected base after effective-address
 calculation, including 32-bit truncation. LEA, the implicit stack access,
@@ -276,6 +282,14 @@ GFNI, AVX_GFNI and AVX_VNNI.
 
 ```sh
 python3 tools/x86_coverage.py --json coverage.json
+```
+
+The [AVX-512 check](tests/evex-observations.md) compares structured
+operands against XED and LLVM for every enabled mnemonic, including the
+VEX opmask instructions. It also tracks the remaining x86-64-v4 forms.
+
+```sh
+python3 tools/x86_coverage.py --evex
 ```
 
 ## License

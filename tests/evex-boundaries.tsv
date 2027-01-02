@@ -12,6 +12,14 @@ c4e16c41c3	positive	k0 as an explicit VEX opmask destination
 c5ec41c3	positive	two-byte VEX KANDW with k0 as destination
 6467c5f8900413	positive	two-byte VEX KMOVW with FS, addr32 and scale one
 6467c5f8900453	positive	two-byte VEX KMOVW with FS, addr32 and scale two
+c4c17b92c3	positive	KMOVD from an extended GPR
+c461fb93d1	positive	KMOVQ to an extended GPR
+c4e1f9914fff	positive	KMOVD memory displacement is unscaled
+c4e37931c1ff	positive	KSHIFTRD with all immediate bits set
+c5b441c2	reserved	VEX.vvvv cannot select k8
+c57441c1	reserved	VEX.R cannot select k8
+c5f891c2	reserved	KMOVW store opcode requires a memory destination
+c4e1f54bc2	reserved	no KUNPCK form above dword sources
 62f17d08c5c353	positive	EVEX opcode C5 in the VPEXTRW family
 62f1746858c2	reserved	LL=3 without embedded rounding
 62f174c858c2	reserved	zeroing without a predicate
