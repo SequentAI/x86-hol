@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cases import CpuFeature, ExecCase
-from evex_cases import evex_cases
+from evex_cases import evex_cases, opmask_cases
 from native_exec import NativeCapture, NativeCpu, Outcome, Skipped, native_binding, parse_native_outcome, run_native
 
 __all__ = ["EvexReplay", "live_capture", "recorded_replays"]
@@ -116,7 +116,8 @@ def main() -> None:
     mode.add_argument("--force-unavailable", action="store_true")
     mode.add_argument("--record-native", type=Path, metavar="FILE")
     args = parser.parse_args()
-    live_capture(evex_cases(), args.cc, force_unavailable=args.force_unavailable, output=args.record_native)
+    cases = evex_cases() + opmask_cases()
+    live_capture(cases, args.cc, force_unavailable=args.force_unavailable, output=args.record_native)
 
 
 if __name__ == "__main__":
