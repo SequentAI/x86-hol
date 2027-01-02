@@ -34,3 +34,15 @@ jobs:
           grep -Fx 'EVEX unavailable (forced), executed 0 cases' evex-unavailable.txt
           if grep -q '^EVEX [0-9a-f]' evex-unavailable.txt; then exit 1; fi
           ./evex-probe
+
+      - name: Record full AVX-512 execution state
+        run: |
+          python3 tests/evex_native.py --force-unavailable
+          python3 tests/evex_native.py --record-native evex-full-state.txt
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && hashFiles('evex-full-state.txt') != '' }}
+        with:
+          name: evex-full-state
+          path: evex-full-state.txt
+          if-no-files-found: error

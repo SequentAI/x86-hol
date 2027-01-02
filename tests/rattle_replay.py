@@ -5,7 +5,7 @@ import subprocess
 from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, TextIO
 
 from rattle_convert import Case, cases, replay_ids
 
@@ -38,6 +38,8 @@ class Actual:
     gpr: list[int]
     xmm: list[int]
     ymmh: list[int]
+    zmm: list[int]
+    masks: list[int]
     fs: int
     gs: int
     flags: int
@@ -46,6 +48,9 @@ class Actual:
     fcw: int
     fsw: int
     tags: int
+    fop: int
+    fip: int
+    fdp: int
     data: list[int]
     stack: list[int]
     steps: int
@@ -57,13 +62,16 @@ class Actual:
         check_words("gpr", self.gpr, 64, 16)
         check_words("xmm", self.xmm, 128, 16)
         check_words("ymmh", self.ymmh, 128, 16)
+        check_words("zmm", self.zmm, 512, 32)
+        check_words("masks", self.masks, 64, 8)
         check_words("st", self.st, 80, 8)
         check_words("data", self.data, 8)
         check_words("stack", self.stack, 8)
-        check_words("64-bit fields", [self.rip, self.fs, self.gs, self.flags, self.steps], 64)
+        check_words("64-bit fields", [self.rip, self.fs, self.gs, self.flags, self.steps, self.fip, self.fdp], 64)
         check_words("MXCSR", [self.mxcsr], 32)
         check_words("x87 control and status", [self.fcw, self.fsw], 16)
         check_words("x87 tags", [self.tags], 8)
+        check_words("x87 opcode", [self.fop], 11)
         if self.faultAddress is not None:
             check_words("fault address", [self.faultAddress], 64)
 
@@ -202,6 +210,12 @@ def compare(case: Case, actual: Actual) -> list[Difference]:
         diffs += array_difference("ymmh", want.vectors.ymmh, actual.ymmh)
         diffs += difference("fs", want.vectors.fs, actual.fs)
         diffs += difference("gs", want.vectors.gs, actual.gs)
+    if want.evex is not None:
+        diffs += array_difference("zmm", list(want.evex.zmm), actual.zmm)
+        diffs += array_difference("k", list(want.evex.masks), actual.masks)
+        diffs += difference("fop", 0, actual.fop)
+        diffs += difference("fip", 0, actual.fip)
+        diffs += difference("fdp", 0, actual.fdp)
     if want.x87 is not None:
         diffs += array_difference("st", want.x87.st, actual.st)
         diffs += difference("fcw", want.x87.fcw, actual.fcw)
@@ -240,7 +254,7 @@ def check_observation(case: Case, actual: Actual, profile: str) -> str:
         fields = ", ".join(sorted(changed))
         raise ValueError(f"{case.id} ({profile}): expected FP difference changed in {fields} ({known.reason})")
     if diffs:
-        fields = ", ".join(diff.field for diff in diffs)
+        fields = ", ".join(f"{diff.field} {diff.hol!r} -> {diff.rattle!r}" for diff in diffs)
         raise ValueError(f"{case.id} ({profile}): unexpected difference in {fields}")
     return "Agree"
 
@@ -251,10 +265,35 @@ class Request:
     manual: bool
 
 
+
+def read_actual(stream: TextIO, case: Case) -> Actual:
+    line = stream.readline()
+    if not line:
+        raise RuntimeError(f"{case.id}: Rattle produced no result")
+    try:
+        return Actual(**json.loads(line))
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{case.id}: invalid Rattle result: {line[:240].rstrip()!r}: {error}") from error
+
+
+def record_observation(case: Case, actual: Actual, profile: str,
+                       counts: Counter[tuple[str, str, str]], evex_errors: list[str]) -> None:
+    try:
+        result = check_observation(case, actual, profile)
+    except ValueError as error:
+        if case.slice != "Evex":
+            raise
+        evex_errors.append(f"{case.label}: {error}")
+    else:
+        chip = case.chip if case.slice == "Evex" else ""
+        counts[chip, profile, result] += 1
+
+
 def replay(rattle: Path, tests: Path) -> None:
     fixtures = list(cases(tests))
     validate_corpus(fixtures, replay_ids(tests))
-    counts: Counter[tuple[str, str]] = Counter()
+    counts: Counter[tuple[str, str, str]] = Counter()
+    evex_errors: list[str] = []
     lean = Path(__file__).with_name("rattle") / "Replay.lean"
     with subprocess.Popen(
         ["lake", "env", "lean", "--run", str(lean.resolve())], cwd=rattle,
@@ -267,20 +306,19 @@ def replay(rattle: Path, tests: Path) -> None:
                 request = Request(case, manual)
                 process.stdin.write(json.dumps(asdict(request), separators=(",", ":")) + "\n")
                 process.stdin.flush()
-                line = process.stdout.readline()
-                if not line:
-                    raise RuntimeError(f"{case.id}: Rattle produced no result")
-                try:
-                    actual = Actual(**json.loads(line))
-                except (TypeError, ValueError) as error:
-                    raise ValueError(f"{case.id}: invalid Rattle result: {error}") from error
-                counts[profile, check_observation(case, actual, profile)] += 1
+                actual = read_actual(process.stdout, case)
+                record_observation(case, actual, profile, counts, evex_errors)
         process.stdin.close()
         if process.wait() != 0:
             raise RuntimeError(f"Rattle interpreter exited {process.returncode}")
     for profile in ("Measured", "Manual"):
-        print(f"{profile}: {counts[profile, 'Agree']} agree; "
-              f"{counts[profile, 'Expected FP difference']} expected FP differences")
+        print(f"{profile}: {counts['', profile, 'Agree']} agree; "
+              f"{counts['', profile, 'Expected FP difference']} expected FP differences")
+    for (chip, profile, result), count in sorted(counts.items()):
+        if chip:
+            print(f"AVX-512 {chip} {profile}: {count} {result.lower()}")
+    if evex_errors:
+        raise ValueError("\n".join(evex_errors))
 
 
 def main() -> None:

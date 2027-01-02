@@ -6,17 +6,20 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from enum import IntFlag
+from hashlib import sha256
 from pathlib import Path
 
 from cases import (
     CODE_BASE,
     ENTRY,
     MXCSR_RESET,
+    OUTCOME_MASK,
     STACK_BASE,
     STACK_TOP,
     AvxState,
     CpuFeature,
     ExecCase,
+    EvexState,
     X87State,
 )
 
@@ -38,6 +41,8 @@ class Outcome:
     mxcsr: int = MXCSR_RESET
     avx: AvxState | None = None
     x87: X87State | None = None
+    evex: EvexState | None = None
+    x87_pointers: tuple[int, int, int] | None = None
 
 
 def prot(permissions: str) -> int:
@@ -72,6 +77,7 @@ def fxsave_x87(image: bytes) -> X87State:
 class NativeSetup(IntFlag):
     YMM = 1
     SEGMENTS = 2
+    ZMM = 4
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,10 @@ class NativeCpu:
     vendor: str
     model: str
     PREFIXES = ("CPU vendor ", "CPU model ", "CPU features ", "CPUID ", "Native feature mask ")
+
+    @property
+    def signature(self) -> int:
+        return int(self.record[3].split()[2], 16)
 
     @classmethod
     def parse(cls, lines: list[str]) -> "NativeCpu":
@@ -114,6 +124,8 @@ class NativeCapture:
 
 
 def native_setup(case: ExecCase) -> NativeSetup:
+    if case.evex is not None:
+        return NativeSetup.ZMM | NativeSetup.SEGMENTS
     if case.avx is None:
         return NativeSetup(0)
     return NativeSetup.YMM | (NativeSetup.SEGMENTS if case.setup_segments else NativeSetup(0))
@@ -122,20 +134,65 @@ def native_setup(case: ExecCase) -> NativeSetup:
 def native_case_payload(case: ExecCase) -> bytes:
     code, data, stack = pages(case)
     avx = case.avx or AvxState()
-    return b"".join((
+    evex = case.evex
+    low = case.xmm if evex is None else [value & ((1 << 128) - 1) for value in evex.zmm[:16]]
+    ymmh = avx.ymmh if evex is None else tuple((value >> 128) & ((1 << 128) - 1) for value in evex.zmm[:16])
+    payload = b"".join((
         code, data, stack,
         struct.pack("<16Q", *case.regs),
         struct.pack("<QQII", case.flags, case.entry, prot(case.data_prot), prot(case.stack_prot)),
-        b"".join(x.to_bytes(16, "little") for x in case.xmm),
+        b"".join(x.to_bytes(16, "little") for x in low),
         struct.pack("<II", case.mxcsr, case.required_features),
-        b"".join(x.to_bytes(16, "little") for x in avx.ymmh),
+        b"".join(x.to_bytes(16, "little") for x in ymmh),
         struct.pack("<QQ", avx.fs_base, avx.gs_base),
         frstor_image(case.x87 or X87State()),
         struct.pack("<IQ", case.x87 is not None, native_setup(case)),
     ))
+    if evex is None:
+        return payload
+    return payload + b"".join((
+        *((value >> 256).to_bytes(32, "little") for value in evex.zmm[:16]),
+        *(value.to_bytes(64, "little") for value in evex.zmm[16:]),
+        struct.pack("<8Q", *evex.masks),
+    ))
+
+
+def native_binding(cpu: NativeCpu, case: ExecCase, line: str) -> str:
+    # The packed code page alone cannot distinguish trailing INT3 bytes from fill.
+    fields = struct.pack("<IIII", len(case.code), OUTCOME_MASK & ~case.undefined,
+                         len(case.data), case.stack_watch)
+    digest = sha256(("\n".join(cpu.record) + "\n").encode())
+    digest.update(native_case_payload(case))
+    digest.update(fields)
+    digest.update(line.encode())
+    return digest.hexdigest()
+
+
+def _evex_outcome(line: str) -> Outcome:
+    _, fault, rip, *words = line.split()
+    if len(words) != 25:
+        raise ValueError("invalid EVEX outcome field count")
+    gprs = tuple(int(word, 16) for word in words[:16])
+    flags = int(words[16], 16)
+    vectors, masks = bytes.fromhex(words[17]), bytes.fromhex(words[18])
+    fs, gs, mxcsr = (int(word, 16) for word in words[19:22])
+    x87, data, stack = (bytes.fromhex(word) for word in words[22:])
+    if (len(vectors), len(masks), len(x87), len(data), len(stack)) != (2048, 64, 160, PAGE, PAGE):
+        raise ValueError("invalid EVEX outcome field size")
+    if fault not in {"-", "fetch", "load", "store", "divide", "alignment", "unsupported", "simd", "x87"}:
+        raise ValueError(f"invalid EVEX fault: {fault}")
+    zmm = tuple(int.from_bytes(vectors[i:i + 64], "little") for i in range(0, len(vectors), 64))
+    ymmh = tuple((value >> 128) & ((1 << 128) - 1) for value in zmm[:16])
+    return Outcome(None if fault == "-" else fault, data, stack, int(rip, 16), gprs,
+                   tuple(value & ((1 << 128) - 1) for value in zmm[:16]), flags, mxcsr,
+                   AvxState(ymmh, fs, gs), fxsave_x87(x87),
+                   EvexState(zmm, struct.unpack("<8Q", masks)),
+                   struct.unpack_from("<HQQ", x87, 6))
 
 
 def parse_native_outcome(line: str) -> Outcome | Skipped:
+    if line.startswith("evex "):
+        return _evex_outcome(line)
     if line.startswith("skip "):
         return Skipped(CpuFeature(int(line.removeprefix("skip "), 16)))
     result, separator, suffix = line.partition(" x87-state ")
@@ -158,13 +215,16 @@ def parse_native_outcome(line: str) -> Outcome | Skipped:
                    tuple(values[18:34]), values[17], mxcsr, avx, x87)
 
 
-def run_native(cases: list[ExecCase], cc: str) -> NativeCapture:
+def run_native(cases: list[ExecCase], cc: str, *, force_evex_unavailable: bool = False) -> NativeCapture:
     harness = Path(__file__).resolve().parent / "native_harness.c"
     with tempfile.TemporaryDirectory(prefix="x86-native-") as temporary:
         binary = Path(temporary) / "native_harness"
         subprocess.run([cc, "-O1", "-fstack-protector-strong", "-o", str(binary), str(harness)], check=True)
+        command = [str(binary)]
+        if force_evex_unavailable:
+            command.append("--force-evex-unavailable")
         try:
-            result = subprocess.run([str(binary)], input=b"".join(map(native_case_payload, cases)),
+            result = subprocess.run(command, input=b"".join(map(native_case_payload, cases)),
                                     capture_output=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired as error:
             stalled = cases[(error.stdout or b"").count(b"\n")]

@@ -48,6 +48,9 @@ jobs:
           restore-keys: |
             ${{ steps.cache-key.outputs.prefix }}-
 
+      - name: Check committed AVX-512 observations
+        run: python3 tests/generate_exec.py --evex --recorded --check
+
       - name: Build and check HOL theories
         run: |
           holbuild buildhol
@@ -141,6 +144,9 @@ jobs:
 
       - name: Check stateless SIMD observations and native execution
         run: python3 tests/generate_exec.py --stateless --check
+
+      - name: Check AVX-512 observations and live execution
+        run: python3 tests/generate_exec.py --evex --check
 
   rattle-replay:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

@@ -18,6 +18,11 @@ structure Vectors where
   gs : Nat
   deriving FromJson
 
+structure EvexInput where
+  zmm : Array Nat
+  masks : Array Nat
+  deriving FromJson
+
 structure Input where
   rip : Nat
   gpr : Array Nat
@@ -30,6 +35,7 @@ structure Input where
   mxcsr : Nat
   vectors : Vectors
   x87 : X87Input
+  evex : Option EvexInput
   deriving FromJson
 
 structure Observation where
@@ -46,6 +52,8 @@ structure Case where
   expected : Observation
   chip : String
   single : Bool
+  avx512Features : Nat
+  projectFault : Bool
   deriving FromJson
 
 structure Request where
@@ -60,6 +68,8 @@ structure Result where
   gpr : List Nat
   xmm : List Nat
   ymmh : List Nat
+  zmm : List Nat
+  masks : List Nat
   fs : Nat
   gs : Nat
   flags : Nat
@@ -68,6 +78,9 @@ structure Result where
   fcw : Nat
   fsw : Nat
   tags : Nat
+  fop : Nat
+  fip : Nat
+  fdp : Nat
   data : List Nat
   stack : List Nat
   steps : Nat
@@ -84,23 +97,35 @@ private def stackTop := stackEnd - 8
 private def chipOf : String → Except String Chip
   | "zen4" => .ok .zen4
   | "zen3" => .ok .zen3
+  | "skylake" => .ok .skylake
+  | "cascadeLake" => .ok .cascadeLake
   | "iceLake" => .ok .iceLake
+  | "sapphireRapids" => .ok .sapphireRapids
+  | "emeraldRapids" => .ok .emeraldRapids
   | "zen5" => .ok .zen5
   | "graniteRapids" => .ok .graniteRapids
   | name => .error s!"unknown CPU profile {name}"
 
-private def cpuFor (chip : Chip) : CpuModel :=
+private def cpuFor (chip : Chip) (avx512 : Nat) : CpuModel :=
   let base := X86.User.plainCpu (.measured chip) 0
   let extra := base.vendor.chipFeatures ++
     [.fsgsbase, .aes, .pclmulqdq, .sha, .adx, .osxsave] ++
     (if chip == .zen3 then [] else [.gfni, .vaes, .vpclmulqdq]) ++
-    if chip == .graniteRapids || chip == .zen5 then [.avxVnni] else []
-  { base with features := fun f => base.has f || extra.contains f }
+    (if chip == .graniteRapids || chip == .zen5 then [.avxVnni] else [])
+  let extended : List (Nat × Feature) :=
+    [(12, .avx512f), (13, .avx512dq), (14, .avx512cd), (15, .avx512bw), (16, .avx512vl)]
+  { base with features := fun f => base.has f || extra.contains f ||
+      extended.any fun (bit, feature) => avx512.testBit bit && f == feature }
 
 private def inputRegs (chip : Chip) (i : Input) : Regs :=
   let host := X86.User.plainHost 0 (.measured chip)
   let settings := host.config
-  let sys := { settings.systemRegs 0 with cr4.fsgsbase := true }
+  let sys := { settings.systemRegs 0 with
+    cr4.fsgsbase := true
+    xcr0.opmask := i.evex.isSome
+    xcr0.zmmHi256 := i.evex.isSome
+    xcr0.hi16Zmm := i.evex.isSome
+  }
   let x87 := {
     X87.initial with
     reg := Table.ofFn fun r => Bits.ofNat 80 (i.x87.st[r.toNat]!)
@@ -118,9 +143,12 @@ private def inputRegs (chip : Chip) (i : Input) : Regs :=
     ds := .null 0#2
     fs := { Segment.null 0#2 with base := Bits.ofNat 64 i.vectors.fs }
     gs := { Segment.null 0#2 with base := Bits.ofNat 64 i.vectors.gs }
-    vec := Table.ofFn fun r => Bits.ofNat 512
-      ((i.vectors.ymmh[r.toNat]?.getD 0 <<< 128) + i.xmm[r.toNat]?.getD 0)
-    mask := .const 0#64
+    vec := Table.ofFn fun r => Bits.ofNat 512 (match i.evex with
+      | some state => state.zmm[r.toNat]!
+      | none => (i.vectors.ymmh[r.toNat]?.getD 0 <<< 128) + i.xmm[r.toNat]?.getD 0)
+    mask := Table.ofFn fun r => Bits.ofNat 64 (match i.evex with
+      | some state => state.masks[r.number.toNat]!
+      | none => 0)
     x87 := x87.withShortTags (Bits.ofNat 8 i.x87.tags)
     mxcsr := Mxcsr.ofBits (Bits.ofNat 32 i.mxcsr)
     tiles := .initial
@@ -223,7 +251,7 @@ private def advance (req : Request) (profile : Profile) (initial : RunState)
   go 100000 initial prog
 
 private def run (req : Request) (chip : Chip) : Next :=
-  let cpu := cpuFor chip
+  let cpu := cpuFor chip req.fixture.avx512Features
   let profile := cpu.profile (if req.manual then .manual else .measured chip)
   let rec go (fuel : Nat) (s : RunState) : Next :=
     match fuel with
@@ -239,7 +267,9 @@ private def run (req : Request) (chip : Chip) : Next :=
       else
         let next := advance req profile {s with steps := s.steps + 1}
           (Sem.run instructionCycle cpu s.regs)
-        if next.status == "ok" then go fuel next.state else next
+        if next.status == "ok" then go fuel next.state
+        else if i.projectFault then { next with state.regs.rip := s.regs.rip }
+        else next
   go 3000 { regs := inputRegs chip req.fixture.start, mem := memory req.fixture }
 
 private def result (c : Case) (n : Next) : Result :=
@@ -247,14 +277,16 @@ private def result (c : Case) (n : Next) : Result :=
   let m := n.state.mem
   let dataSize := (c.expected.data.getD #[]).size
   let stackSize := (c.expected.stack.getD #[]).size
-  let vec := (List.range 16).map fun j => r.vec.get (Bits.ofNat 5 j)
+  let vec := (List.range 32).map fun j => r.vec.get (Bits.ofNat 5 j)
   {
     id := c.id
     status := n.status
     rip := r.rip.toNat
     gpr := (List.range 16).map fun j => (r.gpr.get (Gpr.ofNumber j)).toNat
-    xmm := vec.map fun v => (v.slice 0 128).toNat
-    ymmh := vec.map fun v => (v.slice 128 128).toNat
+    xmm := (vec.take 16).map fun v => (v.slice 0 128).toNat
+    ymmh := (vec.take 16).map fun v => (v.slice 128 128).toNat
+    zmm := vec.map Bits.toNat
+    masks := (List.range 8).map fun j => (r.mask.get ⟨Bits.ofNat 3 j⟩).toNat
     fs := r.fs.base.toNat
     gs := r.gs.base.toNat
     flags := r.flags.toBits.toNat
@@ -263,6 +295,9 @@ private def result (c : Case) (n : Next) : Result :=
     fcw := r.x87.control.toBits.toNat
     fsw := r.x87.statusWord.toNat
     tags := r.x87.shortTags.toNat
+    fop := r.x87.lastOpcode.toNat
+    fip := r.x87.lastIp.toNat
+    fdp := r.x87.lastData.toNat
     data := (List.range' dataBase dataSize).map fun j => (m.get j).toNat
     stack := (List.range' (stackEnd - stackSize) stackSize).map fun j => (m.get j).toNat
     steps := n.state.steps
