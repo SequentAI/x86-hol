@@ -45,7 +45,8 @@ run`) and disassembled by llvm-objdump, as is a random sample of words
 XED rejects. A word XED reads is in scope unless it is a near branch
 with a 66 prefix, which Intel and AMD CPUs execute differently. An iform
 is covered when HOL4 decodes every in-scope sample at XED's length as an
-instruction the iform's class allows (the HOL_FORMS table). A word HOL4 decodes is a mismatch when
+instruction the iform's class allows (HOL_FORMS or the structured opmask
+mnemonic). A word HOL4 decodes is a mismatch when
 either reference rejects it or reads another length, when XED reads an
 instruction class the decoded instruction does not allow, or when it is a
 66-prefixed near branch. A word XED and HOL4 read alike, at XED's length
@@ -506,6 +507,13 @@ HOL_KEY_WORDS = {
     )
     for constructor in names.split()
 }
+
+
+def hol_classes(instruction: str) -> set[str]:
+    # VEX opmask instructions also occur in the original prefix sweep.
+    if instruction.startswith("EVEX "):
+        return {instruction.split()[1].upper()}
+    return HOL_FORMS.get(hol_key(instruction), set())
 
 
 def hol_key(instruction: str) -> str:
@@ -1160,7 +1168,7 @@ def main() -> None:
     disagreements = []
     for (iform, row, word), h, l in zip(picked, hol, llvm):
         xed_length = len(word) if iform else None
-        allowed = HOL_FORMS.get(hol_key(h.text), set()) if h.length else set()
+        allowed = hol_classes(h.text) if h.length else set()
         xed_class_matches = iform is not None and iform.iclass.removesuffix("_LOCK") in allowed
         if h.length is not None:
             reasons = [why for why, bad in (
