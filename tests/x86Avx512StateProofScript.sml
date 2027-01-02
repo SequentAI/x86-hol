@@ -275,8 +275,27 @@ Proof
   simp([write_vcvtps2ph_def, write_vfp_def] @ map_upper_simps)
 QED
 
+(* Tier-5 instructions, including its VEX-encoded mask instructions,
+   use the AVX-512 payload. *)
+Definition pre_avx512_def:
+  pre_avx512 i ⇔ case i of Avx512Instr _ => F | _ => T
+End
+
+Definition pre_avx512_step_def:
+  pre_avx512_step s ⇔
+    ∀i len.
+      decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip) s s.rip) =
+        Decoded i len ⇒ pre_avx512 i
+End
+
+Triviality pre_avx512_step_map:
+  pre_avx512_step (map_vector_upper f g h s) ⇔ pre_avx512_step s
+Proof
+  simp[pre_avx512_step_def, map_upper_reads, map_upper_fetchable, map_upper_read_bytes]
+QED
+
 Theorem execute_map_vector_upper:
-  (may_clear_zmmh i ⇒ ∀r. f r 0w = 0w) ⇒
+  pre_avx512 i ∧ (may_clear_zmmh i ⇒ ∀r. f r 0w = 0w) ⇒
   execute_with functional_storage cpu u i len (map_vector_upper f g h s) =
     x86_resultMAP (map_vector_upper f g h) (execute_with functional_storage cpu u i len s)
 Proof
@@ -287,7 +306,7 @@ Proof
   TRY (rename1 `SimdExt x` >> Cases_on `x`) >>
   TRY (rename1 `execute_with _ _ _ (Xchg _ dst src) _ _ = _` >>
        Cases_on `dst` >> Cases_on `src`) >>
-  simp[may_clear_zmmh_def] >> REWRITE_TAC[execute_with_def] >>
+  simp[pre_avx512_def, may_clear_zmmh_def] >> REWRITE_TAC[execute_with_def] >>
   (ALL_TAC >-
    (rpt strip_tac >>
     simp([pairTheory.UNCURRY_DEF, execute_simd_ext_def,
@@ -309,7 +328,7 @@ Proof
 QED
 
 Theorem step_map_vector_upper:
-  (∀r. f r 0w = 0w) ⇒
+  pre_avx512_step s ∧ (∀r. f r 0w = 0w) ⇒
   step cpu u (map_vector_upper f g h s) =
     x86_resultMAP (map_vector_upper f g h) (step cpu u s)
 Proof
@@ -317,7 +336,9 @@ Proof
   simp[step_def, step_with_def, map_upper_reads, map_upper_fetchable, map_upper_read_bytes] >>
   qabbrev_tac `n = fetchable functional_storage 15 s s.rip` >>
   Cases_on `decode (read_bytes functional_storage n s s.rip)` >>
-  simp(map_result_simps @ [execute_map_vector_upper])
+  simp(map_result_simps @ [execute_map_vector_upper]) >>
+  gvs[pre_avx512_step_def, Abbr `n`] >>
+  IF_CASES_TAC >> simp[execute_map_vector_upper]
 QED
 
 Definition erase_avx512_def:
@@ -327,15 +348,17 @@ End
 (* Equality after erasure is agreement on every original field. The result
    map leaves faults intact and erases only the new fields of successors. *)
 Theorem step_agree_without_avx512:
-  erase_avx512 s = erase_avx512 t ⇒
+  pre_avx512_step s ∧ erase_avx512 s = erase_avx512 t ⇒
   x86_resultMAP erase_avx512 (step cpu u s) =
     x86_resultMAP erase_avx512 (step cpu u t)
 Proof
-  simp[erase_avx512_def, GSYM step_map_vector_upper]
+  rw[erase_avx512_def] >>
+  `pre_avx512_step t` by metis_tac[pre_avx512_step_map] >>
+  simp[GSYM step_map_vector_upper]
 QED
 
 Theorem execute_preserves_zmm16_opmask:
-  execute_with functional_storage cpu u i len s = Next t ⇒
+  pre_avx512 i ∧ execute_with functional_storage cpu u i len s = Next t ⇒
   t.zmm16 = s.zmm16 ∧ t.opmask = s.opmask
 Proof
   strip_tac >>
@@ -347,7 +370,7 @@ Proof
 QED
 
 Triviality legacy_preserves_zmmh:
-  ¬may_clear_zmmh i ∧ execute_with functional_storage cpu u i len s = Next t ⇒
+  pre_avx512 i ∧ ¬may_clear_zmmh i ∧ execute_with functional_storage cpu u i len s = Next t ⇒
   t.zmmh = s.zmmh
 Proof
   strip_tac >>
@@ -494,15 +517,15 @@ Proof
 QED
 
 Theorem execute_zeroed_zmmh:
-  execute_with functional_storage cpu u i len s = Next t ⇒
+  pre_avx512 i ∧ execute_with functional_storage cpu u i len s = Next t ⇒
   t.zmmh r = if r ∈ zeroed_zmmh i then 0w else s.zmmh r
 Proof
   Cases_on `may_clear_zmmh i`
-  >- (Cases_on `i` >> gvs[may_clear_zmmh_def, zeroed_zmmh_def, execute_with_dispatch_def]
+  >- (Cases_on `i` >> gvs[pre_avx512_def, may_clear_zmmh_def, zeroed_zmmh_def, execute_with_dispatch_def]
       >- (rename1 `execute_simd_ext _ _ ext _ _ = _` >> Cases_on `ext` >> gvs[] >>
           rw[execute_simd_ext_def, AllCaseEqs()] >>
           simp[write_vex_vec_zmmh] >> rpt (IF_CASES_TAC >> gvs[]))
-      >- MATCH_ACCEPT_TAC execute_avx_zmmh) >>
+      >- (strip_tac >> metis_tac[execute_avx_zmmh])) >>
   strip_tac >>
   `t.zmmh = s.zmmh` by metis_tac[legacy_preserves_zmmh] >>
   `zeroed_zmmh i = ∅` suffices_by simp[] >>
@@ -511,14 +534,15 @@ Proof
 QED
 
 Theorem step_avx512_upper:
-  step cpu u s = Next t ⇒
+  pre_avx512_step s ∧ step cpu u s = Next t ⇒
   ∃i len.
     decode (read_bytes functional_storage (fetchable functional_storage 15 s s.rip) s s.rip) =
       Decoded i len ∧
     (∀r. t.zmmh r = if r ∈ zeroed_zmmh i then 0w else s.zmmh r) ∧
     t.zmm16 = s.zmm16 ∧ t.opmask = s.opmask
 Proof
-  rw[step_def, step_with_def, LET_THM, AllCaseEqs()] >>
+  rw[step_def, step_with_def, LET_THM, AllCaseEqs(), pre_avx512_step_def] >>
+  first_x_assum drule >> strip_tac >>
   imp_res_tac execute_preserves_zmm16_opmask >>
   imp_res_tac execute_zeroed_zmmh >> gvs[] >>
   metis_tac[]

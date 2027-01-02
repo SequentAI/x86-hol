@@ -85,6 +85,15 @@ AMD's architecture manual. An access that crosses into a protected
 page can fault in the model even when the mask would let it complete
 on Intel hardware.
 
+The initial AVX-512 subset covers EVEX VPADDD, VPADDQ, VADDPS, VADDPD,
+VMOVDQA32 and VMOVDQU32 at all three vector widths. Register results
+apply the write mask and clear bits above the selected width. Masked
+memory operands check permissions only for active elements. Aligned moves
+also require vector-width alignment whenever a lane is active. Packed FP
+adds accumulate exception flags from active lanes. Embedded rounding
+overrides MXCSR.RC and suppresses exception faults and updates to the
+sticky flags.
+
 FS and GS overrides add the selected base after effective-address
 calculation, including 32-bit truncation. LEA, the implicit stack access,
 and ES string destinations retain their unsegmented addresses.

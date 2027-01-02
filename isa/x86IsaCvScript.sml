@@ -888,6 +888,76 @@ Proof
        simp[abstract_result_def, abstract_updates, abstract_write_vex_vec])
 QED
 
+Triviality abstract_evex_mask:
+  evex_mask_bits functional_storage (abstract_state s) pred =
+    evex_mask_bits finite_storage s pred ∧
+  evex_merge_base functional_storage (abstract_state s) d pred =
+    evex_merge_base finite_storage s d pred
+Proof
+  Cases_on `pred` >> simp[evex_mask_bits_def, evex_merge_base_def, abstract_avx512_regs]
+QED
+
+Triviality abstract_evex_mem_ok:
+  ∀n. evex_mem_ok functional_storage k bytes n mask a (abstract_state s) =
+      evex_mem_ok finite_storage k bytes n mask a s
+Proof
+  Induct >> simp[evex_mem_ok_def, abstract_access_ok]
+QED
+
+Triviality abstract_evex_load_lanes:
+  ∀n. evex_load_lanes functional_storage bytes n mask a (abstract_state s) =
+      evex_load_lanes finite_storage bytes n mask a s
+Proof
+  Induct >> simp[evex_load_lanes_def, abstract_read_bytes]
+QED
+
+Triviality abstract_evex_store_lanes:
+  ∀n s. evex_store_lanes functional_storage n mask a v (abstract_state s) =
+        abstract_state (evex_store_lanes finite_storage n mask a v s)
+Proof
+  Induct >> simp[evex_store_lanes_def, abstract_write_bytes] >>
+  rw[] >> simp[abstract_write_bytes]
+QED
+
+Triviality abstract_evex_read:
+  evex_read functional_storage (abstract_state s) len w bytes aligned mask src =
+    evex_read finite_storage s len w bytes aligned mask src
+Proof
+  Cases_on `src` >>
+  simp[evex_read_def, abstract_avx512_regs, abstract_address_of, abstract_load,
+       abstract_evex_mem_ok, abstract_evex_load_lanes]
+QED
+
+Triviality abstract_evex_finish:
+  evex_finish functional_storage d sae len result (abstract_state s) =
+    abstract_result (evex_finish finite_storage d sae len result s)
+Proof
+  PairCases_on `result` >>
+  rw[evex_finish_def, abstract_avx512_regs, abstract_result_def, abstract_reads, abstract_updates,
+     abstract_mxcsr]
+QED
+
+Triviality abstract_evex_vec:
+  evex_execute_vec functional_storage op w wide aligned rc pred d v src len (abstract_state s) =
+    abstract_result (evex_execute_vec finite_storage op w wide aligned rc pred d v src len s)
+Proof
+  simp[evex_execute_vec_def, abstract_evex_read, abstract_evex_mask, abstract_reads, abstract_mxcsr,
+       abstract_avx512_regs] >>
+  Cases_on `evex_read finite_storage s len w (evex_element_bytes wide) aligned
+              (evex_mask_bits finite_storage s pred) src` >>
+  simp[abstract_evex_finish, abstract_result_def]
+QED
+
+Triviality abstract_avx512:
+  execute_avx512 functional_storage i len (abstract_state s) =
+    abstract_result (execute_avx512 finite_storage i len s)
+Proof
+  Cases_on `i` >>
+  rw[execute_avx512_def, abstract_evex_vec, abstract_evex_mask, abstract_address_of,
+     abstract_avx512_regs, abstract_evex_mem_ok, abstract_evex_store_lanes,
+     abstract_result_def, abstract_reads, abstract_updates]
+QED
+
 Triviality abstract_execute:
   execute_with functional_storage cpu u i len (abstract_state s) =
     abstract_result (execute_with finite_storage cpu u i len s)
@@ -897,10 +967,13 @@ Proof
   TRY (rename1 `SseInstr x` >> Cases_on `x`) >>
   TRY (rename1 `AvxInstr x` >> Cases_on `x`) >>
   TRY (rename1 `execute_with _ _ _ (Xchg _ dst src) _ _ = _` >>
-       Cases_on `dst` >> Cases_on `src`) >>
+       Cases_on `dst` >> Cases_on `src`)
+  >~ [`Avx512Instr x`]
+  >- simp[execute_with_dispatch_def, abstract_avx512] >>
   (* Focus each constructor so holbuild times its tactics separately. *)
   (ALL_TAC >-
-   (REWRITE_TAC[abstract_execute_fp] >> REWRITE_TAC[execute_with_def] >>
+   (REWRITE_TAC[abstract_execute_fp] >>
+    REWRITE_TAC[execute_with_def] >>
     SIMP_TAC bool_ss [LET_THM, Q.ISPEC `abstract_result` COND_RAND,
                       GSYM abstract_x87_record_result] >>
     simp[abstract_reads, abstract_access_ok, abstract_read_bytes, abstract_address_of,
@@ -1358,6 +1431,89 @@ Definition cv_execute_avx_def:
   cv_execute_avx c u i len s = execute_avx finite_storage (abstract_cpu c) u i len s
 End
 
+Definition cv_read_zmm_def:
+  cv_read_zmm s r = read_zmm finite_storage s r
+End
+
+Definition cv_write_zmm_def:
+  cv_write_zmm r v s = write_zmm finite_storage r v s
+End
+
+Definition cv_read_opmask_def:
+  cv_read_opmask s k = read_opmask finite_storage s k
+End
+
+Definition cv_evex_mem_ok_def:
+  (cv_evex_mem_ok k bytes 0 mask a (s:finite_state) ⇔ T) ∧
+  (cv_evex_mem_ok k bytes (SUC n) mask a s ⇔
+    (word_bit n mask ⇒ cv_access_ok k bytes s (a + n2w (n * bytes))) ∧
+    cv_evex_mem_ok k bytes n mask a s)
+End
+
+Triviality cv_evex_mem_ok_eq:
+  ∀n. cv_evex_mem_ok k bytes n mask a s ⇔ evex_mem_ok finite_storage k bytes n mask a s
+Proof
+  Induct >> simp[cv_evex_mem_ok_def, evex_mem_ok_def, cv_access_ok_eq]
+QED
+
+Definition cv_evex_load_lanes_def:
+  cv_evex_load_lanes bytes 0 (mask:word64) a (s:finite_state) = (0w:512 word) ∧
+  cv_evex_load_lanes bytes (SUC n) mask a s =
+    let v = cv_evex_load_lanes bytes n mask a s in
+    if word_bit n mask then
+      v ‖ evex_pack_lane bytes n (le_word (cv_read_bytes bytes s (a + n2w (n * bytes))))
+    else v
+End
+
+Triviality cv_evex_load_lanes_eq:
+  ∀n. cv_evex_load_lanes bytes n mask a s =
+      evex_load_lanes finite_storage bytes n mask a s
+Proof
+  Induct >> simp[cv_evex_load_lanes_def, evex_load_lanes_def, cv_read_bytes_eq]
+QED
+
+Definition cv_evex_store_lanes_def:
+  cv_evex_store_lanes 0 (mask:word64) a (v:512 word) (s:finite_state) = s ∧
+  cv_evex_store_lanes (SUC n) mask a v s =
+    let t = cv_evex_store_lanes n mask a v s in
+    if word_bit n mask then
+      cv_write_bytes (le_bytes 4 (evex_lane 4 n v)) (a + n2w (n * 4)) t
+    else t
+End
+
+Triviality cv_evex_store_lanes_eq:
+  ∀n. cv_evex_store_lanes n mask a v s =
+      evex_store_lanes finite_storage n mask a v s
+Proof
+  Induct >> simp[cv_evex_store_lanes_def, evex_store_lanes_def, cv_write_bytes_eq]
+QED
+
+Definition cv_evex_mask_bits_def:
+  cv_evex_mask_bits s pred = evex_mask_bits finite_storage s pred
+End
+
+Definition cv_evex_merge_base_def:
+  cv_evex_merge_base s d pred = evex_merge_base finite_storage s d pred
+End
+
+Definition cv_evex_read_def:
+  cv_evex_read s len w bytes aligned mask src =
+    evex_read finite_storage s len w bytes aligned mask src
+End
+
+Definition cv_evex_finish_def:
+  cv_evex_finish d sae len result s = evex_finish finite_storage d sae len result s
+End
+
+Definition cv_evex_execute_vec_def:
+  cv_evex_execute_vec op w wide aligned rc pred d v src len s =
+    evex_execute_vec finite_storage op w wide aligned rc pred d v src len s
+End
+
+Definition cv_execute_avx512_def:
+  cv_execute_avx512 i len s = execute_avx512 finite_storage i len s
+End
+
 Definition cv_execute_def:
   cv_execute c u i len s = execute_with finite_storage (abstract_cpu c) u i len s
 End
@@ -1439,7 +1595,11 @@ val aliases = [cv_read_reg_def, cv_write_reg_def, cv_read_xmm_def, cv_write_xmm_
                cv_execute_vcvtph2ps_def, cv_write_vcvtps2ph_def, cv_execute_vcvtps2ph_def,
                cv_execute_vfma_def, cv_execute_simd_ext_def,
                cv_fp_approx_result_def, cv_execute_x87_mmx_def, cv_execute_sse_def,
-               cv_execute_avx_def, cv_execute_def, step_cv_def];
+               cv_execute_avx_def, cv_read_zmm_def, cv_write_zmm_def, cv_read_opmask_def,
+               cv_evex_mem_ok_eq, cv_evex_load_lanes_eq, cv_evex_store_lanes_eq,
+               cv_evex_mask_bits_def, cv_evex_merge_base_def, cv_evex_read_def,
+               cv_evex_finish_def, cv_evex_execute_vec_def, cv_execute_avx512_def,
+               cv_execute_def, step_cv_def];
 
 Triviality finite_storage_apply:
   finite_storage.get_reg f r = lookup_word 0w f r ∧
@@ -1452,6 +1612,10 @@ Triviality finite_storage_apply:
   finite_storage.put_byte a b m = insert_word a b m ∧
   finite_storage.get_perm p a = lookup_word no_access p a ∧
   finite_storage.put_zmmh g hi z = insert_word g hi z ∧
+  finite_storage.get_zmmh z g = lookup_word 0w z g ∧
+  finite_storage.get_zmm16 zx r = lookup_word 0w zx r ∧
+  finite_storage.put_zmm16 r full zx = insert_word r full zx ∧
+  finite_storage.get_opmask masks k = lookup_word 0w masks k ∧
   finite_storage.zero_zmmh = LN
 Proof
   simp[finite_storage_def]
@@ -1600,7 +1764,7 @@ val () = app translate_x87
    x87_free_def, x87_pop_def, x87_indefinite_def, x87_stack_status_def,
    x87_control_def, x87_mmx_def];
 val () = app translate [cv_read_bytes_def, cv_access_ok_def, cv_fetchable_def,
-                        cv_write_bytes_def, cv_write_masked_bytes_def];
+                        cv_write_bytes_def, cv_write_masked_bytes_def, cv_evex_mem_ok_def];
 val () = app translate_specialised
   [read_reg_def, write_reg_def, read_xmm_def, write_xmm_def, read_ymmh_def, write_ymmh_def,
    write_vex_vec_def];
@@ -1754,6 +1918,15 @@ QED
 val () = translate_specialised
   (SIMP_RULE bool_ss [x87_set_save_context_constructor, x87_set_last_pointers_constructor]
      x87_record_last_def);
+val () = app cv_auto_trans
+  [evex_broadcast_def, evex_lane_def, evex_pack_lane_def, evex_lane_result_def,
+   evex_lanes_def, evex_mxcsr_def, evex_has_active_lane_def];
+val () = app cv_auto_trans [cv_evex_load_lanes_def, cv_evex_store_lanes_def];
+val () = app translate_specialised
+  [read_zmm_def, write_zmm_def, read_opmask_def, evex_mask_bits_def, evex_merge_base_def,
+   evex_read_def,
+   evex_finish_def, evex_execute_vec_def, execute_avx512_def];
+
 val () = app translate_specialised
   [x87_record_result_def, execute_x87_mmx_def, execute_sse_def, execute_avx_def,
    execute_with_dispatch_def, step_with_def];
