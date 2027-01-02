@@ -120,6 +120,8 @@ def _integer_cases() -> list[ExecCase]:
     end = DATA_BASE + 4096
     signed = 0x800000007FFFFFFFFFFFFFFFFFFFFFFF8000000180000000
     counts = (64 << 192) | (32 << 128) | (1 << 64) | 31
+    fixed = _case("vpsrlq uses the low count of a fixed 16-byte tuple", "62f1ed49d34fff", address=end)
+    fixed.data = fixed.data[:-16] + (5).to_bytes(8, "little") + (13).to_bytes(8, "little")
     return [
         _case("vpsubd high destination merges sparse lanes", "62e17549faea",
               src1=0, src2=1, mask=0x8181),
@@ -137,7 +139,7 @@ def _integer_cases() -> list[ExecCase]:
         _case("vpminsq compares signed qwords", "62f2f52939da", src1=signed, mask=0xF, vl=True),
         _case("vpmaxuq keeps the unsigned high bit", "62f2f5893fda", src1=signed, vl=True),
         _case("vpminud compares unsigned dwords", "62f275493bda", src1=signed, mask=0xA),
-        _case("vpmulld discards the upper product", "62f2754940da", src1=0xFFFFFFFF, src2=0xFFFFFFFF),
+        _case("vpmulld discards the upper product", "62f2754940da", src1=0x40000001, src2=5),
         _case("vpmuldq sign extends the low dword per qword", "62f2f559285fff",
               src1=signed, address=end, mask=5),
         _case("vpmuludq multiplies even dwords only", "62f1f5a9f4da", src1=signed, mask=5, vl=True),
@@ -162,13 +164,14 @@ def _integer_cases() -> list[ExecCase]:
         _case("vprorvq wraps per-lane counts", "62f2f54914da", src2=counts, mask=15),
         _case("vpslld clears at 32 bits", "62f165c972f220", mask=0xFFFF),
         _case("vpsraq replicates the sign above 64", "62f1e52972e244", src2=signed, mask=15, vl=True),
-        _case("vpsrlq uses the low count of a fixed 16-byte tuple", "62f1ed49d34fff", address=end),
-        _case("vpsllq uses one register count for all lanes", "62f1ed49f3cb", mask=0xC),
+        fixed,
+        _case("vpsllq uses one register count for all lanes", "62f1ed49f3c9",
+              src1=(17 << 192) | (11 << 128) | (9 << 64) | 3, mask=0xC),
         _case("vpsrlq ignores an inaccessible count with no lanes", "62f1ed49d34fff",
               address=end + 16, mask=0),
         _case("vpsrad sign fills at a large count", "62f17549e2da", src1=signed, mask=0xF),
         _case("vpsllvd clears lanes at 32", "62f2754947da", src2=counts, mask=0xFF),
         _case("vpsravq arithmetic shift at the width", "62f2f54946da",
-              src1=(1 << 256) - 1, src2=counts, mask=15),
+              src1=(1 << 255) | (1 << 192) | 7, src2=counts, mask=15),
         _case("vpsrlvq logical shift at the width", "62f2f52945da", src2=counts, mask=15, vl=True),
     ]
