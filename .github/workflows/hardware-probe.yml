@@ -41,7 +41,7 @@ jobs:
           python3 tests/evex_native.py --record-native evex-full-state.txt
 
       - uses: actions/upload-artifact@v7
-        if: hashFiles('evex-full-state.txt') != ''
+        if: ${{ !cancelled() && hashFiles('evex-full-state.txt') != '' }}
         with:
           name: evex-full-state
           path: evex-full-state.txt

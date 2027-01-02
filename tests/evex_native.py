@@ -54,6 +54,10 @@ class EvexCapture:
 def live_capture(cases: list[ExecCase], cc: str, *, force_unavailable: bool = False,
                  output: Path | None = None) -> EvexCapture:
     raw = run_native(cases, cc, force_evex_unavailable=force_unavailable)
+    if output is not None and raw.cpu.available & CpuFeature.AVX512F:
+        bound = [f"{native_binding(raw.cpu, case, line)} {line}"
+                 for case, line in zip(cases, raw.lines, strict=True)]
+        output.write_text("\n".join((*raw.cpu.record, *bound)) + "\n")
     capture = EvexCapture.check(cases, raw)
     skips = Counter(outcome.missing.name for outcome in capture.outcomes if isinstance(outcome, Skipped))
     executed = len(cases) - sum(skips.values())
@@ -66,10 +70,6 @@ def live_capture(cases: list[ExecCase], cc: str, *, force_unavailable: bool = Fa
         print(f"AVX-512 executed {executed} cases")
     for reason, count in sorted(skips.items()):
         print(f"AVX-512 skipped {count} cases missing {reason}")
-    if output is not None and executed:
-        bound = [f"{native_binding(capture.cpu, case, line)} {line}"
-                 for case, line in zip(cases, raw.lines, strict=True)]
-        output.write_text("\n".join((*capture.cpu.record, *bound)) + "\n")
     return capture
 
 
