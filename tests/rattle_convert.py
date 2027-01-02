@@ -253,13 +253,14 @@ def case_from_definition(
 
 
 EVEX_CHIPS = {
-    ("AuthenticAMD", 0xA10F1): "zen4",
-    ("AuthenticAMD", 0xB00F2): "zen5",
-    ("GenuineIntel", 0x5065): "cascadeLake",
-    ("GenuineIntel", 0x606A): "iceLake",
-    ("GenuineIntel", 0x806F): "sapphireRapids",
-    ("GenuineIntel", 0xC06F): "emeraldRapids",
-    ("GenuineIntel", 0xA06D): "graniteRapids",
+    ("AuthenticAMD", 0xA10F11): "zen4",
+    ("AuthenticAMD", 0xB00F21): "zen5",
+    ("GenuineIntel", 0x50654): "skylake",
+    ("GenuineIntel", 0x50657): "cascadeLake",
+    ("GenuineIntel", 0x606A6): "iceLake",
+    ("GenuineIntel", 0x806F8): "sapphireRapids",
+    ("GenuineIntel", 0xC06F2): "emeraldRapids",
+    ("GenuineIntel", 0xA06D1): "graniteRapids",
 }
 
 EVEX_FAULTS = {
@@ -291,11 +292,14 @@ def evex_fixture(index: int, row: EvexReplay) -> Case:
             X87(list(outcome.x87.st), outcome.x87.fcw, outcome.x87.fsw, outcome.x87.tags), 0xFFFF,
             list(outcome.data), list(outcome.stack), outcome.evex,
         )
-    chip = EVEX_CHIPS[row.cpu.vendor, row.cpu.signature >> 4]
+    key = (row.cpu.vendor, row.cpu.signature)
+    if key not in EVEX_CHIPS:
+        raise ValueError(f"{row.label}: no matching Rattle chip profile")
+    chip = EVEX_CHIPS[key]
     return Case(f"evex_case_{index}", row.label, "AVX-512", "Evex", list(case.code), initial,
                 expected, chip, case.single, int(row.cpu.available), row.project_fault)
 
-def cases(tests: Path) -> Iterator[Case]:
+def x87_profiles() -> dict[str, str]:
     profiles: dict[str, str] = {}
     for vendor, fixtures in recorded_cases():
         if vendor not in {"AuthenticAMD", "GenuineIntel"}:
@@ -306,6 +310,11 @@ def cases(tests: Path) -> Iterator[Case]:
                 profiles[body] = "zen3"
             elif body not in profiles:
                 profiles[body] = "iceLake"
+    return profiles
+
+
+def cases(tests: Path) -> Iterator[Case]:
+    profiles = x87_profiles()
     for family, slices in GROUPS:
         for slice_name in slices:
             paths = sorted(tests.glob(f"x86{slice_name}Cases[0-9]*Script.sml"))

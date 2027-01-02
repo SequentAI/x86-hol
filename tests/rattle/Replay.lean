@@ -94,6 +94,7 @@ private def stackTop := stackEnd - 8
 private def chipOf : String → Except String Chip
   | "zen4" => .ok .zen4
   | "zen3" => .ok .zen3
+  | "skylake" => .ok .skylake
   | "cascadeLake" => .ok .cascadeLake
   | "iceLake" => .ok .iceLake
   | "sapphireRapids" => .ok .sapphireRapids

@@ -5,7 +5,7 @@ import subprocess
 from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, TextIO
 
 from rattle_convert import Case, cases, replay_ids
 
@@ -258,11 +258,34 @@ class Request:
     manual: bool
 
 
+
+def read_actual(stream: TextIO, case: Case) -> Actual:
+    line = stream.readline()
+    if not line:
+        raise RuntimeError(f"{case.id}: Rattle produced no result")
+    try:
+        return Actual(**json.loads(line))
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{case.id}: invalid Rattle result: {error}") from error
+
+
+def record_observation(case: Case, actual: Actual, profile: str,
+                       counts: Counter[tuple[str, str, str]], evex_errors: list[str]) -> None:
+    try:
+        result = check_observation(case, actual, profile)
+    except ValueError as error:
+        if case.slice != "Evex":
+            raise
+        evex_errors.append(f"{case.label}: {error}")
+    else:
+        chip = case.chip if case.slice == "Evex" else ""
+        counts[chip, profile, result] += 1
+
+
 def replay(rattle: Path, tests: Path) -> None:
     fixtures = list(cases(tests))
     validate_corpus(fixtures, replay_ids(tests))
-    counts: Counter[tuple[str, str]] = Counter()
-    evex_counts: Counter[tuple[str, str, str]] = Counter()
+    counts: Counter[tuple[str, str, str]] = Counter()
     evex_errors: list[str] = []
     lean = Path(__file__).with_name("rattle") / "Replay.lean"
     with subprocess.Popen(
@@ -276,30 +299,17 @@ def replay(rattle: Path, tests: Path) -> None:
                 request = Request(case, manual)
                 process.stdin.write(json.dumps(asdict(request), separators=(",", ":")) + "\n")
                 process.stdin.flush()
-                line = process.stdout.readline()
-                if not line:
-                    raise RuntimeError(f"{case.id}: Rattle produced no result")
-                try:
-                    actual = Actual(**json.loads(line))
-                except (TypeError, ValueError) as error:
-                    raise ValueError(f"{case.id}: invalid Rattle result: {error}") from error
-                if case.slice == "Evex":
-                    try:
-                        result = check_observation(case, actual, profile)
-                    except ValueError as error:
-                        evex_errors.append(f"{case.label}: {error}")
-                    else:
-                        evex_counts[case.chip, profile, result] += 1
-                else:
-                    counts[profile, check_observation(case, actual, profile)] += 1
+                actual = read_actual(process.stdout, case)
+                record_observation(case, actual, profile, counts, evex_errors)
         process.stdin.close()
         if process.wait() != 0:
             raise RuntimeError(f"Rattle interpreter exited {process.returncode}")
     for profile in ("Measured", "Manual"):
-        print(f"{profile}: {counts[profile, 'Agree']} agree; "
-              f"{counts[profile, 'Expected FP difference']} expected FP differences")
-    for (chip, profile, result), count in sorted(evex_counts.items()):
-        print(f"AVX-512 {chip} {profile}: {count} {result.lower()}")
+        print(f"{profile}: {counts['', profile, 'Agree']} agree; "
+              f"{counts['', profile, 'Expected FP difference']} expected FP differences")
+    for (chip, profile, result), count in sorted(counts.items()):
+        if chip:
+            print(f"AVX-512 {chip} {profile}: {count} {result.lower()}")
     if evex_errors:
         raise ValueError("\n".join(evex_errors))
 
