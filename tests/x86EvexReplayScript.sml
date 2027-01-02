@@ -5,7 +5,8 @@ Libs cv_transLib wordsLib
 Definition evex_seed_def:
   evex_seed ((zmm, masks, fs, gs, mxcsr, (st, cw, sw, tags)) : evex_snapshot) (s:finite_state) =
     s with
-      <| ymmh := put_many 0 (MAP (λv. ((255 >< 128) v : word128)) (TAKE 16 zmm)) LN;
+      <| xmm := put_many 0 (MAP (λv. (w2w v : word128)) (TAKE 16 zmm)) LN;
+         ymmh := put_many 0 (MAP (λv. ((255 >< 128) v : word128)) (TAKE 16 zmm)) LN;
          zmmh := put_many 0 (MAP (λv. ((511 >< 256) v : 256 word)) (TAKE 16 zmm)) LN;
          zmm16 := put_many 0 (DROP 16 zmm) LN;
          opmask := put_many 0 masks LN;
